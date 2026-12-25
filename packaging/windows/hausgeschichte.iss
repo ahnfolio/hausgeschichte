@@ -34,7 +34,30 @@ SolidCompression=yes
 ; Läuft Hausgeschichte noch, bitten Installation und Deinstallation darum, es zu schließen (Name
 ; aus crates/app/src/main.rs). Selbst schließen sie es nicht: Eine Eingabe kann noch offen sein.
 ; Mit /AKTUALISIEREN (aus Hausgeschichte selbst, siehe aktualisierung/einbau.rs) wartet das Setup
-; darauf und startet Hausgeschichte danach wieder; siehe [Code]
+; darauf und startet Hausgeschichte danach wieder; siehe [Code].
+AppMutex=Hausgeschichte-laeuft
+CloseApplications=no
+
+[Languages]
+Name: "de"; MessagesFile: "compiler:Languages\German.isl"
+
+[Tasks]
+Name: "schreibtisch"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+[Files]
+Source: "target\release\hausgeschichte-app.exe"; DestDir: "{app}"; DestName: "Hausgeschichte.exe"; Flags: ignoreversion
+Source: "crates\app\assets\fonts\OFL.txt"; DestDir: "{app}"; DestName: "OFL-Schriften.txt"; Flags: ignoreversion
+Source: "LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "packaging\FREMDLIZENZEN.txt"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\Hausgeschichte"; Filename: "{app}\Hausgeschichte.exe"
+Name: "{autodesktop}\Hausgeschichte"; Filename: "{app}\Hausgeschichte.exe"; Tasks: schreibtisch
+
+[Run]
+Filename: "{app}\Hausgeschichte.exe"; Description: "{cm:LaunchProgram,Hausgeschichte}"; Flags: nowait postinstall skipifsilent
+
+[Code]
 const
   Fenster = 'Hausgeschichte-laeuft';
 
