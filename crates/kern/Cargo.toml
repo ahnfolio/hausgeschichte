@@ -1,0 +1,20 @@
+[package]
+name = "kern"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+regex = "1.13.1"
+# SVG-Pläne lesen: dieselben Versionen, die iced über usvg schon mitbringt
+roxmltree = "0.20.0"
+svgtypes = "0.15.3"
+# Größe und Drehung gescannter Pläne: dieselbe Version wie in iced
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+tempfile = "3.27.0"

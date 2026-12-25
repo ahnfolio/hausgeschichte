@@ -1,0 +1,13 @@
+FREMDE BAUSTEINE IN HAUSGESCHICHTE
+
+Hausgeschichte selbst steht unter der GNU General Public License, Version 3 (Datei LICENSE).
+In den fertigen Programmen stecken außerdem die folgenden Bausteine mit ihren eigenen
+Lizenzen.
+
+Schriften: IBM Plex Sans und IBM Plex Mono (SIL Open Font License 1.1, eigene Datei).
+
+SQLite (https://sqlite.org) ist gemeinfrei.
+
+========================================================================
+Rust-Bausteine
+

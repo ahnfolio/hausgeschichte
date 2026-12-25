@@ -1,0 +1,1427 @@
+//! Zustand der App, Nachrichten und Verteilung auf die Bildschirme.
+
+use std::path::{Path, PathBuf};
+
+use iced::widget::{column, container, mouse_area, stack, text_editor};
+use iced::{Element, Event, Length, Subscription, Task, event, keyboard};
+use kern::{FundstelleZeile, HausAnsicht, HausKurz, Projekt, QuelleInfo};
+
+use crate::{
+    datei, erfassen, karte, menueleiste, namen, personen, pruefarten, pruefen, quellen, regeln,
+    shell, start, stil, tabelle, ui, zaehlungen, zuletzt,
+};
+
+/// Die vier Arbeitsbereiche eines Projekts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Workspace {
+    Haeuser,
+    Karte,
+    Quellen,
+    Pruefen,
+}
+
+impl Workspace {
+    pub const ALLE: [Workspace; 4] = [
+        Workspace::Haeuser,
+        Workspace::Karte,
+        Workspace::Quellen,
+        Workspace::Pruefen,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Workspace::Haeuser => "Häuser",
+            Workspace::Karte => "Karte",
+            Workspace::Quellen => "Quellen",
+            Workspace::Pruefen => "Prüfen",
+        }
+    }
+
+    pub fn beschreibung(self) -> &'static str {
+        match self {
+            Workspace::Haeuser => "Besitzerfolge je Haus",
+            Workspace::Karte => "Häuser im Plan",
+            Workspace::Quellen => "Bücher und ihre Fundstellen",
+            Workspace::Pruefen => "Unsichere Lesungen",
+        }
+    }
+
+    pub fn pfad(self) -> &'static str {
+        match self {
+            Workspace::Haeuser => ui::pfad::HAUS,
+            Workspace::Karte => ui::pfad::KARTE,
+            Workspace::Quellen => ui::pfad::QUELLE,
+            Workspace::Pruefen => ui::pfad::PRUEFEN,
+        }
+    }
+}
+
+/// Was im Workspace Prüfen geprüft wird.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PruefArt {
+    /// Fundstellen mit unsicherer Deutung.
+    Fundstellen,
+    /// Die offenen Prüfgründe nach Art gruppiert, mit Regeln für alle Fälle.
+    Arten,
+    /// Ähnlich geschriebene Personen im selben Haus.
+    Namen,
+    /// Ähnlich geschriebene Personen in verschiedenen Häusern, Paar für Paar.
+    Personen,
+    /// Die Zuordnungsregeln des Projekts (Muster → Bedeutung).
+    Regeln,
+}
+
+pub use crate::personen::PaarFilter;
+
+/// Wie die Hausansicht die Besitzer zeigt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FolgeAnsicht {
+    /// Eine Zeile je Besitzer über alle Quellen und Zählungen hinweg.
+    #[default]
+    Fortlaufend,
+    /// Die Namen je Quelle mit Zeitleiste.
+    NachQuellen,
+}
+
+/// Aufgeklappte Menüs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Menue {
+    Workspace,
+    Bearbeiten,
+    Ansicht,
+    Hilfe,
+}
+
+/// Eine Meldung unter der Werkzeugleiste.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Meldung {
+    pub text: String,
+    pub fehler: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    // Prüfen › Ähnliche Namen
+    PruefArtWaehlen(PruefArt),
+    NamenGehe(usize),
+    /// Gruppe unter dem Namen dieser Person zusammenführen.
+    NamenBehalten(i64),
+    NamenVerschieden,
+    /// Diese Person gehört nicht zur Gruppe.
+    NamenNichtDazu(i64),
+    NamenWeiter,
+    // Prüfen › Personen
+    PersonenGehe(usize),
+    PersonenFilter(PaarFilter),
+    PersonenHaeufigAusblenden(bool),
+    /// Das Paar ist dieselbe Person (behalten wird die mit mehr Nennungen).
+    PersonenDieselbe,
+    /// Das Paar als Vater und Sohn verknüpfen (Richtung nach Zeitraum, umdrehbar).
+    PersonenVaterSohn,
+    PersonenUmdrehen,
+    PersonenVerschieden,
+    PersonenWeiter,
+    /// Prüfen › Personen öffnen, auf die Paare dieser Person beschränkt (`None` = alle).
+    PersonenFokus(Option<i64>),
+    // Prüfen › Nach Art
+    ArtWaehlen(String),
+    /// Untergruppe der gewählten Art; `None` = alle Fälle der Art.
+    ArtDetailWaehlen(Option<String>),
+    /// Regel auf alle Fälle einer Untergruppe (`None` = der ganzen Art) anwenden.
+    ArtRegel {
+        detail: Option<String>,
+        regel: kern::PruefRegel,
+    },
+    /// Regel auf einen einzelnen Fall der gewählten Untergruppe anwenden.
+    ArtFallRegel(i64, kern::PruefRegel),
+    // Original in den Prüfansichten
+    /// Originaltext dieser Fundstelle ein- oder ausblenden.
+    OriginalUmschalten(i64),
+    /// Workspace Quellen mit dieser Quelle öffnen, die Fundstelle markiert.
+    QuelleOeffnen {
+        quelle: i64,
+        fundstelle: i64,
+    },
+    /// Ähnliche Namen: das Paar „alt“/„jung“ als Vater und Sohn verknüpfen.
+    NamenVaterSohn,
+    // Prüfen › Regeln
+    RegelMuster(String),
+    RegelBedeutung(kern::Bedeutung),
+    RegelBearbeiten(i64),
+    RegelAbbrechen,
+    RegelSpeichern,
+    RegelLoeschen(i64),
+    /// Die Regeln auf die ganze Projektdatei anwenden (Neu-Deutung).
+    RegelnAnwenden,
+    // Zählungen
+    ZaehlungWaehlen(i64),
+    ZaehlungenZeigen,
+    ZaehlungenSchliessen,
+    ZaehlungName(String),
+    ZaehlungAnlegen,
+    /// Quelle in eine andere Zählung legen.
+    QuelleZaehlung(i64, i64),
+    ZuordnungVorschlagen {
+        alt: i64,
+        neu: i64,
+    },
+    /// Zuordnung (id) bestätigen oder ablehnen.
+    ZuordnungSetzen(i64, kern::ZuordnungsStatus),
+    /// Alle offenen Vorschläge zwischen zwei Zählungen bestätigen.
+    VorschlaegeBestaetigen {
+        alt: i64,
+        neu: i64,
+    },
+    /// Haus einer bestimmten Zählung öffnen.
+    HausInZaehlung(i64, String),
+    ImpZaehlung(i64),
+    // Fundstellen-Maske
+    FundstelleNeu,
+    FundstelleBearbeiten(i64),
+    FundstelleLoeschen,
+    ErfQuelle(i64),
+    ErfFeld(ErfFeld, String),
+    ErfOriginal(text_editor::Action),
+    ErfZeile(usize, ZeilenFeld, String),
+    ErfZeileNeu,
+    ErfZeileWeg(usize),
+    /// Folge der Zeile zur vorigen umschalten: ohne → „und“ (gemeinsam) → „nun“ (Nachfolger).
+    ErfZeileFolge(usize),
+    ErfGebaeude(usize, GebaeudeFeld, String),
+    ErfGebaeudeNeu,
+    ErfGebaeudeWeg(usize),
+    ErfSpeichern,
+    /// Speichern und die Fundstelle als geprüft markieren (aus „Prüfen“).
+    ErfSpeichernGeprueft,
+    ErfAbbrechen,
+    /// Die aktuelle Fundstelle der Prüfliste in der Maske berichtigen.
+    PruefenBerichtigen,
+    /// Eine Fundstelle aus „Prüfen“ in der Maske berichtigen (danach zurück nach „Prüfen“).
+    FundstelleBerichtigen(i64),
+    QuelleNeu,
+    /// Tab / Umschalt+Tab: nächstes bzw. vorheriges Eingabefeld.
+    FokusWeiter(bool),
+    // Tabs und Menüs
+    /// Das Fenster ist offen (dann lässt sich die macOS-Menüleiste einrichten).
+    FensterOffen,
+    AktivenTabSchliessen,
+    Rueckgaengig,
+    Wiederholen,
+    TabWaehlen(usize),
+    TabSchliessen(usize),
+    DateiAnsicht,
+    ZurueckZumProjekt,
+    MenueUmschalten(Menue),
+    MenueSchliessen,
+    WorkspaceWaehlen(Workspace),
+    MeldungSchliessen,
+    // Datei
+    NeuesProjekt,
+    NeuAusTabelle,
+    NeuesProjektGewaehlt(Option<PathBuf>),
+    Oeffnen,
+    OeffnenGewaehlt(Option<PathBuf>),
+    ZuletztOeffnen(PathBuf),
+    TabelleImportieren,
+    TabelleGewaehlt(Option<Vec<PathBuf>>),
+    /// Brandkataster-Abschriften mit dem eigenen Leser importieren.
+    VorlageGewaehlt(Option<Vec<PathBuf>>),
+    // Tabelle importieren (Assistent)
+    ImpQuelleFeld(QuellenFeld, String),
+    ImpSpalte(usize, import_tabelle::Spalte),
+    /// Index der ersten Datenzeile (alles darüber ist Kopf).
+    ImpDatenAb(usize),
+    ImpBeginn(import_tabelle::Beginn),
+    ImpRolle(String),
+    ImpWeiter,
+    ImpZurueck,
+    ImpAbbrechen,
+    ImpImportieren,
+    Exportieren,
+    ExportGewaehlt(Option<PathBuf>),
+    // Suche
+    Suche(String),
+    SucheAbschicken,
+    TrefferOeffnen(String),
+    // Häuser
+    HausOeffnen(String),
+    AlleHaeuser,
+    FilterPruefen(bool),
+    NennungWaehlen(i64),
+    HerkunftSchliessen,
+    FolgeAnsichtWaehlen(FolgeAnsicht),
+    // Quellen
+    QuelleWaehlen(i64),
+    QuelleBearbeiten,
+    QuelleFeld(QuellenFeld, String),
+    QuelleSpeichern,
+    QuelleAbbrechen,
+    /// Im Formular: Abschrift von dieser Quelle (`None` = keine Abschrift).
+    QuelleAbschrift(Option<i64>),
+    FundstellenFilter(bool),
+    // Prüfen
+    PruefenQuelle(Option<i64>),
+    PruefenGehe(usize),
+    PruefenWeiter,
+    PruefenZurueck,
+    GrundWeiter,
+    GrundZurueck,
+    AlsGeprueft,
+    NameFeld {
+        person: i64,
+        vorname: String,
+        nachname: String,
+    },
+    NameSpeichern(i64),
+    Vertauschen(i64),
+    // Karte
+    KarteImportieren,
+    KarteGewaehlt(Option<PathBuf>),
+    KarteImpName(String),
+    KarteImpJahr(String),
+    KarteImpHerkunft(String),
+    KarteImpZaehlung(i64),
+    KarteImpImportieren,
+    KarteImpAbbrechen,
+    /// Nach dem Abgleich zur Karte.
+    KarteImpFertig,
+    PlanWaehlen(i64),
+    /// Zoomen um einen Punkt im Plan (`None` = um die Mitte).
+    KarteZoom {
+        faktor: f32,
+        um: Option<[f64; 2]>,
+    },
+    /// Die Mitte um so viel in Plankoordinaten verschieben.
+    KarteVerschieben([f64; 2]),
+    KarteGanz,
+    /// Fläche unter der Maus.
+    KarteSchweben(Option<i64>),
+    KarteKlick(i64),
+    /// Die Karte mit dieser Fläche in der Mitte öffnen (aus der Hausansicht).
+    KarteZeigen(i64),
+    KarteNummer(String),
+    KarteZuordnen,
+    KarteAuswahlWeg,
+    /// Diese Hausnummer mit dem nächsten Klick auf die Karte setzen.
+    KarteSetzen(String),
+    /// Klick beim Setzen, in Plankoordinaten.
+    KarteSetzenBei([f64; 2]),
+    KarteSetzenEnde,
+    /// Ein von Hand gesetztes Haus zeigen und zum Wegnehmen wählen.
+    KarteAnwaehlen(i64),
+    KarteWegnehmen,
+}
+
+/// Eintrag der Prüf-Warteschlange.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PruefKurz {
+    pub id: i64,
+    pub angabe: String,
+    pub gruende: Vec<String>,
+}
+
+/// Felder der Angaben zu einer Quelle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuellenFeld {
+    Titel,
+    Signatur,
+    Archiv,
+    Von,
+    Bis,
+    Bearbeitung,
+}
+
+/// Felder der Fundstellen-Maske (außer Quelle, Originaltext und Personen).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErfFeld {
+    Angabe,
+    Haus,
+    Bemerkung,
+}
+
+/// Spalten einer Personenzeile in der Fundstellen-Maske.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZeilenFeld {
+    Rolle,
+    Vorname,
+    Nachname,
+    Beruf,
+    Zusatz,
+    Jahr,
+}
+
+/// Spalten einer Gebäudezeile in der Fundstellen-Maske.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GebaeudeFeld {
+    Art,
+    Wert,
+    WertNeu,
+    Datum,
+    Bemerkung,
+}
+
+/// Eine Personenzeile, wie getippt.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ZeilenEntwurf {
+    /// Bestehende Nennung beim Bearbeiten.
+    pub ereignis: Option<i64>,
+    pub rolle: String,
+    pub vorname: String,
+    pub nachname: String,
+    pub beruf: String,
+    pub zusatz: String,
+    pub jahr: String,
+    /// Gemeinsam mit der vorigen Zeile („und“) oder ihr Nachfolger („nun“).
+    pub folge: Option<kern::Folge>,
+}
+
+/// Inhalt der Fundstellen-Maske, wie getippt.
+pub struct ErfassungsEntwurf {
+    /// Bestehende Fundstelle beim Bearbeiten, sonst `None`.
+    pub id: Option<i64>,
+    pub quelle: Option<i64>,
+    pub angabe: String,
+    pub haus: String,
+    pub originaltext: text_editor::Content,
+    pub bemerkung: String,
+    pub zeilen: Vec<ZeilenEntwurf>,
+    /// Gebäude mit ihren Werten, wie getippt.
+    pub gebaeude: Vec<kern::ErfasstesGebaeude>,
+    /// Vorhandene Gebäudearten zur Auswahl, die häufigsten zuerst.
+    pub gebaeude_arten: Vec<String>,
+    /// Aus „Prüfen“ geöffnet: nach dem Speichern zurück in die Prüfliste.
+    pub aus_pruefen: bool,
+    /// Prüfgründe der Fundstelle, oben in der Maske angezeigt.
+    pub pruefgruende: Vec<String>,
+}
+
+/// Schritte des Tabellen-Imports nach der Wahl der Datei.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportSchritt {
+    Quelle,
+    Spalten,
+    Vorschau,
+}
+
+/// Laufender Tabellen-Import.
+pub struct TabellenImport {
+    pub pfad: PathBuf,
+    pub tabelle: import_tabelle::Tabelle,
+    pub schritt: ImportSchritt,
+    pub quelle: QuelleEntwurf,
+    pub zuordnung: import_tabelle::Zuordnung,
+    /// Ergebnis der Zuordnung, gebildet beim Wechsel zur Vorschau.
+    pub eintraege: Vec<import_tabelle::Eintrag>,
+    /// Zählung der Hausnummern dieser Tabelle.
+    pub zaehlung: Option<i64>,
+}
+
+/// Angaben einer Quelle während des Bearbeitens (Texte, wie getippt).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct QuelleEntwurf {
+    /// Neue Quelle statt der gewählten.
+    pub neu: bool,
+    pub titel: String,
+    pub signatur: String,
+    pub archiv: String,
+    pub von: String,
+    pub bis: String,
+    pub bearbeitung: String,
+    /// Diese Quelle ist eine Abschrift jener Quelle.
+    pub abschrift_von: Option<i64>,
+}
+
+/// Ein offenes Projekt.
+pub struct ProjektTab {
+    pub pfad: PathBuf,
+    pub name: String,
+    pub projekt: Projekt,
+    pub workspace: Workspace,
+    pub suche: String,
+    pub treffer: Vec<kern::Treffer>,
+    pub haeuser: Vec<HausKurz>,
+    pub pruefen: u64,
+    pub nur_pruefen: bool,
+    pub haus: Option<HausAnsicht>,
+    pub auswahl: Option<i64>,
+    /// Besitzerfolge der Hausansicht: fortlaufend oder nach Quellen.
+    pub folge_ansicht: FolgeAnsicht,
+    pub quellen: Vec<QuelleInfo>,
+    pub quelle_gewaehlt: Option<i64>,
+    pub fundstellen: Vec<FundstelleZeile>,
+    pub fundstellen_nur_pruefen: bool,
+    pub quelle_entwurf: Option<QuelleEntwurf>,
+    /// Prüfen: Filter auf eine Quelle, Warteschlange, Position, aktueller Prüfgrund.
+    pub pruef_quelle: Option<i64>,
+    pub pruef_liste: Vec<PruefKurz>,
+    pub pruef_pos: usize,
+    pub grund_pos: usize,
+    pub pruef_aktuell: Option<kern::FundstelleDetail>,
+    /// Namen, wie gerade getippt (Person → Vorname, Nachname).
+    pub namen_entwurf: std::collections::HashMap<i64, (String, String)>,
+    /// Stände vor den letzten Änderungen (neueste zuletzt) und rückgängig gemachte Schritte.
+    pub verlauf_zurueck: Vec<(String, kern::Stand)>,
+    pub verlauf_vor: Vec<(String, kern::Stand)>,
+    /// Offene Fundstellen-Maske.
+    pub erfassung: Option<ErfassungsEntwurf>,
+    /// Offener Tabellen-Import.
+    pub tabellen_import: Option<TabellenImport>,
+    /// Prüfen: Fundstellen oder ähnliche Namen; Gruppen ähnlicher Namen und Position.
+    pub pruef_art: PruefArt,
+    pub namens_gruppen: Vec<kern::NamensGruppe>,
+    pub namens_pos: usize,
+    /// Prüfen › Nach Art: Gruppen, gewählte Art und Untergruppe, deren Fälle.
+    pub pruef_gruppen: Vec<kern::Pruefgruppe>,
+    pub arten_art: Option<String>,
+    pub arten_detail: Option<String>,
+    pub arten_faelle: Vec<kern::PruefFall>,
+    /// Zählungen des Projekts und die in „Häuser“ gewählte.
+    pub zaehlungen: Vec<kern::ZaehlungInfo>,
+    pub zaehlung: Option<i64>,
+    /// Ansicht „Zählungen“ offen; Name der neuen Zählung; Zuordnungsliste des gewählten Paars.
+    pub zaehlungen_offen: bool,
+    pub zaehlung_name: String,
+    pub zuordnung_paar: Option<(i64, i64)>,
+    pub zuordnungs_liste: Vec<kern::ZuordnungZeile>,
+    /// Zuletzt in der Maske benutzte Quelle (Vorbelegung der nächsten).
+    pub letzte_quelle: Option<i64>,
+    /// Prüfen › Personen: alle Paare (sortiert) und ob sie zum aktuellen Stand passen.
+    pub personen_paare: Vec<crate::personen::PersonenPaar>,
+    pub personen_geladen: bool,
+    /// Filter, Schalter „Häufige Namen ausblenden“, Fokus auf eine Person, Position.
+    pub personen_filter: PaarFilter,
+    pub personen_ohne_haeufige: bool,
+    pub personen_fokus: Option<i64>,
+    pub personen_pos: usize,
+    /// Vater → Sohn umgedreht: der Spätere ist Vater.
+    pub personen_umgedreht: bool,
+    /// Beide Personen des gewählten Paares mit ihren Nennungen.
+    pub personen_ansichten: Vec<kern::PersonAnsicht>,
+    /// Herkunft-Leiste: die Person der gewählten Nennung und ihre Paare über Häuser.
+    pub herkunft_person: Option<kern::PersonAnsicht>,
+    pub herkunft_aehnliche: usize,
+    /// Karte: alle Pläne, der gewählte mit Flächen und Abgleich, Ausschnitt, Fläche unter
+    /// der Maus, zum Zuordnen gewählte Fläche und die getippte Nummer, offener Import.
+    pub plaene: Vec<kern::PlanInfo>,
+    pub plan_id: Option<i64>,
+    pub plan: Option<kern::PlanAnsicht>,
+    pub plan_abgleich: Option<kern::PlanImport>,
+    pub karten_sicht: karte::KartenSicht,
+    pub karte_schwebe: Option<i64>,
+    pub karte_auswahl: Option<i64>,
+    pub karte_nummer: String,
+    /// Hausnummer, die der nächste Klick auf die Karte setzt.
+    pub karte_setzen: Option<String>,
+    /// Bild unter dem gewählten Plan, mit dessen Kennung.
+    pub plan_bild: Option<(i64, iced::widget::image::Handle)>,
+    pub karten_import: Option<karte::KartenImport>,
+    /// Prüfen › Regeln: die Zuordnungsregeln und die Regel im Formular.
+    pub regeln: Vec<kern::Zuordnungsregel>,
+    pub regel_entwurf: regeln::RegelEntwurf,
+    /// Eingeblendete Originaltexte in den Prüfansichten (Fundstelle → Inhalt).
+    pub originale: std::collections::HashMap<i64, kern::FundstelleDetail>,
+    /// Quellen: die aus einer Prüfansicht geöffnete Fundstelle, hervorgehoben.
+    pub fundstelle_markiert: Option<i64>,
+}
+
+/// Höchstzahl der Schritte, die sich rückgängig machen lassen.
+pub const VERLAUF_MAX: usize = 50;
+/// … und so viel Speicher zusammen: Mit einem Scan als Plan ist jeder Stand mehrere MB groß.
+pub const VERLAUF_MAX_BYTES: usize = 256 * 1024 * 1024;
+
+/// Wie viele der ältesten Stände wegfallen, damit der Verlauf in seine Grenzen passt. Der
+/// letzte bleibt immer, damit sich jede Änderung zurücknehmen lässt.
+pub fn zu_viele_staende(groessen: &[usize]) -> usize {
+    let mut summe = 0;
+    let bleiben = groessen
+        .iter()
+        .rev()
+        .take(VERLAUF_MAX)
+        .take_while(|g| {
+            summe += **g;
+            summe <= VERLAUF_MAX_BYTES
+        })
+        .count();
+    groessen.len() - bleiben.max(1).min(groessen.len())
+}
+
+impl ProjektTab {
+    pub fn oeffnen(pfad: &Path) -> kern::Result<ProjektTab> {
+        Self::mit(pfad, Projekt::oeffnen(pfad)?)
+    }
+
+    pub fn mit(pfad: &Path, projekt: Projekt) -> kern::Result<ProjektTab> {
+        let name = pfad
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Projekt".into());
+        let name = {
+            let mut z = name.chars();
+            z.next()
+                .map(|c| c.to_uppercase().chain(z).collect())
+                .unwrap_or(name)
+        };
+        let mut tab = ProjektTab {
+            pfad: pfad.to_path_buf(),
+            name,
+            projekt,
+            workspace: Workspace::Haeuser,
+            suche: String::new(),
+            treffer: Vec::new(),
+            haeuser: Vec::new(),
+            pruefen: 0,
+            nur_pruefen: false,
+            haus: None,
+            auswahl: None,
+            folge_ansicht: FolgeAnsicht::default(),
+            quellen: Vec::new(),
+            quelle_gewaehlt: None,
+            fundstellen: Vec::new(),
+            fundstellen_nur_pruefen: false,
+            quelle_entwurf: None,
+            pruef_quelle: None,
+            pruef_liste: Vec::new(),
+            pruef_pos: 0,
+            grund_pos: 0,
+            pruef_aktuell: None,
+            namen_entwurf: Default::default(),
+            verlauf_zurueck: Vec::new(),
+            verlauf_vor: Vec::new(),
+            erfassung: None,
+            tabellen_import: None,
+            pruef_art: PruefArt::Fundstellen,
+            namens_gruppen: Vec::new(),
+            namens_pos: 0,
+            pruef_gruppen: Vec::new(),
+            arten_art: None,
+            arten_detail: None,
+            arten_faelle: Vec::new(),
+            zaehlungen: Vec::new(),
+            zaehlung: None,
+            zaehlungen_offen: false,
+            zaehlung_name: String::new(),
+            zuordnung_paar: None,
+            zuordnungs_liste: Vec::new(),
+            letzte_quelle: None,
+            personen_paare: Vec::new(),
+            personen_geladen: false,
+            personen_filter: PaarFilter::Alle,
+            personen_ohne_haeufige: false,
+            personen_fokus: None,
+            personen_pos: 0,
+            personen_umgedreht: false,
+            personen_ansichten: Vec::new(),
+            herkunft_person: None,
+            herkunft_aehnliche: 0,
+            plaene: Vec::new(),
+            plan_id: None,
+            plan: None,
+            plan_abgleich: None,
+            karten_sicht: karte::KartenSicht::default(),
+            karte_schwebe: None,
+            karte_auswahl: None,
+            karte_nummer: String::new(),
+            karte_setzen: None,
+            plan_bild: None,
+            karten_import: None,
+            regeln: Vec::new(),
+            regel_entwurf: regeln::RegelEntwurf::default(),
+            originale: Default::default(),
+            fundstelle_markiert: None,
+        };
+        tab.neu_laden()?;
+        Ok(tab)
+    }
+
+    /// Führt eine Änderung aus und merkt sich den Stand davor für „Rückgängig“.
+    /// Schlägt sie fehl, bleibt der Verlauf unverändert.
+    pub fn aendern<T, E: std::fmt::Display>(
+        &mut self,
+        was: &str,
+        f: impl FnOnce(&mut Projekt) -> Result<T, E>,
+    ) -> Result<T, String> {
+        let vorher = self.projekt.stand_sichern().map_err(|e| e.to_string())?;
+        let ergebnis = f(&mut self.projekt).map_err(|e| e.to_string())?;
+        self.verlauf_zurueck.push((was.to_string(), vorher));
+        let groessen: Vec<usize> = self.verlauf_zurueck.iter().map(|v| v.1.groesse()).collect();
+        self.verlauf_zurueck.drain(..zu_viele_staende(&groessen));
+        self.verlauf_vor.clear();
+        Ok(ergebnis)
+    }
+
+    pub fn rueckgaengig_text(&self) -> Option<&str> {
+        self.verlauf_zurueck.last().map(|v| v.0.as_str())
+    }
+
+    pub fn wiederholen_text(&self) -> Option<&str> {
+        self.verlauf_vor.last().map(|v| v.0.as_str())
+    }
+
+    /// Geht einen Schritt zurück (`zurueck`) oder wieder vor. Gibt den Namen des Schritts zurück.
+    pub fn schritt(&mut self, zurueck: bool) -> Option<Result<String, String>> {
+        let (von, nach) = if zurueck {
+            (&mut self.verlauf_zurueck, &mut self.verlauf_vor)
+        } else {
+            (&mut self.verlauf_vor, &mut self.verlauf_zurueck)
+        };
+        let (was, stand) = von.pop()?;
+        let ergebnis = self
+            .projekt
+            .stand_sichern()
+            .and_then(|jetzt| {
+                self.projekt.stand_herstellen(&stand)?;
+                Ok(jetzt)
+            })
+            .map_err(|e| e.to_string());
+        Some(match ergebnis {
+            Ok(jetzt) => {
+                nach.push((was.clone(), jetzt));
+                self.namen_entwurf.clear();
+                self.quelle_entwurf = None;
+                self.karten_import = None;
+                let vorher = self.fehlt_auf_der_karte();
+                self.neu_laden()
+                    .map(|_| {
+                        // beim Setzen verklickt: dieselbe Nummer ist wieder dran
+                        let wieder: Vec<String> = self
+                            .fehlt_auf_der_karte()
+                            .into_iter()
+                            .filter(|nr| !vorher.contains(nr))
+                            .collect();
+                        if let (true, Some(nr), [eine]) =
+                            (zurueck, self.karte_setzen.as_mut(), wieder.as_slice())
+                        {
+                            nr.clone_from(eine);
+                        }
+                        was
+                    })
+                    .map_err(|e| e.to_string())
+            }
+            Err(e) => {
+                von.push((was, stand));
+                Err(e)
+            }
+        })
+    }
+
+    /// Liest Übersicht, Zähler und das offene Haus neu aus der Projektdatei.
+    pub fn neu_laden(&mut self) -> kern::Result<()> {
+        self.zaehlungen = self.projekt.zaehlungen()?;
+        if !self
+            .zaehlung
+            .is_some_and(|z| self.zaehlungen.iter().any(|x| x.id == z))
+        {
+            // die jüngste Zählung ist meist die heutige
+            self.zaehlung = self.zaehlungen.last().map(|z| z.id);
+        }
+        self.haeuser = match self.zaehlung {
+            Some(z) => self.projekt.haeuser_kurz_in(z)?,
+            None => self.projekt.haeuser_kurz()?,
+        };
+        self.pruefen = self.projekt.pruef_ids(None)?.len() as u64;
+        if let Some((z, nr)) = self.haus.as_ref().map(|h| (h.zaehlung_id, h.nr.clone())) {
+            self.haus = self.projekt.haus_ansicht_in(z, &nr)?;
+        }
+        if let Some((a, n)) = self.zuordnung_paar {
+            self.zuordnungs_liste = self.projekt.zuordnungen_zwischen(a, n)?;
+        }
+        if self.pruef_art == PruefArt::Namen {
+            self.namens_gruppen = self.projekt.aehnliche_namen()?;
+            self.namens_pos = self
+                .namens_pos
+                .min(self.namens_gruppen.len().saturating_sub(1));
+        }
+        if self.pruef_art == PruefArt::Arten {
+            self.arten_laden()?;
+        }
+        // Paare über Häuser sind teuer (≈ 0,25 s): nur rechnen, wo sie zu sehen sind
+        self.personen_geladen = false;
+        if self.pruef_art == PruefArt::Personen && self.workspace == Workspace::Pruefen {
+            self.personen_laden()?;
+        }
+        // die Herkunft-Leiste braucht die Paare nur, wenn sie zu sehen ist
+        if self.workspace == Workspace::Haeuser {
+            self.herkunft_laden()?;
+        }
+        self.regeln = self.projekt.zuordnungsregeln()?.0;
+        let offen: Vec<i64> = self.originale.keys().copied().collect();
+        for id in offen {
+            match self.projekt.fundstelle(id)? {
+                Some(f) => {
+                    self.originale.insert(id, f);
+                }
+                None => {
+                    self.originale.remove(&id);
+                }
+            }
+        }
+        self.quellen = self.projekt.quellen_info()?;
+        if !self
+            .quelle_gewaehlt
+            .is_some_and(|id| self.quellen.iter().any(|q| q.id == id))
+        {
+            self.quelle_gewaehlt = self.quellen.first().map(|q| q.id);
+        }
+        self.fundstellen = match self.quelle_gewaehlt {
+            Some(id) => self
+                .projekt
+                .fundstellen_der_quelle(id, self.fundstellen_nur_pruefen)?,
+            None => Vec::new(),
+        };
+        self.pruef_liste = self
+            .projekt
+            .pruef_ids(self.pruef_quelle)?
+            .into_iter()
+            .filter_map(|id| self.projekt.fundstelle(id).ok().flatten())
+            .map(|f| PruefKurz {
+                id: f.id,
+                angabe: f.angabe,
+                gruende: f.pruefgruende,
+            })
+            .collect();
+        self.pruef_pos = self.pruef_pos.min(self.pruef_liste.len().saturating_sub(1));
+        self.pruef_aktuell_laden()?;
+        self.karte_laden()?;
+        Ok(())
+    }
+
+    /// Häuser der Zählung, die im gewählten Plan noch keinen Platz haben.
+    pub fn fehlt_auf_der_karte(&self) -> Vec<String> {
+        self.plan_abgleich
+            .as_ref()
+            .map(|a| a.nur_im_projekt.clone())
+            .unwrap_or_default()
+    }
+
+    /// Pläne und den gewählten Plan neu lesen; gibt es ihn nicht mehr, gilt der jüngste.
+    pub fn karte_laden(&mut self) -> kern::Result<()> {
+        self.plaene = self.projekt.plaene()?;
+        if !self
+            .plan_id
+            .is_some_and(|id| self.plaene.iter().any(|p| p.id == id))
+        {
+            self.plan_id = self.plaene.last().map(|p| p.id);
+            self.karten_sicht = karte::KartenSicht::default();
+        }
+        (self.plan, self.plan_abgleich) = match self.plan_id {
+            Some(id) => (
+                self.projekt.plan_ansicht(id)?,
+                Some(self.projekt.plan_abgleich(id)?),
+            ),
+            None => (None, None),
+        };
+        let da = |id: Option<i64>, plan: &Option<kern::PlanAnsicht>| {
+            id.filter(|id| plan.as_ref().is_some_and(|a| a.flaeche(*id).is_some()))
+        };
+        match self.plan.as_ref().filter(|a| a.bild).map(|a| a.plan.id) {
+            // das Bild eines Plans ändert sich nie, einmal lesen genügt
+            Some(id) if self.plan_bild.as_ref().is_some_and(|b| b.0 == id) => {}
+            Some(id) => {
+                self.plan_bild = self
+                    .projekt
+                    .plan_bild(id)?
+                    .map(|b| (id, iced::widget::image::Handle::from_bytes(b)));
+            }
+            None => self.plan_bild = None,
+        }
+        // eine Nummer, die inzwischen auf der Karte steht, ist nicht mehr dran
+        let fehlt = self.plan_abgleich.as_ref().map(|a| &a.nur_im_projekt);
+        self.karte_setzen
+            .take_if(|nr| !fehlt.is_some_and(|f| f.contains(nr)));
+        self.karte_schwebe = da(self.karte_schwebe, &self.plan);
+        self.karte_auswahl = da(self.karte_auswahl, &self.plan);
+        Ok(())
+    }
+
+    /// Prüfen › Nach Art: Gruppen und Fälle neu lesen. Gibt es die gewählte Art oder
+    /// Untergruppe nicht mehr, gilt die größte Art bzw. die ganze Art.
+    pub fn arten_laden(&mut self) -> kern::Result<()> {
+        self.pruef_gruppen = self.projekt.pruefgruppen(self.pruef_quelle)?;
+        let gruppe = self
+            .arten_art
+            .as_ref()
+            .and_then(|a| self.pruef_gruppen.iter().find(|g| g.art == *a))
+            .or(self.pruef_gruppen.first());
+        self.arten_art = gruppe.map(|g| g.art.clone());
+        let detail_da = gruppe.is_some_and(|g| {
+            g.untergruppen
+                .iter()
+                .any(|u| u.detail.is_some() && u.detail == self.arten_detail)
+        });
+        if !detail_da {
+            self.arten_detail = None;
+        }
+        self.arten_faelle = match &self.arten_art {
+            Some(art) => {
+                self.projekt
+                    .pruef_faelle(art, self.arten_detail.as_deref(), self.pruef_quelle)?
+            }
+            None => Vec::new(),
+        };
+        Ok(())
+    }
+
+    /// Lädt die Fundstelle an der aktuellen Position der Warteschlange.
+    pub fn pruef_aktuell_laden(&mut self) -> kern::Result<()> {
+        let id = self.pruef_liste.get(self.pruef_pos).map(|k| k.id);
+        let neu = match id {
+            Some(id) => self.projekt.fundstelle(id)?,
+            None => None,
+        };
+        if neu.as_ref().map(|f| f.id) != self.pruef_aktuell.as_ref().map(|f| f.id) {
+            self.grund_pos = 0;
+            self.namen_entwurf.clear();
+        }
+        if let Some(f) = &neu {
+            self.grund_pos = self.grund_pos.min(f.pruefgruende.len().saturating_sub(1));
+        }
+        self.pruef_aktuell = neu;
+        Ok(())
+    }
+}
+
+pub enum Tab {
+    Start,
+    Projekt(Box<ProjektTab>),
+}
+
+pub struct App {
+    pub tabs: Vec<Tab>,
+    pub aktiv: usize,
+    pub zuletzt: Vec<PathBuf>,
+    pub zuletzt_datei: Option<PathBuf>,
+    pub meldung: Option<Meldung>,
+    pub menue: Option<Menue>,
+    /// Zuletzt aktiver Projekt-Tab (wohin es nach dem Schließen eines Tabs geht).
+    pub letztes_projekt: Option<usize>,
+    /// Datei-Ansicht über dem aktiven Projekt-Tab (wie „Datei“ in Word); der Tab bleibt.
+    pub datei_offen: bool,
+    /// Nach dem Anlegen gleich eine Tabelle zum Import wählen („Aus einer Tabelle“).
+    pub tabelle_nach_neu: bool,
+}
+
+impl App {
+    pub fn neu() -> (App, Task<Message>) {
+        (App::mit_zuletzt(zuletzt::standard_datei()), Task::none())
+    }
+
+    pub fn mit_zuletzt(zuletzt_datei: Option<PathBuf>) -> App {
+        let zuletzt = zuletzt_datei
+            .as_deref()
+            .map(zuletzt::laden)
+            .unwrap_or_default();
+        App {
+            tabs: vec![Tab::Start],
+            aktiv: 0,
+            zuletzt,
+            zuletzt_datei,
+            meldung: None,
+            menue: None,
+            letztes_projekt: None,
+            datei_offen: false,
+            tabelle_nach_neu: false,
+        }
+    }
+
+    pub fn titel(&self) -> String {
+        match self.projekt() {
+            Some(p) => format!("{} – Hausgeschichte", p.name),
+            None => "Hausgeschichte".into(),
+        }
+    }
+
+    pub fn projekt(&self) -> Option<&ProjektTab> {
+        match self.tabs.get(self.aktiv) {
+            Some(Tab::Projekt(p)) => Some(p),
+            _ => None,
+        }
+    }
+
+    pub fn projekt_mut(&mut self) -> Option<&mut ProjektTab> {
+        match self.tabs.get_mut(self.aktiv) {
+            Some(Tab::Projekt(p)) => Some(p),
+            _ => None,
+        }
+    }
+
+    /// Ist die Datei-Ansicht zu sehen (Start-Tab oder „Datei“ über einem Projekt)?
+    pub fn datei_ansicht_sichtbar(&self) -> bool {
+        self.datei_offen || self.projekt().is_none()
+    }
+
+    pub(crate) fn melden(&mut self, text: impl Into<String>, fehler: bool) {
+        self.meldung = Some(Meldung {
+            text: text.into(),
+            fehler,
+        });
+    }
+
+    fn tab_waehlen(&mut self, i: usize) {
+        if i < self.tabs.len() {
+            if matches!(self.tabs[i], Tab::Projekt(_)) {
+                self.letztes_projekt = Some(i);
+            }
+            self.aktiv = i;
+            self.datei_offen = false;
+        }
+    }
+
+    pub fn update(&mut self, m: Message) -> Task<Message> {
+        let task = self.verarbeiten(m);
+        let p = self.projekt();
+        menueleiste::zustand(
+            p.and_then(|p| p.rueckgaengig_text()),
+            p.and_then(|p| p.wiederholen_text()),
+            p.is_some(),
+        );
+        task
+    }
+
+    fn verarbeiten(&mut self, m: Message) -> Task<Message> {
+        if !matches!(m, Message::MenueUmschalten(_)) {
+            self.menue = None;
+        }
+        if matches!(
+            m,
+            Message::NeuesProjekt
+                | Message::NeuAusTabelle
+                | Message::NeuesProjektGewaehlt(_)
+                | Message::Oeffnen
+                | Message::OeffnenGewaehlt(_)
+                | Message::ZuletztOeffnen(_)
+                | Message::TabelleImportieren
+                | Message::TabelleGewaehlt(_)
+                | Message::VorlageGewaehlt(_)
+                | Message::Exportieren
+                | Message::ExportGewaehlt(_)
+        ) {
+            return datei::update(self, m);
+        }
+        if matches!(
+            m,
+            Message::FundstelleNeu
+                | Message::FundstelleBearbeiten(_)
+                | Message::FundstelleLoeschen
+                | Message::ErfQuelle(_)
+                | Message::ErfFeld(..)
+                | Message::ErfOriginal(_)
+                | Message::ErfZeile(..)
+                | Message::ErfZeileNeu
+                | Message::ErfZeileWeg(_)
+                | Message::ErfZeileFolge(_)
+                | Message::ErfGebaeude(..)
+                | Message::ErfGebaeudeNeu
+                | Message::ErfGebaeudeWeg(_)
+                | Message::ErfSpeichern
+                | Message::ErfSpeichernGeprueft
+                | Message::ErfAbbrechen
+                | Message::PruefenBerichtigen
+                | Message::FundstelleBerichtigen(_)
+        ) {
+            erfassen::update(self, m);
+            return Task::none();
+        }
+        if matches!(
+            m,
+            Message::ImpQuelleFeld(..)
+                | Message::ImpSpalte(..)
+                | Message::ImpDatenAb(_)
+                | Message::ImpBeginn(_)
+                | Message::ImpRolle(_)
+                | Message::ImpZaehlung(_)
+                | Message::ImpWeiter
+                | Message::ImpZurueck
+                | Message::ImpAbbrechen
+                | Message::ImpImportieren
+        ) {
+            tabelle::update(self, m);
+            return Task::none();
+        }
+        if matches!(
+            m,
+            Message::PruefArtWaehlen(_)
+                | Message::NamenGehe(_)
+                | Message::NamenBehalten(_)
+                | Message::NamenVerschieden
+                | Message::NamenNichtDazu(_)
+                | Message::NamenWeiter
+                | Message::NamenVaterSohn
+        ) {
+            namen::update(self, m);
+            return Task::none();
+        }
+        if matches!(
+            m,
+            Message::PersonenGehe(_)
+                | Message::PersonenFilter(_)
+                | Message::PersonenHaeufigAusblenden(_)
+                | Message::PersonenDieselbe
+                | Message::PersonenVaterSohn
+                | Message::PersonenUmdrehen
+                | Message::PersonenVerschieden
+                | Message::PersonenWeiter
+                | Message::PersonenFokus(_)
+        ) {
+            personen::update(self, m);
+            return Task::none();
+        }
+        if matches!(
+            m,
+            Message::ArtWaehlen(_)
+                | Message::ArtDetailWaehlen(_)
+                | Message::ArtRegel { .. }
+                | Message::ArtFallRegel(..)
+        ) {
+            pruefarten::update(self, m);
+            return Task::none();
+        }
+        if matches!(
+            m,
+            Message::OriginalUmschalten(_) | Message::QuelleOeffnen { .. }
+        ) {
+            return crate::original::update(self, m);
+        }
+        if matches!(
+            m,
+            Message::RegelMuster(_)
+                | Message::RegelBedeutung(_)
+                | Message::RegelBearbeiten(_)
+                | Message::RegelAbbrechen
+                | Message::RegelSpeichern
+                | Message::RegelLoeschen(_)
+                | Message::RegelnAnwenden
+        ) {
+            regeln::update(self, m);
+            return Task::none();
+        }
+        if matches!(
+            m,
+            Message::ZaehlungWaehlen(_)
+                | Message::ZaehlungenZeigen
+                | Message::ZaehlungenSchliessen
+                | Message::ZaehlungName(_)
+                | Message::ZaehlungAnlegen
+                | Message::QuelleZaehlung(..)
+                | Message::ZuordnungVorschlagen { .. }
+                | Message::ZuordnungSetzen(..)
+                | Message::VorschlaegeBestaetigen { .. }
+                | Message::HausInZaehlung(..)
+        ) {
+            zaehlungen::update(self, m);
+            return Task::none();
+        }
+        if matches!(
+            m,
+            Message::KarteImportieren
+                | Message::KarteGewaehlt(_)
+                | Message::KarteImpName(_)
+                | Message::KarteImpJahr(_)
+                | Message::KarteImpHerkunft(_)
+                | Message::KarteImpZaehlung(_)
+                | Message::KarteImpImportieren
+                | Message::KarteImpAbbrechen
+                | Message::KarteImpFertig
+                | Message::PlanWaehlen(_)
+                | Message::KarteZoom { .. }
+                | Message::KarteVerschieben(_)
+                | Message::KarteGanz
+                | Message::KarteSchweben(_)
+                | Message::KarteKlick(_)
+                | Message::KarteZeigen(_)
+                | Message::KarteNummer(_)
+                | Message::KarteZuordnen
+                | Message::KarteAuswahlWeg
+                | Message::KarteSetzen(_)
+                | Message::KarteSetzenBei(_)
+                | Message::KarteSetzenEnde
+                | Message::KarteAnwaehlen(_)
+                | Message::KarteWegnehmen
+        ) {
+            if matches!(m, Message::KarteGewaehlt(Some(_))) {
+                self.datei_offen = false;
+            }
+            return karte::update(self, m);
+        }
+        if let Message::FokusWeiter(vor) = m {
+            return if vor {
+                iced::widget::operation::focus_next()
+            } else {
+                iced::widget::operation::focus_previous()
+            };
+        }
+        if matches!(
+            m,
+            Message::QuelleNeu
+                | Message::QuelleWaehlen(_)
+                | Message::QuelleBearbeiten
+                | Message::QuelleFeld(..)
+                | Message::QuelleSpeichern
+                | Message::QuelleAbbrechen
+                | Message::QuelleAbschrift(_)
+                | Message::FundstellenFilter(_)
+        ) {
+            quellen::update(self, m);
+            return Task::none();
+        }
+        if matches!(
+            m,
+            Message::PruefenQuelle(_)
+                | Message::PruefenGehe(_)
+                | Message::PruefenWeiter
+                | Message::PruefenZurueck
+                | Message::GrundWeiter
+                | Message::GrundZurueck
+                | Message::AlsGeprueft
+                | Message::NameFeld { .. }
+                | Message::NameSpeichern(_)
+                | Message::Vertauschen(_)
+        ) {
+            pruefen::update(self, m);
+            return Task::none();
+        }
+        match m {
+            Message::Rueckgaengig | Message::Wiederholen => {
+                // beim Tippen soll Strg+Z keine gespeicherte Änderung zurücknehmen
+                if self
+                    .projekt()
+                    .is_some_and(|p| p.erfassung.is_some() || p.quelle_entwurf.is_some())
+                {
+                    self.melden(
+                        "Rückgängig wirkt auf gespeicherte Änderungen. Bitte erst speichern oder abbrechen.",
+                        false,
+                    );
+                    return Task::none();
+                }
+                let zurueck = matches!(m, Message::Rueckgaengig);
+                match self.projekt_mut().and_then(|p| p.schritt(zurueck)) {
+                    Some(Ok(was)) => {
+                        let wort = if zurueck {
+                            "Rückgängig"
+                        } else {
+                            "Wiederholt"
+                        };
+                        self.melden(format!("{wort}: {was}"), false);
+                    }
+                    Some(Err(e)) => self.melden(e, true),
+                    None => {}
+                }
+            }
+            Message::FensterOffen => menueleiste::einrichten(),
+            Message::AktivenTabSchliessen => {
+                if matches!(self.tabs.get(self.aktiv), Some(Tab::Projekt(_))) {
+                    return self.verarbeiten(Message::TabSchliessen(self.aktiv));
+                }
+            }
+            Message::TabWaehlen(i) => self.tab_waehlen(i),
+            Message::TabSchliessen(i) => {
+                if i > 0 && i < self.tabs.len() {
+                    self.tabs.remove(i);
+                    self.letztes_projekt = (1..self.tabs.len()).last();
+                    self.aktiv = if self.aktiv >= i {
+                        self.aktiv.saturating_sub(1)
+                    } else {
+                        self.aktiv
+                    };
+                    if self.aktiv == 0
+                        && let Some(l) = self.letztes_projekt
+                    {
+                        self.aktiv = l;
+                    }
+                }
+            }
+            Message::DateiAnsicht => self.datei_offen = self.projekt().is_some(),
+            Message::ZurueckZumProjekt => self.datei_offen = false,
+            Message::MenueUmschalten(menue) => {
+                self.menue = if self.menue == Some(menue) {
+                    None
+                } else {
+                    Some(menue)
+                };
+            }
+            Message::MenueSchliessen => {
+                if self.menue.is_none() {
+                    self.datei_offen = false;
+                }
+                if let Some(p) = self.projekt_mut() {
+                    p.karte_setzen = None;
+                    p.treffer.clear();
+                }
+            }
+            Message::MeldungSchliessen => self.meldung = None,
+            Message::WorkspaceWaehlen(w) => {
+                let mut fehler = None;
+                if let Some(p) = self.projekt_mut() {
+                    p.workspace = w;
+                    p.zaehlungen_offen = false;
+                    let laden = w == Workspace::Pruefen
+                        && p.pruef_art == PruefArt::Personen
+                        && !p.personen_geladen;
+                    if laden {
+                        fehler = p.personen_laden().err();
+                    }
+                    if w == Workspace::Haeuser && p.auswahl.is_some() {
+                        fehler = fehler.or(p.herkunft_laden().err());
+                    }
+                }
+                if let Some(e) = fehler {
+                    self.melden(e.to_string(), true);
+                }
+            }
+            Message::Suche(text) => {
+                if let Some(p) = self.projekt_mut() {
+                    p.treffer = p.projekt.suchen(&text, 8).unwrap_or_default();
+                    p.suche = text;
+                }
+            }
+            Message::SucheAbschicken => {
+                let erster = self
+                    .projekt()
+                    .and_then(|p| p.treffer.first())
+                    .map(|t| t.haus.clone());
+                if let Some(nr) = erster {
+                    return self.update(Message::TrefferOeffnen(nr));
+                }
+            }
+            Message::TrefferOeffnen(nr) => {
+                if let Some(p) = self.projekt_mut() {
+                    p.suche.clear();
+                    p.treffer.clear();
+                }
+                self.haus_oeffnen(&nr);
+            }
+            Message::HausOeffnen(nr) => self.haus_oeffnen(&nr),
+            Message::AlleHaeuser => {
+                if let Some(p) = self.projekt_mut() {
+                    p.workspace = Workspace::Haeuser;
+                    p.haus = None;
+                    p.auswahl = None;
+                }
+            }
+            Message::FilterPruefen(an) => {
+                if let Some(p) = self.projekt_mut() {
+                    p.nur_pruefen = an;
+                }
+            }
+            Message::NennungWaehlen(ereignis) => {
+                let fehler = self.projekt_mut().and_then(|p| {
+                    p.auswahl = Some(ereignis);
+                    p.herkunft_laden().err()
+                });
+                if let Some(e) = fehler {
+                    self.melden(e.to_string(), true);
+                }
+            }
+            Message::HerkunftSchliessen => {
+                if let Some(p) = self.projekt_mut() {
+                    p.auswahl = None;
+                }
+            }
+            Message::FolgeAnsichtWaehlen(ansicht) => {
+                if let Some(p) = self.projekt_mut() {
+                    p.folge_ansicht = ansicht;
+                }
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
+    /// Öffnet ein Haus im Workspace Häuser.
+    pub fn haus_oeffnen(&mut self, nr: &str) {
+        let Some(p) = self.projekt_mut() else { return };
+        let ansicht = match p.zaehlung {
+            Some(z) => p.projekt.haus_ansicht_in(z, nr),
+            None => p.projekt.haus_ansicht(nr),
+        };
+        match ansicht {
+            Ok(Some(h)) => {
+                p.workspace = Workspace::Haeuser;
+                p.zaehlungen_offen = false;
+                p.haus = Some(h);
+                p.auswahl = None;
+            }
+            Ok(None) => self.melden(
+                format!("Ein Haus „{nr}“ gibt es in diesem Projekt nicht."),
+                true,
+            ),
+            Err(e) => self.melden(e.to_string(), true),
+        }
+    }
+
+    pub fn abo(&self) -> Subscription<Message> {
+        Subscription::batch([
+            event::listen_with(taste),
+            iced::window::open_events().map(|_| Message::FensterOffen),
+            menueleiste::abo(),
+        ])
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        let mut spalte = column![shell::anwendungsleiste(self)];
+        if let Some(p) = self.projekt()
+            && !self.datei_offen
+        {
+            spalte = spalte.push(shell::werkzeugleiste(p));
+        }
+        if let Some(m) = &self.meldung {
+            spalte = spalte.push(shell::meldung(m));
+        }
+        let inhalt: Element<'_, Message> = match self.tabs.get(self.aktiv) {
+            Some(Tab::Projekt(p)) if !self.datei_offen => shell::workspace(p),
+            _ => start::datei_ansicht(self),
+        };
+        spalte = spalte.push(container(inhalt).width(Length::Fill).height(Length::Fill));
+        let basis = container(spalte)
+            .style(stil::grund)
+            .width(Length::Fill)
+            .height(Length::Fill);
+        if self.menue.is_none()
+            && let Some(p) = self.projekt()
+            && !p.treffer.is_empty()
+        {
+            return stack![basis, shell::treffer_overlay(p)].into();
+        }
+        match self.menue {
+            Some(menue) => stack![
+                basis,
+                mouse_area(
+                    container(ui::abstand::<Message>(0.0))
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                )
+                .on_press(Message::MenueSchliessen),
+                shell::menue_overlay(self, menue),
+            ]
+            .into(),
+            None => basis.into(),
+        }
+    }
+}
+
+/// Tastenkürzel: Strg/Cmd+1–4 für die Workspaces, +N neues Projekt, +O öffnen, Esc schließt Menüs.
+fn taste(ereignis: Event, _status: event::Status, _fenster: iced::window::Id) -> Option<Message> {
+    let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = ereignis else {
+        return None;
+    };
+    match key.as_ref() {
+        keyboard::Key::Named(keyboard::key::Named::Escape) => Some(Message::MenueSchliessen),
+        keyboard::Key::Named(keyboard::key::Named::Tab) => {
+            Some(Message::FokusWeiter(!modifiers.shift()))
+        }
+        // diese Kürzel gehören dann der Menüleiste von macOS
+        keyboard::Key::Character(_) if modifiers.command() && menueleiste::aktiv() => None,
+        keyboard::Key::Character(c) if modifiers.command() => match c {
+            "1" => Some(Message::WorkspaceWaehlen(Workspace::Haeuser)),
+            "2" => Some(Message::WorkspaceWaehlen(Workspace::Karte)),
+            "3" => Some(Message::WorkspaceWaehlen(Workspace::Quellen)),
+            "4" => Some(Message::WorkspaceWaehlen(Workspace::Pruefen)),
+            "z" if modifiers.shift() => Some(Message::Wiederholen),
+            "z" | "Z" if !modifiers.shift() => Some(Message::Rueckgaengig),
+            "Z" | "y" => Some(Message::Wiederholen),
+            "n" => Some(Message::NeuesProjekt),
+            "o" => Some(Message::Oeffnen),
+            _ => None,
+        },
+        _ => None,
+    }
+}

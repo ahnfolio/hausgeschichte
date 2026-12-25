@@ -1,0 +1,90 @@
+//! Kern von Hausgeschichte: Projektdatei, Datenmodell, Prüfliste und Export.
+
+pub mod abfragen;
+pub mod abschrift;
+pub mod ansicht;
+pub mod bearbeiten;
+pub mod datum;
+pub mod erfassen;
+pub mod export;
+pub mod folge;
+pub mod gebaeude;
+pub mod hausnummer;
+pub mod karte;
+pub mod personen;
+pub mod projekt;
+pub mod pruefarten;
+pub mod regeln;
+pub mod schreiben;
+pub mod suche;
+pub mod ueber_haeuser;
+pub mod verlauf;
+pub mod zaehlungen;
+pub mod zusatz;
+
+pub use abfragen::{PruefEintrag, Zaehler};
+pub use ansicht::{
+    FundstelleDetail, FundstelleZeile, HausAnsicht, HausKurz, NennungDetail, QuelleImHaus,
+    QuelleInfo,
+};
+pub use erfassen::{ErfassteNennung, Erfassung};
+pub use export::{Export, als_json};
+pub use folge::{Beleg, Besitzer};
+pub use gebaeude::{ErfasstesGebaeude, Wertgeschichte, wertgeschichte};
+pub use karte::{
+    FlaechenArt, NeuerPlan, PlanAnsicht, PlanBeschriftung, PlanFlaeche, PlanImport, PlanInfo,
+};
+pub use personen::{GruppenArt, NamensGruppe, NennungKurz, PersonKurz};
+pub use projekt::Projekt;
+pub use pruefarten::{
+    PruefFall, PruefRegel, PruefUntergruppe, Pruefgrund, Pruefgruppe,
+    zerlegen as pruefgrund_zerlegen,
+};
+pub use regeln::{Bedeutung, Folge, Zuordnungsregel, Zuordnungsregeln};
+pub use schreiben::{
+    EreignisId, FundstelleId, HausId, NeueFundstelle, NeuePerson, NeueQuelle, NeuesEreignis,
+    NeuesGebaeude, PersonId, QuelleId, Schreiber,
+};
+pub use suche::{Treffer, TrefferArt};
+pub use ueber_haeuser::{
+    Einschaetzung, HausKennung, Hinweis, KandidatPerson, NennungenImHaus, PersonAnsicht,
+    PersonNennung, PersonVerweis, PersonenKandidat, Zeitraum,
+};
+pub use verlauf::Stand;
+pub use zaehlungen::{
+    HausZuordnung, Reparatur, ZaehlungInfo, ZuordnungZeile, ZuordnungsStatus, ZuordnungsVorschlag,
+};
+pub use zusatz::Generation;
+
+use std::path::PathBuf;
+
+/// Fehler des Kerns. Meldungen sind für Menschen geschrieben.
+#[derive(Debug, thiserror::Error)]
+pub enum Fehler {
+    #[error("Die Datei {0} gibt es schon. Bitte einen neuen Dateinamen wählen.")]
+    DateiExistiert(PathBuf),
+    #[error("Die Projektdatei enthält schon Daten.")]
+    NichtLeer,
+    #[error("Datenbankfehler: {0}")]
+    Datenbank(#[source] rusqlite::Error),
+    #[error(
+        "Die Projektdatei ist nur zum Lesen geöffnet (oder schreibgeschützt); \
+         Änderungen sind nicht möglich."
+    )]
+    NurLesend,
+    #[error("{0}")]
+    Ungueltig(String),
+}
+
+impl From<rusqlite::Error> for Fehler {
+    /// Schreibversuche auf eine lesend geöffnete Datei bekommen eine eigene Meldung.
+    fn from(e: rusqlite::Error) -> Self {
+        if e.sqlite_error_code() == Some(rusqlite::ErrorCode::ReadOnly) {
+            Fehler::NurLesend
+        } else {
+            Fehler::Datenbank(e)
+        }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Fehler>;

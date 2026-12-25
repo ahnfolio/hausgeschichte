@@ -1,0 +1,17 @@
+[package]
+name = "import-brandkataster"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kern = { path = "../kern" }
+quick-xml = "0.42.0"
+regex = "1.13.1"
+thiserror = "2.0.21"
+zip = { version = "9.6.0", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+rusqlite = "0.43.0"
+serde_json = "1.0.154"
+tempfile = "3.27.0"

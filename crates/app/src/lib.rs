@@ -1,0 +1,22 @@
+//! Hausgeschichte: Desktop-App für Haus- und Ortsforschung (iced).
+
+pub mod app;
+pub mod datei;
+pub mod erfassen;
+pub mod haeuser;
+pub mod karte;
+pub mod menueleiste;
+pub mod namen;
+pub mod original;
+pub mod personen;
+pub mod pruefarten;
+pub mod pruefen;
+pub mod quellen;
+pub mod regeln;
+pub mod shell;
+pub mod start;
+pub mod stil;
+pub mod tabelle;
+pub mod ui;
+pub mod zaehlungen;
+pub mod zuletzt;
