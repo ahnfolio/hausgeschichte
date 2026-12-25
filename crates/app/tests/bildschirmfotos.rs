@@ -1,0 +1,519 @@
+//! Bildschirmfotos aller Ansichten zum Vergleich mit den Artboards.
+//! Von Hand: `cargo test -p hausgeschichte-app --test bildschirmfotos -- --ignored`
+//! Ausgabe: `target/bildschirmfotos/*.png`
+
+mod gemeinsam;
+
+use std::borrow::Cow;
+use std::path::PathBuf;
+
+use hausgeschichte_app::app::App;
+use hausgeschichte_app::stil;
+use iced::Theme;
+use iced_test::simulator::Simulator;
+
+fn ordner() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/bildschirmfotos")
+}
+
+pub fn foto(app: &App, name: &str) {
+    foto_in(app, name, (1440.0, 900.0));
+}
+
+/// Bildschirmfoto in einer bestimmten Fenstergröße.
+pub fn foto_in(app: &App, name: &str, groesse: (f32, f32)) {
+    let settings = iced::Settings {
+        fonts: stil::SCHRIFTEN.iter().map(|f| Cow::Borrowed(*f)).collect(),
+        default_font: stil::SANS,
+        ..Default::default()
+    };
+    let mut ui = Simulator::with_size(settings, groesse, app.view());
+    let bild = ui.snapshot(&Theme::Light).unwrap();
+    let ziel = ordner().join(name);
+    for eintrag in std::fs::read_dir(ordner()).into_iter().flatten().flatten() {
+        if eintrag.file_name().to_string_lossy().starts_with(name) {
+            let _ = std::fs::remove_file(eintrag.path());
+        }
+    }
+    assert!(bild.matches_image(&ziel).unwrap());
+}
+
+#[test]
+#[ignore]
+fn bildschirmfotos() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::mit_zuletzt(Some(dir.path().join("z.json")));
+    foto(&app, "01-start");
+
+    let (_d, mut app) = gemeinsam::haselbronn();
+    foto(&app, "02-haeuser-uebersicht");
+    let _ = app.update(hausgeschichte_app::app::Message::DateiAnsicht);
+    foto(&app, "02b-datei-im-projekt");
+    let _ = app.update(hausgeschichte_app::app::Message::ZurueckZumProjekt);
+    {
+        use hausgeschichte_app::app::{ErfFeld, Message, ZeilenFeld};
+        app.haus_oeffnen("102");
+        let _ = app.update(Message::FundstelleNeu);
+        let _ = app.update(Message::ErfFeld(ErfFeld::Angabe, "S. 7".into()));
+        let _ = app.update(Message::ErfZeile(0, ZeilenFeld::Vorname, "Hans".into()));
+        let _ = app.update(Message::ErfZeile(0, ZeilenFeld::Nachname, "Kraus".into()));
+        let _ = app.update(Message::ErfZeileNeu);
+        foto(&app, "02c-fundstelle-neu");
+        let _ = app.update(Message::ErfAbbrechen);
+        let id = app.projekt().unwrap().haus.as_ref().unwrap().quellen[1].fundstellen[0].id;
+        let _ = app.update(Message::FundstelleBearbeiten(id));
+        foto(&app, "02d-fundstelle-bearbeiten");
+        let _ = app.update(Message::ErfAbbrechen);
+        let _ = app.update(Message::AlleHaeuser);
+    }
+    {
+        use hausgeschichte_app::app::Message;
+        let liste = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../import-tabelle/tests/daten/steuerliste.csv");
+        let _ = app.update(Message::WorkspaceWaehlen(
+            hausgeschichte_app::app::Workspace::Quellen,
+        ));
+        foto(&app, "02g-quellen-werkzeuge");
+        let _ = app.update(Message::TabelleGewaehlt(Some(vec![liste])));
+        foto(&app, "02h-tabelle-quelle");
+        let _ = app.update(Message::ImpWeiter);
+        foto(&app, "02e-tabelle-spalten");
+        let _ = app.update(Message::ImpWeiter);
+        foto(&app, "02f-tabelle-vorschau");
+        let _ = app.update(Message::ImpAbbrechen);
+        let _ = app.update(Message::MeldungSchliessen);
+    }
+    {
+        use hausgeschichte_app::app::{Message, Workspace};
+        let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+        let _ = app.update(Message::PruefenBerichtigen);
+        foto(&app, "06b-pruefen-berichtigen");
+        let _ = app.update(Message::ErfAbbrechen);
+        let _ = app.update(Message::PruefArtWaehlen(
+            hausgeschichte_app::app::PruefArt::Namen,
+        ));
+        foto(&app, "06c-pruefen-namen");
+        // Issue #6: Zeitraum je Person, Original eingeblendet
+        let f = app.projekt().unwrap().namens_gruppen[0].personen[0].nennungen[0].fundstelle_id;
+        let _ = app.update(Message::OriginalUmschalten(f));
+        foto(&app, "06f-pruefen-namen-original");
+        let _ = app.update(Message::OriginalUmschalten(f));
+        let _ = app.update(Message::PruefArtWaehlen(
+            hausgeschichte_app::app::PruefArt::Regeln,
+        ));
+        foto(&app, "06g-pruefen-regeln");
+        let _ = app.update(Message::PruefArtWaehlen(
+            hausgeschichte_app::app::PruefArt::Arten,
+        ));
+        let detail = app.projekt().unwrap().pruef_gruppen[0].untergruppen[0]
+            .detail
+            .clone();
+        let _ = app.update(Message::ArtDetailWaehlen(detail));
+        foto(&app, "06d-pruefen-nach-art");
+        let _ = app.update(Message::ArtWaehlen(kern::pruefarten::ART_VERTAUSCHT.into()));
+        foto(&app, "06e-pruefen-nach-art-namen");
+        let _ = app.update(Message::PruefArtWaehlen(
+            hausgeschichte_app::app::PruefArt::Fundstellen,
+        ));
+        let _ = app.update(Message::WorkspaceWaehlen(Workspace::Haeuser));
+    }
+    {
+        use hausgeschichte_app::app::{Message, Workspace};
+        let _ = app.update(Message::ZaehlungName("Zählung 1817".into()));
+        let _ = app.update(Message::ZaehlungAnlegen);
+        let p = app.projekt().unwrap();
+        let alt = p.zaehlungen[0].id;
+        let neu = p
+            .zaehlungen
+            .iter()
+            .find(|z| z.name == "Zählung 1817")
+            .unwrap()
+            .id;
+        let qs: Vec<i64> = p
+            .quellen
+            .iter()
+            .filter(|q| matches!(q.signatur.as_deref(), Some("B VII 4") | Some("B VII 5")))
+            .map(|q| q.id)
+            .collect();
+        for q in qs {
+            let _ = app.update(Message::QuelleZaehlung(q, neu));
+        }
+        let _ = app.update(Message::ZuordnungVorschlagen { alt, neu });
+        let _ = app.update(Message::MeldungSchliessen);
+        let _ = app.update(Message::WorkspaceWaehlen(Workspace::Quellen));
+        let _ = app.update(Message::ZaehlungenZeigen);
+        foto(&app, "09-zaehlungen");
+        let _ = app.update(Message::ZaehlungWaehlen(neu));
+        app.haus_oeffnen("125");
+        foto(&app, "10-haus-125-vorschlag");
+        // Zuordnung bestätigen: die Folge läuft über beide Zählungen
+        let z = app.projekt().unwrap().haus.as_ref().unwrap().zuordnungen[0].id;
+        let _ = app.update(Message::ZuordnungSetzen(z, kern::ZuordnungsStatus::Sicher));
+        app.haus_oeffnen("125");
+        foto(&app, "11-haus-125-fortlaufend");
+
+        // Prüfen › Personen: Paare über Häuser, breit nebeneinander, schmal untereinander
+        use hausgeschichte_app::app::PruefArt;
+        let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+        let _ = app.update(Message::PruefArtWaehlen(PruefArt::Personen));
+        foto(&app, "12-pruefen-personen");
+        let f = app.projekt().unwrap().personen_ansichten[0].haeuser[0].nennungen[0].fundstelle_id;
+        let _ = app.update(Message::OriginalUmschalten(f));
+        foto(&app, "12e-pruefen-personen-original");
+        let _ = app.update(Message::OriginalUmschalten(f));
+        let _ = app.update(Message::PersonenFilter(
+            hausgeschichte_app::app::PaarFilter::AltJung,
+        ));
+        foto(&app, "12f-pruefen-personen-alt-jung");
+        foto_in(&app, "12b-pruefen-personen-schmal", (1000.0, 800.0));
+        let _ = app.update(Message::PersonenFilter(
+            hausgeschichte_app::app::PaarFilter::Generation,
+        ));
+        foto(&app, "12c-pruefen-personen-generation");
+        let _ = app.update(Message::PersonenFilter(
+            hausgeschichte_app::app::PaarFilter::Alle,
+        ));
+        // zusammenführen: die Herkunft-Leiste zeigt das andere Haus
+        let x = app.projekt().unwrap().personen_sichtbar()[0].clone();
+        // Herkunft der früheren Person: Knopf zu den ähnlichen Personen
+        let haus = app.projekt().unwrap().personen_ansichten[0].haeuser[0]
+            .haus
+            .clone()
+            .unwrap();
+        let _ = app.update(Message::HausInZaehlung(haus.zaehlung_id, haus.nr.clone()));
+        let ereignis =
+            app.projekt().unwrap().personen_ansichten[0].haeuser[0].nennungen[0].ereignis_id;
+        let _ = app.update(Message::NennungWaehlen(ereignis));
+        foto(&app, "13b-herkunft-aehnliche-personen");
+        let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+        let _ = app.update(Message::PersonenDieselbe);
+        foto(&app, "12d-pruefen-personen-meldung");
+        let p = app.projekt().unwrap();
+        let person = [x.a.id, x.b.id]
+            .into_iter()
+            .find(|id| p.projekt.person_ansicht(*id).unwrap().is_some())
+            .unwrap();
+        let haus = p.projekt.person_ansicht(person).unwrap().unwrap().haeuser[0]
+            .haus
+            .clone()
+            .unwrap();
+        let _ = app.update(Message::HausInZaehlung(haus.zaehlung_id, haus.nr.clone()));
+        let ereignis = app
+            .projekt()
+            .unwrap()
+            .haus
+            .as_ref()
+            .unwrap()
+            .quellen
+            .iter()
+            .flat_map(|q| &q.fundstellen)
+            .flat_map(|f| &f.nennungen)
+            .find(|n| n.person_id == person)
+            .unwrap()
+            .ereignis_id;
+        let _ = app.update(Message::NennungWaehlen(ereignis));
+        foto(&app, "13-herkunft-auch-genannt-in");
+        let _ = app.update(Message::Rueckgaengig);
+        let _ = app.update(Message::MeldungSchliessen);
+        let _ = app.update(Message::PruefArtWaehlen(PruefArt::Fundstellen));
+        let _ = app.update(Message::ZaehlungWaehlen(neu));
+        let _ = app.update(Message::WorkspaceWaehlen(Workspace::Haeuser));
+    }
+    let _ = app.update(hausgeschichte_app::app::Message::HausOeffnen("102".into()));
+    foto(&app, "03-haus-102");
+    let _ = app.update(hausgeschichte_app::app::Message::FolgeAnsichtWaehlen(
+        hausgeschichte_app::app::FolgeAnsicht::NachQuellen,
+    ));
+    foto(&app, "03b-haus-102-nach-quellen");
+    let _ = app.update(hausgeschichte_app::app::Message::FolgeAnsichtWaehlen(
+        hausgeschichte_app::app::FolgeAnsicht::Fortlaufend,
+    ));
+    let ereignis = app
+        .projekt()
+        .unwrap()
+        .haus
+        .as_ref()
+        .unwrap()
+        .quellen
+        .iter()
+        .flat_map(|q| &q.fundstellen)
+        .flat_map(|f| &f.nennungen)
+        .find(|n| n.name() == "Martin Falkner")
+        .unwrap()
+        .ereignis_id;
+    let _ = app.update(hausgeschichte_app::app::Message::NennungWaehlen(ereignis));
+    foto(&app, "04-haus-102-herkunft");
+    let _ = app.update(hausgeschichte_app::app::Message::WorkspaceWaehlen(
+        hausgeschichte_app::app::Workspace::Quellen,
+    ));
+    let b4 = app.projekt().unwrap().quellen[3].id;
+    let _ = app.update(hausgeschichte_app::app::Message::QuelleWaehlen(b4));
+    foto(&app, "05-quellen");
+    let _ = app.update(hausgeschichte_app::app::Message::WorkspaceWaehlen(
+        hausgeschichte_app::app::Workspace::Pruefen,
+    ));
+    let _ = app.update(hausgeschichte_app::app::Message::PruefenQuelle(Some(b4)));
+    let _ = app.update(hausgeschichte_app::app::Message::PruefenWeiter);
+    let _ = app.update(hausgeschichte_app::app::Message::GrundWeiter);
+    foto(&app, "06-pruefen");
+    let _ = app.update(hausgeschichte_app::app::Message::AlleHaeuser);
+    let _ = app.update(hausgeschichte_app::app::Message::Suche("Falkner".into()));
+    foto(&app, "07-suche");
+    let _ = app.update(hausgeschichte_app::app::Message::MenueSchliessen);
+    let _ = app.update(hausgeschichte_app::app::Message::WorkspaceWaehlen(
+        hausgeschichte_app::app::Workspace::Karte,
+    ));
+    foto(&app, "08-karte");
+    // Issue #6: gemeinsame Besitzer als eine Stufe, „nun“ als Nachfolger ohne Jahr
+    let _ = app.update(hausgeschichte_app::app::Message::HausOeffnen("108".into()));
+    foto(&app, "15-haus-108-gemeinsame-besitzer");
+}
+
+/// Prüfen › Personen mit echten Daten. Nur mit einer Kopie der Projektdatei:
+/// `HAUSGESCHICHTE_ECHT=/pfad/zur/kopie.hausgeschichte cargo test -p hausgeschichte-app
+/// --test bildschirmfotos echte_daten -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn echte_daten_personen() {
+    use hausgeschichte_app::app::{Message, PruefArt, Workspace};
+    let Some(pfad) = std::env::var_os("HAUSGESCHICHTE_ECHT") else {
+        eprintln!("HAUSGESCHICHTE_ECHT nicht gesetzt");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::mit_zuletzt(Some(dir.path().join("z.json")));
+    let _ = app.update(Message::OeffnenGewaehlt(Some(PathBuf::from(pfad))));
+    let _ = app.update(Message::MeldungSchliessen);
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+    let start = std::time::Instant::now();
+    let _ = app.update(Message::PruefArtWaehlen(PruefArt::Personen));
+    let p = app.projekt().unwrap();
+    println!(
+        "{} Paare in {:.2} s",
+        p.personen_paare.len(),
+        start.elapsed().as_secs_f32()
+    );
+    for x in p.personen_sichtbar().iter().take(15) {
+        println!(
+            "{} ({}×) {} | {}",
+            x.hinweis.staerke(),
+            x.haeufigkeit,
+            x.a.name,
+            x.hinweis
+                .leitend()
+                .map(|e| hausgeschichte_app::personen::hinweis_text(e, x))
+                .unwrap_or_default()
+        );
+    }
+    foto(&app, "20-echt-pruefen-personen");
+}
+
+/// Karte: Abgleich nach dem Import, ganzer Plan, gezoomt mit Hover, Handkorrektur.
+#[test]
+#[ignore]
+fn karte() {
+    use hausgeschichte_app::app::Message;
+    let (_d, mut app) = gemeinsam::haselbronn();
+    let _ = app.update(Message::ZaehlungName("Zählung 1817".into()));
+    let _ = app.update(Message::ZaehlungAnlegen);
+    let p = app.projekt().unwrap();
+    let neu = p
+        .zaehlungen
+        .iter()
+        .find(|z| z.name == "Zählung 1817")
+        .unwrap()
+        .id;
+    let qs: Vec<i64> = p
+        .quellen
+        .iter()
+        .filter(|q| matches!(q.signatur.as_deref(), Some("B VII 4") | Some("B VII 5")))
+        .map(|q| q.id)
+        .collect();
+    for q in qs {
+        let _ = app.update(Message::QuelleZaehlung(q, neu));
+    }
+    let svg =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../beispiel/Hausnummernplan 1833.svg");
+    let _ = app.update(Message::KarteGewaehlt(Some(svg)));
+    let _ = app.update(Message::KarteImpName("Hausnummernplan 1833".into()));
+    let _ = app.update(Message::KarteImpJahr("1833".into()));
+    let _ = app.update(Message::KarteImpHerkunft(
+        "erfunden, für das Beispieldorf".into(),
+    ));
+    let _ = app.update(Message::KarteImpZaehlung(neu));
+    foto(&app, "14a-karte-import");
+    let _ = app.update(Message::KarteImpImportieren);
+    let _ = app.update(Message::MeldungSchliessen);
+    foto(&app, "14b-karte-abgleich");
+    let _ = app.update(Message::KarteImpFertig);
+    foto(&app, "14c-karte-ganz");
+    let flaeche = |app: &App, nr: &str| {
+        app.projekt()
+            .unwrap()
+            .plan
+            .as_ref()
+            .unwrap()
+            .flaechen
+            .iter()
+            .find(|f| f.nr.as_deref() == Some(nr))
+            .unwrap()
+            .id
+    };
+    let id = flaeche(&app, "125");
+    let _ = app.update(Message::KarteZeigen(id));
+    foto(&app, "14d-karte-gezoomt-hover");
+    // Handkorrektur: eine Fläche ohne Haus in der Nähe wählen
+    let frei = {
+        let p = app.projekt().unwrap();
+        let plan = p.plan.as_ref().unwrap();
+        let mitte = plan.flaeche(id).unwrap().mitte();
+        plan.flaechen
+            .iter()
+            .filter(|f| f.haus_id.is_none() && f.art == kern::FlaechenArt::Haus)
+            .min_by(|a, b| {
+                let d = |f: &kern::PlanFlaeche| {
+                    let [x, y] = f.mitte();
+                    (x - mitte[0]).powi(2) + (y - mitte[1]).powi(2)
+                };
+                d(a).total_cmp(&d(b))
+            })
+            .unwrap()
+            .id
+    };
+    let _ = app.update(Message::KarteSchweben(Some(frei)));
+    let _ = app.update(Message::KarteKlick(frei));
+    let _ = app.update(Message::KarteNummer("161".into()));
+    foto(&app, "14e-karte-zuordnen");
+    let _ = app.update(Message::KarteSchweben(None));
+    let _ = app.update(Message::KarteKlick(id));
+    foto(&app, "14f-haus-auf-der-karte");
+}
+
+/// Nur die Ansichten zu Gebäuden und Werten:
+/// `cargo test -p hausgeschichte-app --test bildschirmfotos gebaeude -- --ignored`
+#[test]
+#[ignore]
+fn bildschirmfotos_gebaeude() {
+    use hausgeschichte_app::app::Message;
+    let (_d, mut app) = gemeinsam::haselbronn();
+    app.haus_oeffnen("102");
+    foto_in(&app, "16-haus-102-wertgeschichte", (1440.0, 1500.0));
+    let id = app.projekt().unwrap().haus.as_ref().unwrap().quellen[3].fundstellen[0].id;
+    let _ = app.update(Message::FundstelleBearbeiten(id));
+    let _ = app.update(Message::ErfGebaeudeNeu);
+    let _ = app.update(Message::ErfGebaeude(
+        4,
+        hausgeschichte_app::app::GebaeudeFeld::Art,
+        "Holzremise".into(),
+    ));
+    let _ = app.update(Message::ErfGebaeude(
+        4,
+        hausgeschichte_app::app::GebaeudeFeld::Wert,
+        "ges. 30".into(),
+    ));
+    foto_in(&app, "17-fundstelle-gebaeude", (1440.0, 1200.0));
+}
+
+/// Häuser per Klick setzen, auf dem Plan von 1833 und auf einem Bild:
+/// `cargo test -p hausgeschichte-app --test bildschirmfotos setzen -- --ignored`
+#[test]
+#[ignore]
+fn haeuser_setzen() {
+    use hausgeschichte_app::app::Message;
+    let (d, mut app) = gemeinsam::haselbronn();
+    let svg =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../beispiel/Hausnummernplan 1833.svg");
+    let _ = app.update(Message::KarteGewaehlt(Some(svg)));
+    let _ = app.update(Message::KarteImpName("Hausnummernplan 1833".into()));
+    let _ = app.update(Message::KarteImpImportieren);
+    let _ = app.update(Message::KarteImpFertig);
+    let _ = app.update(Message::MeldungSchliessen);
+    let (id, [x, y]) = {
+        let plan = app.projekt().unwrap().plan.as_ref().unwrap();
+        let f = plan.flaechen.iter().find(|f| f.nr.as_deref() == Some("55"));
+        let f = f.unwrap();
+        (f.id, f.mitte())
+    };
+    let _ = app.update(Message::KarteZeigen(id));
+    let _ = app.update(Message::KarteSchweben(None));
+    // auf dasselbe Haus, dann auf freie Stellen daneben
+    let _ = app.update(Message::KarteSetzen("55 ½".into()));
+    let _ = app.update(Message::KarteSetzenBei([x, y]));
+    let mut frei = Vec::new();
+    {
+        let plan = app.projekt().unwrap().plan.as_ref().unwrap();
+        for i in 0..400 {
+            let w = f64::from(i) * 0.7;
+            let p = [x + w.cos() * f64::from(i), y + w.sin() * f64::from(i)];
+            if plan.flaeche_bei(p[0], p[1]).is_none()
+                && frei
+                    .iter()
+                    .all(|q: &[f64; 2]| (q[0] - p[0]).hypot(q[1] - p[1]) > 70.0)
+            {
+                frei.push(p);
+            }
+        }
+    }
+    for p in frei.iter().take(3) {
+        let _ = app.update(Message::KarteSetzenBei(*p));
+    }
+    foto(&app, "18a-haeuser-setzen");
+    let hand = {
+        let plan = app.projekt().unwrap().plan.as_ref().unwrap();
+        plan.flaechen
+            .iter()
+            .find(|f| f.nr.as_deref() == Some("55 ½"))
+            .unwrap()
+            .id
+    };
+    let _ = app.update(Message::KarteAnwaehlen(hand));
+    foto_in(&app, "18b-gesetztes-haus", (1024.0, 700.0));
+
+    // als Scan dient das Foto von eben
+    let scan = std::fs::read_dir(ordner())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.to_string_lossy().contains("18a-haeuser-setzen"))
+        .unwrap();
+    let kopie = d.path().join("scan.png");
+    std::fs::copy(scan, &kopie).unwrap();
+    let _ = app.update(Message::KarteGewaehlt(Some(kopie)));
+    foto(&app, "18c-scan-import");
+    let _ = app.update(Message::KarteImpImportieren);
+    let _ = app.update(Message::KarteSetzen("1".into()));
+    for i in 0..6 {
+        let s = f64::from(i);
+        let _ = app.update(Message::KarteSetzenBei([
+            400.0 + s * 250.0,
+            500.0 + s * 90.0,
+        ]));
+    }
+    foto(&app, "18d-scan-mit-haeusern");
+}
+
+/// Knopf und Dialog der Aktualisierung, dazu das Hilfe-Menü.
+#[test]
+#[ignore]
+fn neue_fassung() {
+    use hausgeschichte_app::aktualisierung::einstellungen::Fassung;
+    use hausgeschichte_app::aktualisierung::{AktualisierungNachricht as N, Phase, quelle};
+    use hausgeschichte_app::app::{Menue, Message};
+    let (_d, mut app) = gemeinsam::haselbronn();
+    let datei = quelle::DATEI.unwrap();
+    app.aktualisierung.einstellungen.aktualisierung.gefunden = Some(Fassung {
+        version: "99.1.0".into(),
+        seite: format!("{}/tag/v99.1.0", quelle::SEITE),
+        url: format!("{}/download/v99.1.0/{datei}", quelle::SEITE),
+        sha256: "a1".repeat(32),
+        groesse: 14_000_000,
+    });
+    let _ = app.update(Message::MenueUmschalten(Menue::Hilfe));
+    foto(&app, "19a-hilfe-menue");
+    let _ = app.update(Message::Aktualisierung(N::Zeigen));
+    foto(&app, "19b-neue-fassung");
+    app.aktualisierung.phase = Phase::Laedt {
+        bytes: 6_000_000,
+        abbrechen: Default::default(),
+    };
+    foto(&app, "19c-laedt");
+}

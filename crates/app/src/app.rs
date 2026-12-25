@@ -6,6 +6,7 @@ use iced::widget::{column, container, mouse_area, stack, text_editor};
 use iced::{Element, Event, Length, Subscription, Task, event, keyboard};
 use kern::{FundstelleZeile, HausAnsicht, HausKurz, Projekt, QuelleInfo};
 
+use crate::aktualisierung::{self, AktualisierungNachricht};
 use crate::{
     datei, erfassen, karte, menueleiste, namen, personen, pruefarten, pruefen, quellen, regeln,
     shell, start, stil, tabelle, ui, zaehlungen, zuletzt,
@@ -97,10 +98,16 @@ pub enum Menue {
 pub struct Meldung {
     pub text: String,
     pub fehler: bool,
+    /// Knopf „Zur Download-Seite“ daneben.
+    pub download_seite: bool,
 }
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// Neue Fassung suchen, laden, einbauen.
+    Aktualisierung(AktualisierungNachricht),
+    /// Das Fenster soll zu.
+    Beenden,
     // Prüfen › Ähnliche Namen
     PruefArtWaehlen(PruefArt),
     NamenGehe(usize),
@@ -898,11 +905,14 @@ pub struct App {
     pub datei_offen: bool,
     /// Nach dem Anlegen gleich eine Tabelle zum Import wählen („Aus einer Tabelle“).
     pub tabelle_nach_neu: bool,
+    pub aktualisierung: aktualisierung::Zustand,
 }
 
 impl App {
     pub fn neu() -> (App, Task<Message>) {
-        (App::mit_zuletzt(zuletzt::standard_datei()), Task::none())
+        let mut app = App::mit_zuletzt(zuletzt::standard_datei());
+        let start = app.aktualisierung_beim_start();
+        (app, start)
     }
 
     pub fn mit_zuletzt(zuletzt_datei: Option<PathBuf>) -> App {
@@ -913,6 +923,7 @@ impl App {
         App {
             tabs: vec![Tab::Start],
             aktiv: 0,
+            aktualisierung: aktualisierung::Zustand::laden(zuletzt_datei.as_deref()),
             zuletzt,
             zuletzt_datei,
             meldung: None,
@@ -953,6 +964,7 @@ impl App {
         self.meldung = Some(Meldung {
             text: text.into(),
             fehler,
+            download_seite: false,
         });
     }
 
@@ -973,11 +985,22 @@ impl App {
             p.and_then(|p| p.rueckgaengig_text()),
             p.and_then(|p| p.wiederholen_text()),
             p.is_some(),
+            self.aktualisierung.sucht_beim_start(),
         );
         task
     }
 
     fn verarbeiten(&mut self, m: Message) -> Task<Message> {
+        let m = match m {
+            Message::Aktualisierung(n) => {
+                if !n.hintergrund() {
+                    self.menue = None;
+                }
+                return self.aktualisierung_nachricht(n);
+            }
+            Message::Beenden => return self.beenden(),
+            m => m,
+        };
         if !matches!(m, Message::MenueUmschalten(_)) {
             self.menue = None;
         }
@@ -1238,6 +1261,9 @@ impl App {
                     Some(menue)
                 };
             }
+            Message::MenueSchliessen if self.aktualisierung.dialog => {
+                self.aktualisierung.dialog = false;
+            }
             Message::MenueSchliessen => {
                 if self.menue.is_none() {
                     self.datei_offen = false;
@@ -1352,6 +1378,7 @@ impl App {
         Subscription::batch([
             event::listen_with(taste),
             iced::window::open_events().map(|_| Message::FensterOffen),
+            iced::window::close_requests().map(|_| Message::Beenden),
             menueleiste::abo(),
         ])
     }
@@ -1375,6 +1402,9 @@ impl App {
             .style(stil::grund)
             .width(Length::Fill)
             .height(Length::Fill);
+        if self.aktualisierung.dialog {
+            return stack![basis, aktualisierung::dialog(self)].into();
+        }
         if self.menue.is_none()
             && let Some(p) = self.projekt()
             && !p.treffer.is_empty()

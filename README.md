@@ -4,7 +4,9 @@ Wer lebte wann in welchem Haus, und woher wissen wir das? Hausgeschichte führt 
 
 *Hausgeschichte is a desktop app for house and local history research: who lived in which house, when, and according to which source. The interface is in German.*
 
-Hausgeschichte ist noch eine Vorschau. Die erste öffentliche Fassung ist in Vorbereitung, bis dahin lässt sich das Programm [selbst bauen](#selbst-bauen).
+![Ein Haus mit Besitzerfolge und Werten](bilder/haus.png)
+
+Hausgeschichte ist noch eine Vorschau. Die Bilder hier zeigen ein [erfundenes Dorf](beispiel/README.md), mit dem man das Programm auch gleich ausprobieren kann.
 
 ## Was es kann
 
@@ -16,7 +18,9 @@ Hausgeschichte ist noch eine Vorschau. Die erste öffentliche Fassung ist in Vor
 - **Mehrere Zählungen:** Wurden die Hausnummern neu vergeben, schlägt das Programm vor, welches alte Haus welchem neuen entspricht.
 - **Suchen** nach Hausnummer und Name, **Export** als JSON für eine eigene Website ([Format](docs/export-format.md)).
 
-Ein Projekt ist eine einzige Datei auf dem eigenen Rechner. Hausgeschichte braucht kein Konto und schickt nichts ins Internet.
+Ein Projekt ist eine einzige Datei auf dem eigenen Rechner. Hausgeschichte braucht kein Konto, und deine Daten bleiben auf dem Rechner. Ins Internet geht nur die Frage nach einer neuen Fassung: beim Start, höchstens einmal am Tag, bei GitHub; unter „Hilfe“ lässt sie sich abschalten.
+
+![Der Hausnummernplan als Karte](bilder/karte.png)
 
 ## Installieren
 
@@ -24,11 +28,11 @@ Die fertigen Dateien stehen unter [Releases](../../releases):
 
 | Rechner | Datei |
 | --- | --- |
-| **Mac** (ab macOS 11) | `Hausgeschichte-macos.zip` |
-| **Windows** (64 Bit) | `Hausgeschichte-windows.zip` |
-| **Linux** (64 Bit, Intel/AMD) | `Hausgeschichte-linux-x86_64.tar.gz` |
+| **Mac** (ab macOS 11) | `Hausgeschichte-macos.dmg` |
+| **Windows** 10 oder 11 (64 Bit) | `Hausgeschichte-Setup.exe` |
+| **Linux** (64 Bit, Intel/AMD) | `Hausgeschichte-x86_64.AppImage` |
 
-Hausgeschichte ist nicht bei Apple oder Microsoft angemeldet. Deshalb warnen Mac und Windows beim ersten Start. Was dann zu klicken ist, steht in den [Hinweisen zum Release](packaging/release-hinweise.md).
+Hausgeschichte ist nicht bei Apple oder Microsoft angemeldet. Deshalb warnen Mac und Windows beim ersten Start. Was dann zu klicken ist, steht in den [Hinweisen zum Release](packaging/release-hinweise.md). Neue Fassungen meldet Hausgeschichte danach selbst und baut sie auf Klick ein.
 
 ## Selbst bauen
 
@@ -46,9 +50,10 @@ cargo test --workspace
 | `crates/import-tabelle` | Import beliebiger Tabellen ([Regeln](docs/import-regeln.md)) |
 | `crates/import-brandkataster` | Leser für die Zellinger Brandkataster-Abschriften |
 | `crates/cli` | Kommandozeile `hausgeschichte` |
-| `packaging` | Pakete für Mac, Windows und Linux |
+| `packaging` | Installationsdateien für Mac, Windows und Linux |
+| `beispiel` | erfundenes Dorf zum Ausprobieren und für die Tests |
 
-Entwickelt wird in einem eigenen Arbeitsbereich, hier erscheinen die fertigen Fassungen. Dort liegen auch die echten Abschriften und die Tests, die sie brauchen. Hinweise wie „Issue #6“ im Quelltext meinen diesen Arbeitsbereich. Fehler und Wünsche gern unter „Issues“.
+Entwickelt wird in einem eigenen Arbeitsbereich, hier erscheinen die fertigen Fassungen. Dort liegen auch die echten Abschriften und einige Tests, die sie brauchen; alle übrigen Tests laufen hier mit dem erfundenen Dorf. Hinweise wie „Issue #6“ im Quelltext meinen diesen Arbeitsbereich. Fehler und Wünsche gern unter „Issues“.
 
 ## Lizenz
 

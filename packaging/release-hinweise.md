@@ -1,20 +1,63 @@
-Hausgeschichte: Haus- und Ortsforschung, Desktop-App (Vorabversion).
+Hausgeschichte: Wer lebte wann in welchem Haus, und woher wissen wir das? Desktop-App für Haus- und Ortsforschung (Vorschau).
 
-## Herunterladen und starten
+## Welche Datei brauche ich?
 
-- **macOS** (Apple Silicon und Intel): `Hausgeschichte-macos.zip` entpacken und `Hausgeschichte.app` in den Programme-Ordner ziehen. Die App ist nicht von Apple beglaubigt: Beim ersten Start mit **Rechtsklick › Öffnen** starten und bestätigen.
-- **Windows** (64 Bit): `Hausgeschichte-windows.zip` entpacken und `Hausgeschichte.exe` starten. Windows SmartScreen fragt beim ersten Start nach: **Weitere Informationen › Trotzdem ausführen**.
-- **Linux** (x86_64): `Hausgeschichte-linux-x86_64.tar.gz` entpacken und `hausgeschichte/hausgeschichte` starten. Benötigt eine Grafikumgebung mit Vulkan oder OpenGL.
+| Rechner | Datei |
+| --- | --- |
+| **Mac** (alle, ab macOS 11) | `Hausgeschichte-macos.dmg` |
+| **Windows** 10 oder 11 (64 Bit) | `Hausgeschichte-Setup.exe` |
+| **Linux** (64 Bit, Intel/AMD) | `Hausgeschichte-x86_64.AppImage` |
+
+Die Dateien stehen unten unter „Assets“. Entpacken muss man nichts.
+
+Hausgeschichte ist nicht bei Apple oder Microsoft angemeldet. Deshalb warnen Mac und Windows **beim ersten Start**. Das ist hier in Ordnung, wenn die Datei von dieser Seite stammt; danach startet Hausgeschichte ohne Nachfrage. Nach einer neuen Fassung kann die Warnung noch einmal kommen.
+
+### Mac
+
+1. `Hausgeschichte-macos.dmg` doppelklicken. Im Fenster das Symbol **Hausgeschichte** auf **Programme** ziehen.
+2. Im Ordner „Programme“ **Hausgeschichte** doppelklicken. Es kommt eine Meldung, dass Hausgeschichte nicht geöffnet wurde. Auf **Fertig** klicken (nicht „In den Papierkorb legen“).
+3. **Apfel-Menü › Systemeinstellungen … › Datenschutz & Sicherheit** öffnen und ganz nach unten rollen. Neben dem Hinweis auf Hausgeschichte **Dennoch öffnen** klicken, noch einmal **Dennoch öffnen** bestätigen und das Mac-Passwort eingeben.
+
+Bis macOS 14 geht es kürzer: mit der rechten Maustaste auf Hausgeschichte klicken, **Öffnen** wählen und noch einmal **Öffnen** klicken.
+
+### Windows
+
+1. `Hausgeschichte-Setup.exe` herunterladen und doppelklicken. Will der Browser die Datei nicht behalten: bei der Meldung auf **…** klicken, dann **Beibehalten** und **Trotzdem beibehalten**.
+2. Erscheint „Der Computer wurde durch Windows geschützt“: auf **Weitere Informationen** klicken, dann auf **Trotzdem ausführen**. Fehlt dieser Knopf und nennt Windows 11 die „Intelligente App-Steuerung“ (Smart App Control), lässt Windows Programme ohne Anmeldung bei Microsoft gar nicht zu. Dann bitte nichts umstellen, sondern unter „Issues“ melden.
+3. Den Schritten folgen. Ein Administrator-Passwort ist nicht nötig. Danach steht **Hausgeschichte** im Startmenü.
+
+Entfernen: unter Windows 11 **Einstellungen › Apps › Installierte Apps**, unter Windows 10 **Einstellungen › Apps › Apps & Features**; dort bei Hausgeschichte **Deinstallieren** wählen (vorher Hausgeschichte schließen). Deine Projekte bleiben erhalten.
+
+### Linux
+
+1. Mit der rechten Maustaste auf `Hausgeschichte-x86_64.AppImage` klicken, **Eigenschaften** wählen und **Als Programm ausführbar** einschalten (je nach Schreibtisch unter „Zugriffsrechte“). Im Terminal: `chmod +x Hausgeschichte-x86_64.AppImage`.
+2. Die Datei doppelklicken.
+
+Passiert dabei nichts, fehlen meist zwei Bausteine des Systems. Unter Ubuntu, Debian und Linux Mint im Terminal: `sudo apt install fuse3 libxkbcommon-x11-0`. Andere Systeme nennen sie ähnlich (`fuse3`, `libxkbcommon-x11`). Neue Fassungen lädt Hausgeschichte mit `curl`; fehlt es: `sudo apt install curl`. Nötig ist außerdem eine Grafikumgebung.
+
+### Neue Fassung
+
+Hausgeschichte meldet sich selbst: Gibt es eine neue Fassung, erscheint oben rechts **Neue Fassung**. Ein Klick darauf und auf **Jetzt aktualisieren** genügt. Ungefragt wird nichts eingebaut. Nachgesehen wird beim Start, höchstens einmal am Tag, bei GitHub; dabei wird nichts über dich oder deine Projekte verschickt. Abschalten: **Hilfe › Beim Start nachsehen** (Mac: **Hilfe › Beim Start nach neuer Fassung suchen**).
+
+Von Hand geht es auch: Hausgeschichte schließen und die neue Datei genauso öffnen; sie ersetzt die alte Fassung (auf dem Mac beim Ziehen **Ersetzen** wählen).
+
+## Ausprobieren
+
+Ein erfundenes Dorf mit Quellen und Hausnummernplan liegt im Ordner [`beispiel`](https://github.com/ahnfolio/hausgeschichte/tree/main/beispiel). Dort steht auch, wie man es einliest.
 
 ## Neu in 0.4
 
+- **Automatische Aktualisierung** und Installationsdateien für Mac, Windows und Linux.
 - **Karte:** einen Plan als SVG oder einen Scan (PNG, JPG) laden. Häuser, die im Plan fehlen, setzt du per Klick; ein Klick auf ein Haus öffnet es.
 - **Besitzerfolge:** fortlaufend über alle Quellen, mit gemeinsamen Besitzern und Nachfolgern.
 - **Gebäude und Werte:** erfassen, importieren und je Haus über die Jahre vergleichen.
 - **Personen über Häuser hinweg:** dieselbe Person zusammenführen, Vater und Sohn verknüpfen, Verschiedene getrennt halten.
 - **Prüfen nach Art:** gleichartige Fälle mit einer Regel auf einmal erledigen. Quellen lassen sich als Abschrift einer anderen kennzeichnen.
-- **Lizenz:** Hausgeschichte steht jetzt unter der GNU General Public License, Version 3.
 
 Projektdateien älterer Versionen werden beim Öffnen umgestellt. Ältere Programme können sie danach nicht mehr öffnen, deshalb vorher eine Kopie der Datei anlegen.
 
 Noch nicht: PDF als Karte, Nachzeichnen in der App, Zeitregler.
+
+## Lizenz
+
+GNU General Public License, Version 3. Die Lizenzen der fremden Bausteine liegen jeder Datei bei.

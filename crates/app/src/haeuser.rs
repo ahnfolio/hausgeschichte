@@ -8,13 +8,28 @@ use crate::app::{FolgeAnsicht, Message, ProjektTab};
 use crate::stil;
 use crate::ui::{halbfett, klein, t};
 
-/// Gruppen der Übersicht: (Titel, von, bis).
-const GRUPPEN: [(&str, f64, f64); 4] = [
-    ("1–99", 0.0, 100.0),
-    ("100–199", 100.0, 200.0),
-    ("200–299", 200.0, 300.0),
-    ("300–384", 300.0, f64::MAX),
-];
+/// Gruppen der Übersicht je hundert Nummern: (Titel, von, bis). Die letzte endet beim höchsten Haus.
+fn gruppen(haeuser: &[HausKurz]) -> Vec<(String, f64, f64)> {
+    let mut hunderter: Vec<u64> = haeuser
+        .iter()
+        .map(|h| (h.sortierung.max(0.0) / 100.0) as u64)
+        .collect();
+    hunderter.sort_unstable();
+    hunderter.dedup();
+    let hoechstes = haeuser.iter().map(|h| h.sortierung).fold(0.0, f64::max) as u64;
+    hunderter
+        .into_iter()
+        .map(|n| {
+            let (von, bis) = ((n * 100).max(1), (n * 100 + 99).min(hoechstes.max(1)));
+            let titel = if von >= bis {
+                von.to_string()
+            } else {
+                format!("{von}–{bis}")
+            };
+            (titel, (n * 100) as f64, ((n + 1) * 100) as f64)
+        })
+        .collect()
+}
 
 fn kachel(h: &HausKurz) -> Element<'_, Message> {
     let teil = h.nr.chars().any(|c| !c.is_ascii_digit());
@@ -154,7 +169,7 @@ pub fn uebersicht(p: &ProjektTab) -> Element<'_, Message> {
     if p.haeuser.is_empty() {
         inhalt = inhalt.push(t("Noch keine Häuser. Bringe unter Quellen › Tabelle importieren eine Quelle ins Projekt oder lege über „Neue Fundstelle“ eine von Hand an."));
     }
-    for (titel, von, bis) in GRUPPEN {
+    for (titel, von, bis) in gruppen(&p.haeuser) {
         let haeuser: Vec<&HausKurz> = p
             .haeuser
             .iter()

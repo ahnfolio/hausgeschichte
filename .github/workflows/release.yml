@@ -1,99 +1,68 @@
-# Baut die Desktop-App für macOS, Windows und Linux und hängt sie an ein GitHub-Release.
-# Auslöser: ein Tag wie „v0.1.0“. Von Hand (workflow_dispatch) wird nur gebaut, nicht veröffentlicht;
-# die Dateien liegen dann als Artefakte am Lauf.
+# Baut die Installationsdateien (bauen.yml) und hängt sie an ein GitHub-Release.
+# Von selbst, sobald auf main eine neue Version steht (`version` in crates/app/Cargo.toml, zu der
+# es noch kein Release gibt), und nur im öffentlichen Repository. Von Hand (workflow_dispatch)
+# wird nur gebaut und geprobt.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
-env:
-  CARGO_TERM_COLOR: always
+concurrency: release
 
 jobs:
-  bauen:
-    name: Bauen (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: macos
-            os: macos-latest
-          - name: windows
-            os: windows-latest
-          # ältere glibc, damit das Programm auch auf älteren Linux-Systemen startet
-          - name: linux
-            os: ubuntu-22.04
-    runs-on: ${{ matrix.os }}
+  version:
+    name: Neue Version?
+    if: github.repository == 'ahnfolio/hausgeschichte'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      neu: ${{ steps.v.outputs.neu }}
     steps:
       - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: macOS-App (Universal)
-        if: matrix.name == 'macos'
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cargo build --release -p hausgeschichte-app --target aarch64-apple-darwin
-          cargo build --release -p hausgeschichte-app --target x86_64-apple-darwin
-          lipo -create -output target/hausgeschichte-app-universal \
-            target/aarch64-apple-darwin/release/hausgeschichte-app \
-            target/x86_64-apple-darwin/release/hausgeschichte-app
-          HG_BINARY=target/hausgeschichte-app-universal packaging/macos/app-bauen.sh
-          ditto -c -k --keepParent target/Hausgeschichte.app Hausgeschichte-macos.zip
+          TAG="v$(sed -n 's/^version = "\(.*\)"/\1/p' crates/app/Cargo.toml | head -1)"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          DA=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "$TAG" <<< "$DA"; then NEU=nein; else NEU=ja; fi
+          echo "$TAG neu: $NEU"
+          echo "neu=$NEU" >> "$GITHUB_OUTPUT"
 
-      - name: Windows
-        if: matrix.name == 'windows'
-        shell: pwsh
-        run: |
-          cargo build --release -p hausgeschichte-app
-          New-Item -ItemType Directory -Force paket | Out-Null
-          Copy-Item target/release/hausgeschichte-app.exe paket/Hausgeschichte.exe
-          Copy-Item crates/app/assets/fonts/OFL.txt paket/OFL-Schriften.txt
-          Copy-Item LICENSE paket/LICENSE.txt
-          Copy-Item packaging/FREMDLIZENZEN.txt paket/FREMDLIZENZEN.txt
-          Compress-Archive -Path paket/* -DestinationPath Hausgeschichte-windows.zip
-
-      - name: Linux
-        if: matrix.name == 'linux'
-        run: |
-          cargo build --release -p hausgeschichte-app
-          mkdir -p paket/hausgeschichte
-          cp target/release/hausgeschichte-app paket/hausgeschichte/hausgeschichte
-          cp crates/app/assets/fonts/OFL.txt paket/hausgeschichte/OFL-Schriften.txt
-          cp LICENSE packaging/FREMDLIZENZEN.txt paket/hausgeschichte/
-          tar -czf Hausgeschichte-linux-x86_64.tar.gz -C paket hausgeschichte
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: hausgeschichte-${{ matrix.name }}
-          path: Hausgeschichte-*
-          if-no-files-found: error
+  bauen:
+    name: Bauen
+    needs: version
+    if: github.event_name == 'workflow_dispatch' || needs.version.outputs.neu == 'ja'
+    uses: ./.github/workflows/bauen.yml
 
   veroeffentlichen:
     name: Release veröffentlichen
-    needs: bauen
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: [version, bauen]
+    if: github.event_name == 'push' && needs.version.outputs.neu == 'ja'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
+          pattern: hausgeschichte-*
           path: dateien
           merge-multiple: true
       - name: Release anlegen
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dateien/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Hausgeschichte $GITHUB_REF_NAME" \
+          gh release create "$TAG" \
+            dateien/Hausgeschichte-macos.dmg dateien/Hausgeschichte-Setup.exe dateien/Hausgeschichte-x86_64.AppImage \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Hausgeschichte $TAG" \
             --notes-file packaging/release-hinweise.md \
             --prerelease

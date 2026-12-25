@@ -43,6 +43,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# Ohne Apple-Konto nur „ad hoc“ signiert. Nötig ist das trotzdem: Eine heruntergeladene App
+# ohne gültige Signatur des ganzen Bündels nennt macOS „beschädigt“ und bietet kein Öffnen an.
+codesign --force --sign - "$APP"
+codesign --verify --strict "$APP"
+
 echo "Gebaut: $APP"
 if [ "${1:-}" != "" ]; then
   mkdir -p "$1"

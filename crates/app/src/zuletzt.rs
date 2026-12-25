@@ -2,12 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
+/// Ordner im Einstellungsordner des Systems.
+pub const ORDNER: &str = "Hausgeschichte";
+
 /// Höchstens so viele Einträge werden gemerkt.
 pub const MAX: usize = 12;
 
 /// `…/Hausgeschichte/zuletzt.json` im Einstellungsordner des Systems.
 pub fn standard_datei() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("Hausgeschichte").join("zuletzt.json"))
+    dirs::config_dir().map(|d| d.join(ORDNER).join("zuletzt.json"))
 }
 
 /// Liest die Liste; eine fehlende oder kaputte Datei ergibt eine leere Liste.

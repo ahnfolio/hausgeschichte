@@ -1,0 +1,132 @@
+# Baut die Installationsdateien für macOS, Windows und Linux, probt sie (installieren,
+# starten, schließen, deinstallieren) und legt sie als Artefakte an den Lauf. Veröffentlicht
+# nichts; das macht nur release.yml bei einer neuen Version. Aufgerufen von release.yml.
+name: Installationsdateien
+
+on:
+  workflow_call:
+    inputs:
+      systeme:
+        description: Welche gebaut werden (Namen der Jobs)
+        type: string
+        default: macos windows linux
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    name: macOS (.dmg)
+    if: contains(inputs.systeme, 'macos')
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Bauen
+        run: |
+          cargo build --release -p hausgeschichte-app --target aarch64-apple-darwin --target x86_64-apple-darwin
+          lipo -create -output target/hausgeschichte-universal \
+            target/aarch64-apple-darwin/release/hausgeschichte-app \
+            target/x86_64-apple-darwin/release/hausgeschichte-app
+          HG_BINARY=target/hausgeschichte-universal packaging/macos/app-bauen.sh
+          packaging/macos/dmg-bauen.sh
+      - name: Proben
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/app/Cargo.toml | head -1)
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/abbild" target/Hausgeschichte-macos.dmg
+          ls -la "$RUNNER_TEMP/abbild"
+          APP="$RUNNER_TEMP/abbild/Hausgeschichte.app"
+          codesign --verify --strict --verbose=2 "$APP"
+          test "$(readlink "$RUNNER_TEMP/abbild/Programme")" = /Applications
+          test "$(lipo -archs "$APP/Contents/MacOS/hausgeschichte-app" | tr ' ' '\n' | sort | xargs)" = "arm64 x86_64"
+          test "$("$APP/Contents/MacOS/hausgeschichte-app" --version)" = "Hausgeschichte $VERSION"
+          hdiutil detach "$RUNNER_TEMP/abbild"
+          packaging/macos/aktualisieren-proben.sh target/Hausgeschichte-macos.dmg "$VERSION" /Applications
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hausgeschichte-macos
+          path: target/Hausgeschichte-macos.dmg
+          if-no-files-found: error
+
+  windows:
+    name: Windows (Setup.exe)
+    if: contains(inputs.systeme, 'windows')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Bauen
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          cargo build --release -p hausgeschichte-app
+          $version = (Select-String -Path crates/app/Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          "VERSION=$version" >> $env:GITHUB_ENV
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$version" packaging\windows\hausgeschichte.iss
+      - name: Proben (installieren, starten, schließen, deinstallieren)
+        run: packaging\windows\proben.ps1 -Setup target\Hausgeschichte-Setup.exe -Version $env:VERSION
+      # Bildschirmfotos der Probe zum Nachsehen (nicht Teil eines Releases)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: probe-windows
+          path: ${{ runner.temp }}/probe-*.png
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hausgeschichte-windows
+          path: target/Hausgeschichte-Setup.exe
+          if-no-files-found: error
+
+  linux:
+    name: Linux (.AppImage)
+    if: contains(inputs.systeme, 'linux')
+    # ältere glibc, damit das Programm auch auf älteren Linux-Systemen startet
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Bauen
+        run: |
+          packaging/linux/appimage-bauen.sh
+      - name: Proben (starten, schließen)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends xvfb xdotool python3-xlib imagemagick libxkbcommon-x11-0
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/app/Cargo.toml | head -1)
+          xvfb-run -a -s "-screen 0 1440x900x24" packaging/linux/proben.sh target/Hausgeschichte-x86_64.AppImage "$VERSION"
+      # Bildschirmfotos der Probe zum Nachsehen (nicht Teil eines Releases)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: probe-linux
+          path: ${{ runner.temp }}/probe-*.png
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hausgeschichte-linux
+          path: target/Hausgeschichte-x86_64.AppImage
+          if-no-files-found: error

@@ -6,10 +6,11 @@
 
 use iced::Subscription;
 
+use crate::aktualisierung::AktualisierungNachricht;
 use crate::app::{Message, Workspace};
 
 /// Kennungen aller eigenen Einträge (die Standardeinträge wie „Beenden“ kommen von macOS).
-pub const IDS: [&str; 14] = [
+pub const IDS: [&str; 16] = [
     "neu",
     "oeffnen",
     "datei-ansicht",
@@ -24,6 +25,8 @@ pub const IDS: [&str; 14] = [
     "ansicht-karte",
     "ansicht-quellen",
     "ansicht-pruefen",
+    "neue-fassung",
+    "beim-start-nachsehen",
 ];
 
 /// Nachricht der App zu einem Menüeintrag.
@@ -43,6 +46,10 @@ pub fn nachricht(id: &str) -> Option<Message> {
         "ansicht-karte" => Message::WorkspaceWaehlen(Workspace::Karte),
         "ansicht-quellen" => Message::WorkspaceWaehlen(Workspace::Quellen),
         "ansicht-pruefen" => Message::WorkspaceWaehlen(Workspace::Pruefen),
+        "neue-fassung" => Message::Aktualisierung(AktualisierungNachricht::Suchen),
+        "beim-start-nachsehen" => {
+            Message::Aktualisierung(AktualisierungNachricht::BeimStartUmschalten)
+        }
         _ => return None,
     })
 }
@@ -62,11 +69,16 @@ pub fn aktiv() -> bool {
 }
 
 /// Passt Rückgängig/Wiederholen und die Projekteinträge an den Zustand der App an.
-pub fn zustand(zurueck: Option<&str>, vor: Option<&str>, projekt_offen: bool) {
+pub fn zustand(
+    zurueck: Option<&str>,
+    vor: Option<&str>,
+    projekt_offen: bool,
+    sucht_beim_start: bool,
+) {
     #[cfg(target_os = "macos")]
-    macos::zustand(zurueck, vor, projekt_offen);
+    macos::zustand(zurueck, vor, projekt_offen, sucht_beim_start);
     #[cfg(not(target_os = "macos"))]
-    let _ = (zurueck, vor, projekt_offen);
+    let _ = (zurueck, vor, projekt_offen, sucht_beim_start);
 }
 
 /// Menüereignisse als Nachrichten.
@@ -84,7 +96,9 @@ mod macos {
 
     use iced::futures::{SinkExt, Stream, StreamExt};
     use muda::accelerator::Accelerator;
-    use muda::{AboutMetadata, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+    use muda::{
+        AboutMetadata, CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
+    };
 
     use crate::app::Message;
 
@@ -96,6 +110,7 @@ mod macos {
         vor: MenuItem,
         /// Einträge, die ein offenes Projekt brauchen.
         projekt: Vec<MenuItem>,
+        beim_start: CheckMenuItem,
     }
 
     thread_local! {
@@ -213,13 +228,22 @@ mod macos {
             ],
         )?;
         fenster.set_as_windows_menu_for_nsapp();
+        let beim_start = CheckMenuItem::with_id(
+            "beim-start-nachsehen",
+            "Beim Start nach neuer Fassung suchen",
+            true,
+            true,
+            None,
+        );
         let hilfe = Submenu::with_items(
             "Hilfe",
             true,
-            &[&PredefinedMenuItem::about(
-                Some("Über Hausgeschichte"),
-                None,
-            )],
+            &[
+                &eintrag("neue-fassung", "Nach neuer Fassung suchen", None),
+                &beim_start,
+                &trenner(),
+                &PredefinedMenuItem::about(Some("Über Hausgeschichte"), None),
+            ],
         )?;
         hilfe.set_as_help_menu_for_nsapp();
 
@@ -231,19 +255,30 @@ mod macos {
             zurueck,
             vor,
             projekt,
+            beim_start,
         })
     }
 
-    pub fn zustand(zurueck: Option<&str>, vor: Option<&str>, projekt_offen: bool) {
+    pub fn zustand(
+        zurueck: Option<&str>,
+        vor: Option<&str>,
+        projekt_offen: bool,
+        sucht_beim_start: bool,
+    ) {
         GRIFFE.with(|g| {
-            let Some(g) = g
-                .borrow()
-                .as_ref()
-                .map(|g| (g.zurueck.clone(), g.vor.clone(), g.projekt.clone()))
-            else {
+            let Some(g) = g.borrow().as_ref().map(|g| {
+                (
+                    g.zurueck.clone(),
+                    g.vor.clone(),
+                    g.projekt.clone(),
+                    g.beim_start.clone(),
+                )
+            }) else {
                 return;
             };
-            let (z, v, projekt) = g;
+            let (z, v, projekt, beim_start) = g;
+            // macOS setzt den Haken beim Klick selbst; hier gilt der Zustand der App.
+            beim_start.set_checked(sucht_beim_start);
             z.set_enabled(zurueck.is_some());
             z.set_text(match zurueck {
                 Some(was) => format!("Rückgängig: {was}"),

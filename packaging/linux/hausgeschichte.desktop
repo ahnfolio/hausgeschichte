@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Hausgeschichte
+Comment=Haus- und Ortsforschung: Häuser, Besitzer und Quellen
+Exec=hausgeschichte
+Icon=hausgeschichte
+Terminal=false
+Categories=Office;Education;
+StartupWMClass=io.github.joberndo.hausgeschichte

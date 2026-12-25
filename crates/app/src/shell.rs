@@ -3,6 +3,7 @@
 use iced::widget::{Space, button, column, container, row, svg, text, text_input};
 use iced::{Alignment, Element, Length, Padding};
 
+use crate::aktualisierung::AktualisierungNachricht;
 use crate::app::{App, Menue, Message, ProjektTab, Tab, Workspace};
 use crate::stil;
 use crate::ui::{self, klein, pfad, symbol, t};
@@ -101,8 +102,10 @@ pub fn anwendungsleiste(app: &App) -> Element<'_, Message> {
         verlauf_knopf(pfad::RUECKGAENGIG, zurueck),
         verlauf_knopf(pfad::WIEDERHOLEN, vor),
         Space::new().width(10),
-        tabs,
+        // Viele Projekte schieben den Knopf „Neue Fassung“ nicht aus dem Fenster.
+        container(tabs).width(Length::Fill).clip(true),
     ]
+    .push(crate::aktualisierung::leistenknopf(app))
     .spacing(4)
     .align_y(Alignment::Center)
     .padding(Padding {
@@ -266,11 +269,18 @@ pub fn meldung(m: &crate::app::Meldung) -> Element<'_, Message> {
     container(
         row![
             t(m.text.as_str()).width(Length::Fill),
+            m.download_seite.then(|| {
+                button(t("Zur Download-Seite"))
+                    .padding([3, 10])
+                    .style(stil::knopf)
+                    .on_press(Message::Aktualisierung(AktualisierungNachricht::Seite))
+            }),
             button(symbol(pfad::KREUZ, 14.0, stil::TEXT2))
                 .padding(4)
                 .style(stil::flach)
                 .on_press(Message::MeldungSchliessen),
         ]
+        .spacing(12)
         .align_y(Alignment::Center)
         .padding([6, 16]),
     )
@@ -392,17 +402,41 @@ pub fn menue_overlay<'a>(app: &'a App, menue: Menue) -> Element<'a, Message> {
         }
         Menue::Hilfe => (
             214.0,
-            column![eintrag(
-                "Über Hausgeschichte",
-                concat!(
-                    "Haus- und Ortsforschung, Version ",
-                    env!("CARGO_PKG_VERSION")
+            column![
+                eintrag(
+                    "Nach neuer Fassung suchen",
+                    "Fragt bei GitHub nach",
+                    "",
+                    Some(Message::Aktualisierung(AktualisierungNachricht::Suchen)),
+                    None,
+                    false
                 ),
-                "",
-                None,
-                None,
-                false
-            )]
+                eintrag(
+                    if app.aktualisierung.sucht_beim_start() {
+                        "Beim Start nachsehen: an"
+                    } else {
+                        "Beim Start nachsehen: aus"
+                    },
+                    "Höchstens einmal am Tag. Klick schaltet um.",
+                    "",
+                    Some(Message::Aktualisierung(
+                        AktualisierungNachricht::BeimStartUmschalten
+                    )),
+                    None,
+                    false
+                ),
+                eintrag(
+                    "Über Hausgeschichte",
+                    concat!(
+                        "Haus- und Ortsforschung, Version ",
+                        env!("CARGO_PKG_VERSION")
+                    ),
+                    "",
+                    None,
+                    None,
+                    false
+                ),
+            ]
             .into(),
         ),
     };
