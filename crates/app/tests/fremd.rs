@@ -209,3 +209,49 @@ fn tab_im_hintergrund_wird_auch_neu_geladen() {
     assert_eq!(app.aktiv, anderer);
     assert!(text(&app).contains("Haselbronn"));
 }
+
+/// Eine zweite Verbindung ohne den Kern, für Zustände, die er selbst nie herstellt.
+fn roh(app: &App) -> rusqlite::Connection {
+    rusqlite::Connection::open(&tab(app).pfad).unwrap()
+}
+
+#[test]
+fn misslungenes_laden_wird_nachgeholt() {
+    let (_d, mut app) = haselbronn();
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+    let pruefen = tab(&app).pruefen;
+    let c = roh(&app);
+    c.execute_batch("ALTER TABLE zuordnungsregeln RENAME TO weg")
+        .unwrap();
+    let _ = app.update(Message::FremdPruefen);
+    // Die Ansicht ist veraltet, also darf auch der nächste Klick nichts ändern
+    let _ = app.update(Message::AlsGeprueft);
+    let offen: i64 = c
+        .query_row(
+            "SELECT count(*) FROM citations WHERE status = 'pruefen'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(offen as u64, pruefen);
+    c.execute_batch("ALTER TABLE weg RENAME TO zuordnungsregeln")
+        .unwrap();
+    let _ = app.update(Message::FremdPruefen);
+    assert!(text(&app).contains("neue Stand ist geladen"));
+    let _ = app.update(Message::AlsGeprueft);
+    assert_eq!(tab(&app).pruefen, pruefen - 1);
+}
+
+#[test]
+fn gespeichertes_gilt_auch_wenn_die_datei_gleich_danach_belegt_ist() {
+    let (_d, mut app) = haselbronn();
+    let id = tab(&app).fundstellen[0].id;
+    let c = roh(&app);
+    let ergebnis = app.projekt_mut().unwrap().aendern("Prüfen", |p| {
+        p.als_geprueft(id)?;
+        c.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        Ok::<_, kern::Fehler>(())
+    });
+    c.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(ergebnis, Ok(()));
+}

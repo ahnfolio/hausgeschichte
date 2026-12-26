@@ -41,7 +41,8 @@ pub fn ort() -> Result<Ort, String> {
         setup_ort(&exe)?
     } else {
         let datei = std::env::var_os("APPIMAGE").map(PathBuf::from);
-        appimage_ort(datei.as_deref())?
+        let eingehaengt = std::env::var_os("APPDIR").map(PathBuf::from);
+        appimage_ort(datei.as_deref(), eingehaengt.as_deref(), &exe)?
     };
     if let Ort::Mac(ziel) | Ort::AppImage(ziel) = &ort {
         beschreibbar(ziel)?;
@@ -63,7 +64,17 @@ fn mac_ort(exe: &Path) -> Result<Ort, String> {
     Ok(Ort::Mac(buendel.to_path_buf()))
 }
 
-fn appimage_ort(datei: Option<&Path>) -> Result<Ort, String> {
+/// `APPIMAGE` und `APPDIR` erben auch Programme, die aus einem anderen AppImage heraus gestartet
+/// werden. Nur wenn `exe` im eingehängten Abbild liegt, ist die Datei die von Hausgeschichte.
+fn appimage_ort(
+    datei: Option<&Path>,
+    eingehaengt: Option<&Path>,
+    exe: &Path,
+) -> Result<Ort, String> {
+    let echt = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.into());
+    if !eingehaengt.is_some_and(|d| d.is_absolute() && echt(exe).starts_with(echt(d))) {
+        return Err(ANDERER_ORT.into());
+    }
     let datei = datei
         .filter(|d| d.is_absolute() && d.is_file())
         .ok_or(ANDERER_ORT)?;
@@ -467,8 +478,20 @@ mod tests {
         std::fs::write(d.path().join("unins000.exe"), "").unwrap();
         assert_eq!(setup_ort(&exe), Ok(Ort::Setup));
 
-        assert!(appimage_ort(None).is_err());
-        assert!(appimage_ort(Some(&d.path().join("fehlt"))).is_err());
+        let abbild = d.path().join("eingehängt");
+        let innen = abbild.join("usr/bin/hausgeschichte-app");
+        let datei = d.path().join("Hausgeschichte.AppImage");
+        std::fs::write(&datei, "x").unwrap();
+        let ort = |datei: Option<&Path>, exe: &Path| appimage_ort(datei, Some(&abbild), exe);
+        assert_eq!(
+            ort(Some(&datei), &innen),
+            Ok(Ort::AppImage(datei.canonicalize().unwrap()))
+        );
+        assert!(ort(None, &innen).is_err());
+        assert!(ort(Some(&d.path().join("fehlt")), &innen).is_err());
+        // aus einem anderen AppImage heraus gestartet: Dessen Datei bleibt, wie sie ist
+        assert!(ort(Some(&datei), &d.path().join("hausgeschichte-app")).is_err());
+        assert!(appimage_ort(Some(&datei), None, &innen).is_err());
     }
 
     #[test]

@@ -553,6 +553,9 @@ pub struct ProjektTab {
     /// Prüfen › Regeln: die Zuordnungsregeln und die Regel im Formular.
     pub regeln: Vec<kern::Zuordnungsregel>,
     pub regel_entwurf: regeln::RegelEntwurf,
+    /// Eine fremde Änderung ist bemerkt, aber noch nicht geladen; `true`, wenn dabei der Verlauf
+    /// geleert wurde. Bis das Laden gelingt, gilt die Ansicht als veraltet.
+    pub nachzuladen: Option<bool>,
     /// Eingeblendete Originaltexte in den Prüfansichten (Fundstelle → Inhalt).
     pub originale: std::collections::HashMap<i64, kern::FundstelleDetail>,
     /// Quellen: die aus einer Prüfansicht geöffnete Fundstelle, hervorgehoben.
@@ -666,6 +669,7 @@ impl ProjektTab {
             karten_import: None,
             regeln: Vec::new(),
             regel_entwurf: regeln::RegelEntwurf::default(),
+            nachzuladen: None,
             originale: Default::default(),
             fundstelle_markiert: None,
         };
@@ -677,10 +681,14 @@ impl ProjektTab {
     /// Der Verlauf wird geleert: Seine Stände kennen die fremde Änderung nicht, „Rückgängig“
     /// würde sie löschen. Offene Masken und die gewählte Prüfstelle bleiben.
     pub fn fremdes_uebernehmen(&mut self) -> Result<Option<String>, String> {
-        if !self.projekt.fremde_aenderung().map_err(|e| e.to_string())? {
+        let neu = self.projekt.fremde_aenderung().map_err(|e| e.to_string())?;
+        if !neu && self.nachzuladen.is_none() {
             return Ok(None);
         }
-        let verlauf = !self.verlauf_zurueck.is_empty() || !self.verlauf_vor.is_empty();
+        let verlauf = self.nachzuladen == Some(true)
+            || !self.verlauf_zurueck.is_empty()
+            || !self.verlauf_vor.is_empty();
+        self.nachzuladen = Some(verlauf);
         self.verlauf_zurueck.clear();
         self.verlauf_vor.clear();
         self.plan_bild = None;
@@ -703,13 +711,15 @@ impl ProjektTab {
             .get(self.personen_pos)
             .map(|x| (x.a.id, x.b.id));
 
-        self.neu_laden().map_err(|e| e.to_string())?;
-
+        let geladen = self.neu_laden();
+        // auch wenn das Laden mittendrin scheiterte: Beim nächsten Mal fiele es nicht mehr auf
         if quelle != gewaehlt(self).zip(self.quelle_gewaehlt)
             && let Some(e) = self.quelle_entwurf.as_mut().filter(|e| !e.neu)
         {
             e.veraltet = true;
         }
+        geladen.map_err(|e| e.to_string())?;
+        self.nachzuladen = None;
         if let Some(i) = self.pruef_liste.iter().position(|k| Some(k.id) == stelle) {
             self.pruef_pos = i;
             self.pruef_aktuell_laden().map_err(|e| e.to_string())?;
@@ -767,7 +777,9 @@ impl ProjektTab {
         let groessen: Vec<usize> = self.verlauf_zurueck.iter().map(|v| v.1.groesse()).collect();
         self.verlauf_zurueck.drain(..zu_viele_staende(&groessen));
         self.verlauf_vor.clear();
-        if self.projekt.fremde_aenderung().map_err(|e| e.to_string())? {
+        // Die eigene Änderung ist schon gespeichert: Lässt sich gerade nicht nachsehen, ist sie
+        // trotzdem gelungen, und der Verlauf gilt vorsichtshalber nicht mehr.
+        if self.projekt.fremde_aenderung().unwrap_or(true) {
             // genau dazwischen: Der Stand davor kennt die fremde Änderung nicht
             self.verlauf_zurueck.clear();
         }
