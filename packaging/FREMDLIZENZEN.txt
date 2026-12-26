@@ -3268,7 +3268,7 @@ express Statement of Purpose.
 GNU General Public License v3.0 only
 
 Gilt für:
-  hausgeschichte-app 0.4.0
+  hausgeschichte-app 0.5.0
   import-brandkataster 0.1.0
   import-tabelle 0.1.0
   kern 0.1.0

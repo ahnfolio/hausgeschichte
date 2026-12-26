@@ -96,8 +96,12 @@ Pruefen (-not $p.HasExited) 'Hausgeschichte läuft weiter'
 $null = [Probe.Fenster]::PostMessageW($f, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
 Pruefen ($p.WaitForExit(30000)) 'Hausgeschichte geschlossen'
 
-# Aktualisieren aus Hausgeschichte selbst: Das Setup wartet, bis das Fenster zu ist, und
-# startet Hausgeschichte neu.
+# Aktualisieren aus Hausgeschichte selbst: Das Setup wartet, bis das Fenster zu ist, und startet
+# Hausgeschichte neu. Ein KI-Programm (hausgeschichte --mcp) hält es nicht auf und läuft weiter.
+$ki = [Diagnostics.ProcessStartInfo]::new($programm, '--mcp')
+$ki.RedirectStandardInput = $true
+$ki.RedirectStandardOutput = $true
+$ki = [Diagnostics.Process]::Start($ki)
 $p = Start-Process $programm -PassThru
 $f = FensterSuchen
 $q = Start-Process (Resolve-Path $Setup) ('/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/AKTUALISIEREN') -PassThru
@@ -107,9 +111,12 @@ Pruefen (-not $q.HasExited -and -not $p.HasExited) 'Aktualisieren wartet auf das
 $null = [Probe.Fenster]::PostMessageW($f, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
 Pruefen ($p.WaitForExit(30000)) 'Hausgeschichte geschlossen'
 Pruefen ($q.WaitForExit(90000) -and $q.ExitCode -eq 0) "aktualisiert (ExitCode $($q.ExitCode))"
+Pruefen (-not $ki.HasExited) 'das KI-Programm läuft weiter'
+Pruefen (Test-Path (Join-Path (Split-Path $programm) 'Hausgeschichte.alt-1.exe')) 'seine Fassung liegt beiseite'
 StartenUndSchliessen { } 'Neustart'
 
-# Bricht der Einbau ab, bleibt die alte Fassung.
+# Bricht der Einbau ab, bleibt die alte Fassung, auch wenn das KI-Programm noch eine
+# frühere benutzt.
 $sperre = [IO.File]::Open((Join-Path (Split-Path $programm) 'LICENSE.txt'), 'Open', 'Read', 'None')
 $q = Start-Process (Resolve-Path $Setup) $schalter -Wait -PassThru
 $sperre.Close()
@@ -138,9 +145,15 @@ StartenUndSchliessen { } 'Neustart nach der Nachfrage'
 
 # Darüber installieren (neue Fassung), dann entfernen
 Ausfuehren (Resolve-Path $Setup) $schalter
+$q = Start-Process (Join-Path (Split-Path $programm) 'unins000.exe') $schalter -Wait -PassThru
+Pruefen (Test-Path $programm) "Deinstallation wartet auf das KI-Programm (ExitCode $($q.ExitCode))"
+$ki.StandardInput.Close()
+Pruefen ($ki.WaitForExit(30000)) 'KI-Programm beendet'
+
 Ausfuehren (Join-Path (Split-Path $programm) 'unins000.exe') $schalter
 foreach ($i in 1..20) { if (-not (Test-Path $programm)) { break }; Start-Sleep 1 }
 Pruefen (-not (Test-Path (Split-Path $programm))) 'Programmordner entfernt'
+Pruefen (-not (Test-Path (Join-Path (Split-Path $programm) 'Hausgeschichte.alt-*.exe'))) 'Beiseitegelegtes ist weg'
 Pruefen (-not (Test-Path $menue)) 'Startmenü-Eintrag entfernt'
 foreach ($d in $einstellungen, $zuletzt) { Pruefen (Test-Path $d) "bleibt: $d" }
 Pruefen ((Get-Content $einstellungen -Raw) -match '"probe":\s*17') 'Einstellungen unverändert'

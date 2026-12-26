@@ -1,0 +1,317 @@
+//! `Hausgeschichte --mcp`: Auskunft für KI-Programme, am erfundenen Dorf Haselbronn.
+
+mod gemeinsam;
+
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use hausgeschichte_app::mcp::{Quellen, antwort, dienen};
+use serde_json::{Value, json};
+
+fn dorf() -> (tempfile::TempDir, Quellen) {
+    let (dir, app) = gemeinsam::haselbronn();
+    drop(app);
+    let q = Quellen {
+        zuletzt: Some(dir.path().join("zuletzt.json")),
+    };
+    (dir, q)
+}
+
+fn fragen(q: &Quellen, methode: &str, params: Value) -> Value {
+    let m = json!({"jsonrpc": "2.0", "id": 7, "method": methode, "params": params});
+    let a = antwort(q, m.to_string().as_bytes()).unwrap();
+    assert_eq!(a["id"], 7);
+    a
+}
+
+/// Ruft ein Werkzeug auf; `Err` ist der Fehlertext für die KI.
+fn rufen(q: &Quellen, name: &str, a: Value) -> Result<Value, String> {
+    let r = fragen(q, "tools/call", json!({"name": name, "arguments": a}));
+    let text = r["result"]["content"][0]["text"].as_str().unwrap();
+    if r["result"]["isError"] == true {
+        Err(text.to_owned())
+    } else {
+        Ok(serde_json::from_str(text).unwrap())
+    }
+}
+
+fn im_dorf(q: &Quellen, name: &str, mut a: Value) -> Result<Value, String> {
+    a["projekt"] = json!("haselbronn");
+    rufen(q, name, a)
+}
+
+fn inhalt(d: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
+    let mut l: Vec<_> = std::fs::read_dir(d)
+        .unwrap()
+        .map(|e| e.unwrap())
+        .map(|e| (e.file_name(), std::fs::read(e.path()).unwrap()))
+        .collect();
+    l.sort();
+    l
+}
+
+#[test]
+fn begruessung_und_werkzeuge() {
+    let q = Quellen { zuletzt: None };
+    let a = fragen(&q, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    assert_eq!(a["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(a["result"]["serverInfo"]["name"], "hausgeschichte");
+    let a = fragen(&q, "initialize", json!({"protocolVersion": "1999-01-01"}));
+    assert_eq!(a["result"]["protocolVersion"], "2025-11-25");
+    let a = fragen(&q, "tools/list", json!({}));
+    let l = a["result"]["tools"].as_array().unwrap();
+    assert_eq!(l.len(), 9);
+    for w in l {
+        assert_eq!(w["annotations"]["readOnlyHint"], true, "{w}");
+        for n in w["inputSchema"]["required"].as_array().unwrap() {
+            assert!(
+                w["inputSchema"]["properties"][n.as_str().unwrap()].is_object(),
+                "{w}"
+            );
+        }
+        // jedes genannte Werkzeug gibt es auch
+        let r = fragen(&q, "tools/call", json!({"name": w["name"]}));
+        assert!(r["result"].is_object(), "{r}");
+    }
+}
+
+#[test]
+fn unsinn_beendet_den_server_nicht() {
+    let q = Quellen { zuletzt: None };
+    let ein = "kaputt\n\n[1]\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n\
+               {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"gibtesnicht\"}\n\
+               {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"loeschen\"}}\n\
+               {\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}\n";
+    let mut aus = Vec::new();
+    dienen(&q, ein.as_bytes(), &mut aus).unwrap();
+    let a: Vec<Value> = String::from_utf8(aus)
+        .unwrap()
+        .lines()
+        .map(|z| serde_json::from_str(z).unwrap())
+        .collect();
+    let codes: Vec<&Value> = a.iter().map(|a| &a["error"]["code"]).collect();
+    assert_eq!(
+        codes,
+        [
+            &json!(-32700),
+            &json!(-32600),
+            &json!(-32601),
+            &json!(-32602),
+            &Value::Null
+        ]
+    );
+}
+
+#[test]
+fn vom_ueberblick_bis_zum_wortlaut() {
+    let (dir, q) = dorf();
+    let vorher = inhalt(dir.path());
+    let l = rufen(&q, "projekte_auflisten", json!({})).unwrap();
+    assert_eq!(
+        l,
+        json!({"projekte": [{"projekt": "haselbronn", "vorhanden": true}]})
+    );
+    let u = im_dorf(&q, "projekt_uebersicht", json!({})).unwrap();
+    assert_eq!(u["quellen"].as_array().unwrap().len(), 5);
+    let h = im_dorf(&q, "haus_lesen", json!({"nummer": "102"})).unwrap();
+    let erster = h["besitzerfolge"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["name"] == "Martin Falkner")
+        .unwrap();
+    assert_eq!(erster["bis"], 1825);
+    let gasthaus = h["gebaeude"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["gebaeude"] == "Gasthaus")
+        .unwrap();
+    assert_eq!(gasthaus["schaetzungen"][0]["gulden"], 550);
+    let person = im_dorf(&q, "person_lesen", json!({"person": erster["personen"][0]})).unwrap();
+    assert_eq!(person["name"], "Martin Falkner");
+    let f = im_dorf(
+        &q,
+        "fundstelle_lesen",
+        json!({"fundstelle": erster["belege"][0]["fundstelle"]}),
+    )
+    .unwrap();
+    assert!(f["wortlaut"].to_string().contains("Falkner"), "{f}");
+    assert_eq!(inhalt(dir.path()), vorher, "nichts geändert oder angelegt");
+}
+
+#[test]
+fn nummer_als_zahl_und_als_bruch() {
+    let (_d, q) = dorf();
+    for (frage, nr) in [
+        (json!(102), "102"),
+        (json!("101 1/2"), "101 ½"),
+        (json!(" 102 "), "102"),
+    ] {
+        let h = im_dorf(&q, "haus_lesen", json!({"nummer": frage})).unwrap();
+        assert_eq!(h["nummer"], nr);
+    }
+}
+
+#[test]
+fn lange_listen_in_teilen() {
+    let (_d, q) = dorf();
+    let (mut ab, mut nummern) = (0, Vec::new());
+    loop {
+        let t = im_dorf(&q, "haeuser_auflisten", json!({"ab": ab, "hoechstens": 70})).unwrap();
+        assert_eq!(t["insgesamt"], 165);
+        nummern.extend(t["haeuser"].as_array().unwrap().clone());
+        match t["weiter_mit_ab"].as_u64() {
+            Some(n) => ab = n,
+            None => break,
+        }
+    }
+    assert_eq!(nummern.len(), 165);
+    let t = im_dorf(&q, "haeuser_auflisten", json!({"ab": 9999})).unwrap();
+    assert_eq!(t["haeuser"], json!([]));
+    assert!(t.get("weiter_mit_ab").is_none());
+    let t = im_dorf(&q, "haeuser_auflisten", json!({"hoechstens": 0})).unwrap();
+    assert_eq!(t["haeuser"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn suchen_nennt_haus_und_personen() {
+    let (_d, q) = dorf();
+    let t = im_dorf(&q, "suchen", json!({"text": "falkner"})).unwrap();
+    assert!(t["insgesamt"].as_u64().unwrap() > 0);
+    assert!(
+        t["personen"][0]["name"]
+            .as_str()
+            .unwrap()
+            .contains("Falkner")
+    );
+    assert!(t.get("haus").is_none());
+    let t = im_dorf(&q, "suchen", json!({"text": 102})).unwrap();
+    assert_eq!(t["haus"], "102");
+}
+
+#[test]
+fn pruefstellen_nach_art_und_einzeln() {
+    let (_d, q) = dorf();
+    let arten = im_dorf(&q, "pruefstellen", json!({})).unwrap();
+    let art = &arten["arten"][0];
+    let faelle = im_dorf(&q, "pruefstellen", json!({"art": art["art"]})).unwrap();
+    assert_eq!(faelle["insgesamt"], art["anzahl"]);
+    assert!(faelle["faelle"][0]["grund"].is_string());
+    let e = im_dorf(&q, "pruefstellen", json!({"art": "Unfug"})).unwrap_err();
+    assert!(e.contains(art["art"].as_str().unwrap()), "{e}");
+}
+
+#[test]
+fn falsche_angaben_werden_erklaert() {
+    let (_d, q) = dorf();
+    for (name, a, text) in [
+        ("haus_lesen", json!({}), "„nummer“ fehlt"),
+        ("haus_lesen", json!({"nummer": "9999"}), "Kein Haus"),
+        (
+            "haus_lesen",
+            json!({"nummer": "102", "zaehlung": "1900"}),
+            "Keine Zählung",
+        ),
+        ("person_lesen", json!({"person": "Müller"}), "ganze Zahl"),
+        ("person_lesen", json!({"person": 999_999}), "Keine Person"),
+        ("quelle_lesen", json!({"quelle": 999}), "Keine Quelle"),
+        (
+            "fundstelle_lesen",
+            json!({"fundstelle": -1}),
+            "Keine Fundstelle",
+        ),
+        ("suchen", json!({"text": "  "}), "„text“ fehlt"),
+        ("pruefstellen", json!({"quelle": 999}), "Keine Quelle"),
+    ] {
+        let e = im_dorf(&q, name, a).unwrap_err();
+        assert!(e.contains(text), "{name}: {e}");
+    }
+}
+
+#[test]
+fn nur_bekannte_projekte_mit_eindeutigem_namen() {
+    let (dir, q) = dorf();
+    let e = rufen(
+        &q,
+        "projekt_uebersicht",
+        json!({"projekt": dir.path().join("haselbronn.hausgeschichte")}),
+    )
+    .unwrap_err();
+    assert!(e.contains("Bekannt: haselbronn"), "{e}");
+    // gleicher Name in einem anderen Ordner, und eine Datei, die es nicht mehr gibt
+    let kopie = dir.path().join("Kopie");
+    std::fs::create_dir(&kopie).unwrap();
+    let original = dir.path().join("haselbronn.hausgeschichte");
+    let zweite = kopie.join("haselbronn.hausgeschichte");
+    std::fs::copy(&original, &zweite).unwrap();
+    std::fs::write(
+        q.zuletzt.as_ref().unwrap(),
+        json!([original, zweite, dir.path().join("weg.hausgeschichte")]).to_string(),
+    )
+    .unwrap();
+    let l = rufen(&q, "projekte_auflisten", json!({})).unwrap();
+    assert_eq!(
+        l["projekte"],
+        json!([
+            {"projekt": "haselbronn", "vorhanden": true},
+            {"projekt": "haselbronn (Kopie)", "vorhanden": true},
+            {"projekt": "weg", "vorhanden": false},
+        ])
+    );
+    assert!(
+        rufen(
+            &q,
+            "projekt_uebersicht",
+            json!({"projekt": "haselbronn (Kopie)"})
+        )
+        .is_ok()
+    );
+    let e = rufen(&q, "projekt_uebersicht", json!({"projekt": "weg"})).unwrap_err();
+    assert!(e.contains("nicht mehr da"), "{e}");
+}
+
+/// Die App hat das Projekt offen: Die KI liest den gespeicherten Stand, beides geht zugleich.
+#[test]
+fn projekt_ist_in_der_app_offen() {
+    let (dir, mut app) = gemeinsam::haselbronn();
+    let q = Quellen {
+        zuletzt: Some(dir.path().join("zuletzt.json")),
+    };
+    assert!(im_dorf(&q, "haus_lesen", json!({"nummer": "102"})).is_ok());
+    let vorher = im_dorf(&q, "projekt_uebersicht", json!({})).unwrap();
+    let tab = app.projekt_mut().unwrap();
+    tab.projekt
+        .zaehlung_anlegen("Neu 1900", None, None)
+        .unwrap();
+    let nachher = im_dorf(&q, "projekt_uebersicht", json!({})).unwrap();
+    assert_eq!(
+        nachher["zaehlungen"].as_array().unwrap().len(),
+        vorher["zaehlungen"].as_array().unwrap().len() + 1
+    );
+}
+
+/// Das echte Programm, wie ein KI-Programm es startet: kein Fenster, Ende mit der Eingabe.
+#[test]
+fn echtes_programm() {
+    let heim = tempfile::tempdir().unwrap();
+    let mut p = Command::new(env!("CARGO_BIN_EXE_hausgeschichte-app"))
+        .arg("--mcp")
+        .env("HOME", heim.path())
+        .env("XDG_CONFIG_HOME", heim.path())
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut ein = p.stdin.take().unwrap();
+    ein.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n")
+        .unwrap();
+    drop(ein);
+    let aus = p.wait_with_output().unwrap();
+    assert!(aus.status.success());
+    let a: Value = serde_json::from_slice(&aus.stdout).unwrap();
+    assert_eq!(a["result"]["serverInfo"]["title"], "Hausgeschichte");
+}

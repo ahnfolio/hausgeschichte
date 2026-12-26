@@ -17,7 +17,51 @@ pub struct Treffer {
     pub haus: String,
 }
 
+/// Eine gefundene Person mit den Hausnummern ihrer Nennungen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonTreffer {
+    pub id: i64,
+    pub name: String,
+    pub haeuser: Vec<String>,
+}
+
 impl Projekt {
+    /// Personen, deren Name den Text enthält (ohne Rücksicht auf Groß- und Kleinschreibung),
+    /// auch solche ohne Haus, nach Name.
+    pub fn personen_suchen(&self, text: &str) -> Result<Vec<PersonTreffer>> {
+        let klein = text.trim().to_lowercase();
+        let mut treffer: Vec<PersonTreffer> = Vec::new();
+        if klein.is_empty() {
+            return Ok(treffer);
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT p.id, trim(p.vorname || ' ' || p.nachname), h.hausnummer, h.sortierung \
+             FROM persons p LEFT JOIN events e ON e.person_id = p.id \
+             LEFT JOIN houses h ON h.id = e.haus_id ORDER BY 2, p.id, h.sortierung",
+        )?;
+        let mut zeilen = stmt.query([])?;
+        while let Some(z) = zeilen.next()? {
+            let name: String = z.get(1)?;
+            if !name.to_lowercase().contains(&klein) {
+                continue;
+            }
+            let id = z.get(0)?;
+            if treffer.last().is_none_or(|t| t.id != id) {
+                treffer.push(PersonTreffer {
+                    id,
+                    name,
+                    haeuser: Vec::new(),
+                });
+            }
+            if let (Some(t), Some(nr)) = (treffer.last_mut(), z.get::<_, Option<String>>(2)?)
+                && !t.haeuser.contains(&nr)
+            {
+                t.haeuser.push(nr);
+            }
+        }
+        Ok(treffer)
+    }
+
     /// Sucht eine Hausnummer (auch „101 1/2“) und Personen, deren Name den Text enthält
     /// (ohne Rücksicht auf Groß- und Kleinschreibung). Höchstens `max` Treffer.
     pub fn suchen(&self, text: &str, max: usize) -> Result<Vec<Treffer>> {
@@ -100,6 +144,18 @@ mod tests {
         let t = b.projekt.suchen("GÜNTHER", 8).unwrap();
         assert_eq!(t.len(), 1);
         assert_eq!(t[0].text, "Wilhelm Günther");
+    }
+
+    #[test]
+    fn personen_mit_nummer_und_haeusern() {
+        let b = beispiel();
+        let t = b.projekt.personen_suchen("HOFMANN").unwrap();
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].name, "Georg Hofmann");
+        assert_eq!(t[0].haeuser, ["102"]);
+        let ansicht = b.projekt.person_ansicht(t[0].id).unwrap().unwrap();
+        assert_eq!(ansicht.name, "Georg Hofmann");
+        assert!(b.projekt.personen_suchen(" ").unwrap().is_empty());
     }
 
     #[test]

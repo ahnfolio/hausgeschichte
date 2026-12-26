@@ -6,6 +6,7 @@ pub mod datei;
 pub mod erfassen;
 pub mod haeuser;
 pub mod karte;
+pub mod mcp;
 pub mod menueleiste;
 pub mod namen;
 pub mod original;

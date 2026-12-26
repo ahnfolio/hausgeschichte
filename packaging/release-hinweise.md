@@ -45,6 +45,13 @@ Von Hand geht es auch: Hausgeschichte schließen und die neue Datei genauso öff
 
 Ein erfundenes Dorf mit Quellen und Hausnummernplan liegt im Ordner [`beispiel`](https://github.com/ahnfolio/hausgeschichte/tree/main/beispiel). Dort steht auch, wie man es einliest.
 
+## Neu in 0.5
+
+- **KI-Hilfe, wenn man möchte:** Ein KI-Programm, das MCP unterstützt (zum Beispiel Claude Desktop), kann in deinen Projekten nachlesen und Fragen mit Beleg beantworten: „Wer besaß Haus 102 nach 1825, und woher wissen wir das?“ Es kann nur lesen, nichts ändern. Von Haus aus ist nichts verbunden, und was die KI liest, geht an ihren Anbieter. So geht es: [KI anbinden](https://github.com/ahnfolio/hausgeschichte#ki-anbinden-optional).
+- **Windows:** Ein verbundenes KI-Programm muss für eine neue Fassung nicht beendet werden.
+
+An den Projektdateien ändert sich gegenüber 0.4 nichts.
+
 ## Neu in 0.4
 
 - **Automatische Aktualisierung** und Installationsdateien für Mac, Windows und Linux.
@@ -54,7 +61,7 @@ Ein erfundenes Dorf mit Quellen und Hausnummernplan liegt im Ordner [`beispiel`]
 - **Personen über Häuser hinweg:** dieselbe Person zusammenführen, Vater und Sohn verknüpfen, Verschiedene getrennt halten.
 - **Prüfen nach Art:** gleichartige Fälle mit einer Regel auf einmal erledigen. Quellen lassen sich als Abschrift einer anderen kennzeichnen.
 
-Projektdateien älterer Versionen werden beim Öffnen umgestellt. Ältere Programme können sie danach nicht mehr öffnen, deshalb vorher eine Kopie der Datei anlegen.
+Projektdateien aus Versionen vor 0.4 werden beim Öffnen umgestellt. Ältere Programme können sie danach nicht mehr öffnen, deshalb vorher eine Kopie der Datei anlegen.
 
 Noch nicht: PDF als Karte, Nachzeichnen in der App, Zeitregler.
 
