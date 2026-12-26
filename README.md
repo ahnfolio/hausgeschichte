@@ -2,6 +2,8 @@
 
 Wer lebte wann in welchem Haus, und woher wissen wir das? Hausgeschichte führt alte Quellen wie Brandkataster, Steuerlisten und Bürgerbücher Haus für Haus zusammen. Jede Angabe bleibt mit ihrer Stelle in der Quelle verbunden. Für Mac, Windows und Linux.
 
+Hausgeschichte gehört zusammen mit [Lesepult](https://github.com/ahnfolio/lesepult): Mit Lesepult schreibst du handschriftliche Quellen vom Foto ab, mit Hausgeschichte führst du die Angaben Haus für Haus zusammen. Jedes Programm lässt sich auch allein benutzen. Mehr dazu auf der [Webseite](https://ahnfolio.github.io/hausgeschichte/).
+
 *Hausgeschichte is a desktop app for house and local history research: who lived in which house, when, and according to which source. The interface is in German.*
 
 ![Ein Haus mit Besitzerfolge und Werten](bilder/haus.png)
