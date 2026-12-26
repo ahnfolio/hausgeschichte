@@ -17,7 +17,7 @@ Hausgeschichte ist noch eine Vorschau. Die Bilder hier zeigen ein [erfundenes Do
 - **Karte:** einen Plan als SVG oder einen Scan als PNG oder JPG laden und die Häuser per Klick setzen.
 - **Mehrere Zählungen:** Wurden die Hausnummern neu vergeben, schlägt das Programm vor, welches alte Haus welchem neuen entspricht.
 - **Suchen** nach Hausnummer und Name, **Export** als JSON für eine eigene Website ([Format](docs/export-format.md)).
-- **KI-Hilfe, wenn man möchte:** Über eine Schnittstelle (MCP) kann ein KI-Programm im Projekt nachlesen und Fragen mit Beleg beantworten. Das ist optional und von Haus aus nicht verbunden.
+- **KI-Hilfe, wenn man möchte:** Über eine Schnittstelle (MCP) kann ein KI-Programm im Projekt nachlesen und Fragen mit Beleg beantworten. Auf Wunsch trägt es auch ein; ein Mensch prüft danach. Das ist optional und von Haus aus nicht verbunden.
 
 Ein Projekt ist eine einzige Datei auf dem eigenen Rechner. Hausgeschichte braucht kein Konto, und deine Daten bleiben auf dem Rechner. Ins Internet geht von sich aus nur die Frage nach einer neuen Fassung: beim Start, höchstens einmal am Tag, bei GitHub; unter „Hilfe“ lässt sie sich abschalten.
 
@@ -54,7 +54,10 @@ Unter Windows steht dort der Pfad zu `Hausgeschichte.exe`, mit doppelten `\\`, m
 
 Danach kann man zum Beispiel fragen: „Wer besaß in Haselbronn das Haus 102 nach 1825, und woher wissen wir das?“
 
-- Die KI sieht die Projekte, die zuletzt in Hausgeschichte geöffnet waren. Sie kann nur lesen, nichts ändern.
+- Die KI sieht die Projekte, die zuletzt in Hausgeschichte geöffnet waren. Von Haus aus kann sie nur lesen.
+- Eintragen darf sie erst, wenn es für das Projekt eingeschaltet ist: Prüfen › Von KI › „KI darf hier eintragen“. Das gilt nur auf diesem Rechner.
+- Was sie einträgt, ist als „KI, zu prüfen“ gekennzeichnet, bis ein Mensch es bestätigt. Jeder Durchgang lässt sich als Ganzes zurücknehmen; vorher legt Hausgeschichte eine Kopie der Projektdatei daneben.
+- Vorhandenes ändern, zusammenführen oder löschen kann sie nur vorschlagen.
 - Was sie liest, geht an ihren Anbieter. Das gilt auch für Namen und Wortlaut aus den Quellen.
 - Eine KI irrt sich: Antworten an der genannten Fundstelle nachprüfen.
 

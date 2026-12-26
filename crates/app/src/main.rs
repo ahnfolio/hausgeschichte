@@ -20,6 +20,7 @@ fn main() -> iced::Result {
         laeuft_anzeigen("Hausgeschichte-ki-laeuft\0");
         let q = hausgeschichte_app::mcp::Quellen {
             zuletzt: hausgeschichte_app::zuletzt::standard_datei(),
+            ..Default::default()
         };
         if let Err(e) =
             hausgeschichte_app::mcp::dienen(&q, std::io::stdin().lock(), std::io::stdout())

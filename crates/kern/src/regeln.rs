@@ -11,7 +11,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use crate::{Fehler, Projekt, Result};
 
 /// Wie eine Nennung zur vorigen Nennung ihrer Fundstelle steht.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Folge {
     /// Gleichzeitig Besitzer („und“): dieselbe Stufe der Besitzerfolge.
     Gemeinsam,

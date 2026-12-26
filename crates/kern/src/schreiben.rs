@@ -1,6 +1,6 @@
 //! Schreiben in die Projektdatei, immer innerhalb einer Transaktion.
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::hausnummer::{normalisieren, sortierung};
 use crate::{Fehler, Projekt, Result};
@@ -14,7 +14,7 @@ macro_rules! id_typ {
 id_typ!(QuelleId, HausId, FundstelleId, PersonId, EreignisId);
 
 /// Eine Quelle: das Buch oder der Bestand.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NeueQuelle {
     pub titel: String,
     pub typ: Option<String>,
@@ -88,7 +88,10 @@ impl Projekt {
     /// Führt `f` in einer Transaktion aus. Gibt `f` einen Fehler zurück, bleibt nichts geschrieben.
     pub fn transaktion<T>(&mut self, f: impl FnOnce(&Schreiber) -> Result<T>) -> Result<T> {
         let schreiber = Schreiber {
-            tx: self.conn.transaction()?,
+            // sofort zum Schreiben: Ein zweites Programm wartet, statt mittendrin zu scheitern
+            tx: self
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)?,
         };
         let ergebnis = f(&schreiber)?;
         schreiber.tx.commit()?;
@@ -96,7 +99,7 @@ impl Projekt {
     }
 }
 
-fn schluessel(teil: &str) -> String {
+pub(crate) fn schluessel(teil: &str) -> String {
     teil.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -243,6 +246,36 @@ impl Schreiber<'_> {
             ],
         )?;
         Ok(PersonId(self.tx.last_insert_rowid()))
+    }
+
+    /// Wie [`Schreiber::person_im_haus`], rät aber nicht: Gibt es mehrere dieses Namens oder
+    /// passt die eine nicht sicher (Stand, „alt“ und „jung“), entsteht eine neue Person. `true`
+    /// heißt, dass es so war.
+    pub(crate) fn person_im_haus_eindeutig(
+        &self,
+        haus: HausId,
+        p: &NeuePerson,
+    ) -> Result<(PersonId, bool)> {
+        let mut stmt = self.tx.prepare_cached(
+            "SELECT DISTINCT p.id, p.vorname, p.nachname FROM persons p \
+             JOIN events e ON e.person_id = p.id WHERE e.haus_id = ?1",
+        )?;
+        let gesucht = (schluessel(&p.vorname), schluessel(&p.nachname));
+        let gleiche: Vec<i64> = stmt
+            .query_map([haus.0], |r| {
+                let name = (r.get::<_, String>(1)?, r.get::<_, String>(2)?);
+                Ok((r.get(0)?, (schluessel(&name.0), schluessel(&name.1))))
+            })?
+            .collect::<rusqlite::Result<Vec<(i64, _)>>>()?
+            .into_iter()
+            .filter(|(_, n)| *n == gesucht)
+            .map(|(id, _)| id)
+            .collect();
+        if gleiche.len() > 1 {
+            return Ok((self.person_anlegen(p)?, true));
+        }
+        let person = self.person_im_haus(haus, p)?;
+        Ok((person, gleiche.first().is_some_and(|g| *g != person.0)))
     }
 
     /// Legt eine Person an, ohne nach einer vorhandenen zu suchen (für Nennungen ohne Haus).

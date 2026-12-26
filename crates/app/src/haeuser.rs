@@ -458,6 +458,9 @@ fn beleg_text(b: &Beleg) -> String {
     if let Some(z) = zusatz {
         s.push_str(&format!(" · {z}"));
     }
+    if b.ki_offen {
+        s.push_str(" · KI, zu prüfen");
+    }
     s
 }
 
@@ -872,6 +875,9 @@ fn wertgeschichte<'a>(h: &HausAnsicht) -> Option<Element<'a, Message>> {
                 if !jahre.is_empty() {
                     c = c.push(klein(jahre.join(" → ")));
                 }
+                if werte.iter().any(|s| s.ki_offen) {
+                    c = c.push(klein("KI, zu prüfen").style(stil::bernstein));
+                }
                 c.into()
             };
             r = r.push(zelle(inhalt));
@@ -1187,7 +1193,9 @@ fn herkunft<'a>(
         .padding([5, 10])
         .style(stil::knopf)
         .on_press(Message::FundstelleBearbeiten(f.id));
-        if f.status_pruefen {
+        if f.von_ki {
+            kopf_f = kopf_f.push(crate::ki::marke(f.status_pruefen));
+        } else if f.status_pruefen {
             kopf_f = kopf_f.push(
                 container(text("prüfen").size(12).font(stil::SANS_HALBFETT))
                     .padding([2, 8])

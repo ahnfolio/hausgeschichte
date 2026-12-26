@@ -27,6 +27,21 @@ fn jahr(feld: &str, wert: &str) -> Result<Option<i32>, String> {
         .map_err(|_| format!("„{wert}“ ist kein Jahr ({feld}). Bitte eine Zahl wie 1817 eingeben."))
 }
 
+/// Die Angaben einer Quelle zum Bearbeiten.
+pub fn entwurf_aus(q: &QuelleInfo) -> QuelleEntwurf {
+    QuelleEntwurf {
+        neu: false,
+        titel: q.titel.clone(),
+        signatur: q.signatur.clone().unwrap_or_default(),
+        archiv: q.archiv.clone().unwrap_or_default(),
+        von: q.von.map(|j| j.to_string()).unwrap_or_default(),
+        bis: q.bis.map(|j| j.to_string()).unwrap_or_default(),
+        bearbeitung: q.bearbeitung.clone().unwrap_or_default(),
+        abschrift_von: q.abschrift_von,
+        veraltet: false,
+    }
+}
+
 /// Verarbeitet die Nachrichten des Workspace Quellen.
 pub fn update(app: &mut App, m: Message) {
     let Some(p) = app.projekt_mut() else { return };
@@ -47,16 +62,7 @@ pub fn update(app: &mut App, m: Message) {
         Message::FundstellenFilter(an) => p.fundstellen_nur_pruefen = an,
         Message::QuelleBearbeiten => {
             if let Some(q) = p.quellen.iter().find(|q| Some(q.id) == p.quelle_gewaehlt) {
-                p.quelle_entwurf = Some(QuelleEntwurf {
-                    neu: false,
-                    titel: q.titel.clone(),
-                    signatur: q.signatur.clone().unwrap_or_default(),
-                    archiv: q.archiv.clone().unwrap_or_default(),
-                    von: q.von.map(|j| j.to_string()).unwrap_or_default(),
-                    bis: q.bis.map(|j| j.to_string()).unwrap_or_default(),
-                    bearbeitung: q.bearbeitung.clone().unwrap_or_default(),
-                    abschrift_von: q.abschrift_von,
-                });
+                p.quelle_entwurf = Some(entwurf_aus(q));
             }
             return;
         }
@@ -114,6 +120,9 @@ pub fn update(app: &mut App, m: Message) {
                 (Ok(_), Ok(_)) => fehler = Some("Der Titel darf nicht leer sein.".into()),
                 (Err(f), _) | (_, Err(f)) => fehler = Some(f),
             }
+        }
+        Message::QuelleSpeichern if p.quelle_entwurf.as_ref().is_some_and(|e| e.veraltet) => {
+            fehler = Some("Ein anderes Programm hat diese Quelle inzwischen geändert. Damit nichts verloren geht, bitte abbrechen und sie neu bearbeiten.".into());
         }
         Message::QuelleSpeichern => {
             let (Some(id), Some(e)) = (p.quelle_gewaehlt, p.quelle_entwurf.clone()) else {
@@ -293,8 +302,10 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
             column![
                 halbfett(q.titel.as_str(), 24),
                 text(format!(
-                    "{} Fundstellen, {} zu prüfen",
-                    q.fundstellen, q.pruefen
+                    "{} Fundstellen, {} zu prüfen{}",
+                    q.fundstellen,
+                    q.pruefen,
+                    if q.von_ki { ", von KI angelegt" } else { "" }
                 ))
                 .size(14)
                 .font(stil::SANS)
@@ -470,7 +481,9 @@ fn fundstellen_teil<'a>(
             .into(),
             None => klein("–").into(),
         };
-        let status: Element<'static, Message> = if f.pruefen {
+        let status: Element<'static, Message> = if f.von_ki {
+            crate::ki::marke(f.pruefen)
+        } else if f.pruefen {
             container(text("prüfen").size(12).font(stil::SANS_HALBFETT))
                 .padding([2, 8])
                 .style(stil::pruefen_marke)

@@ -277,7 +277,7 @@ fn besitzerfolge_ueber_zaehlungen_in_stufen() {
         graus["belege"],
         json!([{"quelle": "bvii1", "angabe": "Nr. 179 ½", "rolle": "Besitzer", "jahr": null,
                 "name_original": "Hans Graus",
-                "als": {"zaehlung": "Zählung 1796", "nr": "179 ½"}}])
+                "als": {"zaehlung": "Zählung 1796", "nr": "179 ½"}, "ki_offen": false}])
     );
     let hepp = &folge[1]["besitzer"][0];
     assert_eq!(hepp["belege"][0]["als"], Value::Null, "eigenes Haus");

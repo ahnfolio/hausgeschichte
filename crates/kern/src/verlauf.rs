@@ -53,12 +53,46 @@ impl Projekt {
         self.conn.pragma_update(None, "foreign_keys", true)?;
         Ok(())
     }
+
+    /// Zähler, den SQLite nur bei Änderungen über andere Verbindungen erhöht.
+    pub(crate) fn fassung(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .pragma_query_value(None, "data_version", |r| r.get(0))?)
+    }
+
+    /// Hat seit dem letzten Aufruf (oder dem Öffnen) ein anderes Programm die Datei geändert?
+    /// Eigene Änderungen und zurückgeholte Stände zählen nicht. Stände von vorher enthalten
+    /// die fremde Änderung nicht: Sie wiederherzustellen würde sie löschen.
+    pub fn fremde_aenderung(&mut self) -> Result<bool> {
+        let jetzt = self.fassung()?;
+        Ok(std::mem::replace(&mut self.gesehen, jetzt) != jetzt)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::Projekt;
     use crate::ansicht::tests::beispiel;
+
+    #[test]
+    fn nur_fremde_aenderungen_melden_sich() {
+        let mut b = beispiel();
+        let pfad = b._dir.path().join("a.hausgeschichte");
+        let id = b.projekt.pruef_ids(None).unwrap()[0];
+        let vorher = b.projekt.stand_sichern().unwrap();
+        b.projekt.als_geprueft(id).unwrap();
+        assert!(!b.projekt.fremde_aenderung().unwrap(), "eigene Änderung");
+        b.projekt.stand_herstellen(&vorher).unwrap();
+        assert!(!b.projekt.fremde_aenderung().unwrap(), "Rückgängig");
+
+        let mut zweite = Projekt::oeffnen(&pfad).unwrap();
+        assert!(!b.projekt.fremde_aenderung().unwrap(), "nur geöffnet");
+        zweite.als_geprueft(id).unwrap();
+        assert!(b.projekt.fremde_aenderung().unwrap());
+        assert!(!b.projekt.fremde_aenderung().unwrap(), "nur einmal");
+        assert!(b.projekt.pruef_ids(None).unwrap().is_empty());
+    }
 
     #[test]
     fn stand_herstellen_macht_aenderung_rueckgaengig_auch_in_der_datei() {

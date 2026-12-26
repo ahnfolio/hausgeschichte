@@ -1725,6 +1725,7 @@ dependencies = [
  "kern",
  "muda",
  "rfd",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

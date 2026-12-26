@@ -14,6 +14,7 @@ fn dorf() -> (tempfile::TempDir, Quellen) {
     drop(app);
     let q = Quellen {
         zuletzt: Some(dir.path().join("zuletzt.json")),
+        ..Default::default()
     };
     (dir, q)
 }
@@ -53,7 +54,7 @@ fn inhalt(d: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
 
 #[test]
 fn begruessung_und_werkzeuge() {
-    let q = Quellen { zuletzt: None };
+    let q = Quellen::default();
     let a = fragen(&q, "initialize", json!({"protocolVersion": "2025-06-18"}));
     assert_eq!(a["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(a["result"]["serverInfo"]["name"], "hausgeschichte");
@@ -61,9 +62,17 @@ fn begruessung_und_werkzeuge() {
     assert_eq!(a["result"]["protocolVersion"], "2025-11-25");
     let a = fragen(&q, "tools/list", json!({}));
     let l = a["result"]["tools"].as_array().unwrap();
-    assert_eq!(l.len(), 9);
+    assert_eq!(l.len(), 15);
     for w in l {
-        assert_eq!(w["annotations"]["readOnlyHint"], true, "{w}");
+        let schreibt = [
+            "durchgang_beginnen",
+            "quelle_eintragen",
+            "fundstellen_eintragen",
+            "eintrag_berichtigen",
+            "vorschlagen",
+        ]
+        .contains(&w["name"].as_str().unwrap());
+        assert_eq!(w["annotations"]["readOnlyHint"], !schreibt, "{w}");
         for n in w["inputSchema"]["required"].as_array().unwrap() {
             assert!(
                 w["inputSchema"]["properties"][n.as_str().unwrap()].is_object(),
@@ -78,7 +87,7 @@ fn begruessung_und_werkzeuge() {
 
 #[test]
 fn unsinn_beendet_den_server_nicht() {
-    let q = Quellen { zuletzt: None };
+    let q = Quellen::default();
     let ein = "kaputt\n\n[1]\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n\
                {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"gibtesnicht\"}\n\
                {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"loeschen\"}}\n\
@@ -252,10 +261,12 @@ fn nur_bekannte_projekte_mit_eindeutigem_namen() {
     )
     .unwrap();
     let l = rufen(&q, "projekte_auflisten", json!({})).unwrap();
+    // Beide nennen ihren Ordner: Kein Name hängt davon ab, was zuletzt offen war
+    let ordner = dir.path().file_name().unwrap().to_string_lossy();
     assert_eq!(
         l["projekte"],
         json!([
-            {"projekt": "haselbronn", "vorhanden": true},
+            {"projekt": format!("haselbronn ({ordner})"), "vorhanden": true},
             {"projekt": "haselbronn (Kopie)", "vorhanden": true},
             {"projekt": "weg", "vorhanden": false},
         ])
@@ -278,6 +289,7 @@ fn projekt_ist_in_der_app_offen() {
     let (dir, mut app) = gemeinsam::haselbronn();
     let q = Quellen {
         zuletzt: Some(dir.path().join("zuletzt.json")),
+        ..Default::default()
     };
     assert!(im_dorf(&q, "haus_lesen", json!({"nummer": "102"})).is_ok());
     let vorher = im_dorf(&q, "projekt_uebersicht", json!({})).unwrap();

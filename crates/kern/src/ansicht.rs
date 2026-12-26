@@ -38,6 +38,8 @@ pub struct QuelleInfo {
     pub abschrift_von: Option<i64>,
     pub fundstellen: u64,
     pub pruefen: u64,
+    /// Von einer KI angelegt.
+    pub von_ki: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +77,8 @@ pub struct FundstelleDetail {
     pub haus: Option<String>,
     pub zeilen: Option<(u32, u32)>,
     pub status_pruefen: bool,
+    /// Von einer KI eingetragen; mit `status_pruefen` noch von keinem Menschen bestätigt.
+    pub von_ki: bool,
     pub pruefgruende: Vec<String>,
     pub original: Vec<String>,
     pub lage: Option<String>,
@@ -116,6 +120,7 @@ pub struct FundstelleZeile {
     /// Besitzer in der Reihenfolge der Quelle, mit „, “ verbunden.
     pub besitzer: String,
     pub pruefen: bool,
+    pub von_ki: bool,
 }
 
 fn zeilen(von: Option<u32>, bis: Option<u32>) -> Option<(u32, u32)> {
@@ -284,7 +289,7 @@ impl Projekt {
     pub fn quellen_info(&self) -> Result<Vec<QuelleInfo>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT s.id, s.titel, s.signatur, s.archiv, s.von, s.bis, s.bearbeitung, count(c.id), s.typ, \
-             coalesce(sum(c.status = 'pruefen'), 0), s.zaehlung_id, s.abschrift_von FROM sources s LEFT JOIN citations c ON c.source_id = s.id \
+             coalesce(sum(c.status = 'pruefen'), 0), s.zaehlung_id, s.abschrift_von, s.durchgang_id IS NOT NULL FROM sources s LEFT JOIN citations c ON c.source_id = s.id \
              GROUP BY s.id ORDER BY {QUELLEN_REIHENFOLGE}"
         ))?;
         let liste = stmt
@@ -300,6 +305,7 @@ impl Projekt {
                     bis: r.get(5)?,
                     bearbeitung: r.get(6)?,
                     abschrift_von: r.get(11)?,
+                    von_ki: r.get(12)?,
                     fundstellen: r.get::<_, i64>(7)? as u64,
                     pruefen: r.get::<_, i64>(9)? as u64,
                 })
@@ -318,7 +324,7 @@ impl Projekt {
             "SELECT c.id, c.angabe, h.hausnummer, c.zeilen_von, c.zeilen_bis, c.status, \
              (SELECT group_concat(trim(p.vorname || ' ' || p.nachname), ', ' ORDER BY e.reihenfolge, e.id) \
               FROM event_citations ec JOIN events e ON e.id = ec.event_id JOIN persons p ON p.id = e.person_id \
-              WHERE ec.citation_id = c.id AND e.typ = 'Besitzer') \
+              WHERE ec.citation_id = c.id AND e.typ = 'Besitzer'), c.durchgang_id IS NOT NULL \
              FROM citations c LEFT JOIN houses h ON h.id = c.haus_id \
              WHERE c.source_id = ?1 AND (?2 = 0 OR c.status = 'pruefen') ORDER BY c.zeilen_von, c.id",
         )?;
@@ -331,6 +337,7 @@ impl Projekt {
                     zeilen: zeilen(r.get(3)?, r.get(4)?),
                     pruefen: r.get::<_, String>(5)? == "pruefen",
                     besitzer: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                    von_ki: r.get(7)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -343,7 +350,7 @@ impl Projekt {
             .conn
             .query_row(
                 "SELECT c.source_id, s.titel, c.angabe, h.hausnummer, c.zeilen_von, c.zeilen_bis, c.status, \
-                 c.pruefgrund, c.originaltext, c.lage, c.bemerkung FROM citations c \
+                 c.pruefgrund, c.originaltext, c.lage, c.bemerkung, c.durchgang_id IS NOT NULL FROM citations c \
                  JOIN sources s ON s.id = c.source_id LEFT JOIN houses h ON h.id = c.haus_id WHERE c.id = ?1",
                 [id],
                 |r| {
@@ -361,6 +368,7 @@ impl Projekt {
                         original: original.map(|t| t.split('\n').map(str::to_string).collect()).unwrap_or_default(),
                         lage: r.get(9)?,
                         bemerkung: r.get(10)?,
+                        von_ki: r.get(11)?,
                         nennungen: Vec::new(),
                         gebaeude: Vec::new(),
                     })

@@ -89,6 +89,8 @@ pub struct ExportBeleg {
     pub name_original: Option<String>,
     /// Die Fundstelle steht bei einem anderen Haus (sicher zugeordnet, andere Zählung).
     pub als: Option<HausVerweis>,
+    /// Von einer KI eingetragen und noch von keinem Menschen bestätigt.
+    pub ki_offen: bool,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -154,6 +156,8 @@ pub struct ExportFundstelle {
     pub zeilen: Option<[u32; 2]>,
     pub status: String,
     pub pruefgrund: Vec<String>,
+    /// Von einer KI eingetragen; mit `status` „pruefen“ noch unbestätigt.
+    pub von_ki: bool,
     pub original: Vec<String>,
     pub lage: Option<String>,
     pub bemerkung: Option<String>,
@@ -240,6 +244,7 @@ fn besitzerfolge(
                             jahr: x.jahr,
                             name_original: x.name_original.clone(),
                             als: als(x.fundstelle_id),
+                            ki_offen: x.ki_offen,
                         })
                         .collect(),
                 })
@@ -554,7 +559,8 @@ impl Projekt {
     ) -> Result<Vec<ExportFundstelle>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT c.id, c.source_id, c.angabe, c.zeilen_von, c.zeilen_bis, c.status, \
-             c.originaltext, c.lage, c.bemerkung, c.pruefgrund FROM citations c \
+             c.originaltext, c.lage, c.bemerkung, c.pruefgrund, c.durchgang_id IS NOT NULL \
+             FROM citations c \
              JOIN sources s ON s.id = c.source_id WHERE c.haus_id = ?1 \
              ORDER BY {QUELLEN_REIHENFOLGE}, c.zeilen_von, c.id"
         ))?;
@@ -575,6 +581,7 @@ impl Projekt {
                         zeilen: von.zip(bis).map(|(a, b)| [a, b]),
                         status: r.get(5)?,
                         pruefgrund: pruefgruende(r.get(9)?),
+                        von_ki: r.get(10)?,
                         original: original
                             .map(|t| t.split('\n').map(str::to_string).collect())
                             .unwrap_or_default(),

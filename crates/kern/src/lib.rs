@@ -5,12 +5,14 @@ pub mod abschrift;
 pub mod ansicht;
 pub mod bearbeiten;
 pub mod datum;
+pub mod durchgang;
 pub mod erfassen;
 pub mod export;
 pub mod folge;
 pub mod gebaeude;
 pub mod hausnummer;
 pub mod karte;
+pub mod kennung;
 pub mod personen;
 pub mod projekt;
 pub mod pruefarten;
@@ -19,6 +21,7 @@ pub mod schreiben;
 pub mod suche;
 pub mod ueber_haeuser;
 pub mod verlauf;
+pub mod vorschlag;
 pub mod zaehlungen;
 pub mod zusatz;
 
@@ -27,6 +30,7 @@ pub use ansicht::{
     FundstelleDetail, FundstelleZeile, HausAnsicht, HausKurz, NennungDetail, QuelleImHaus,
     QuelleInfo,
 };
+pub use durchgang::{Durchgang, Eingetragen, KiFundstelle, Zuruecknahme};
 pub use erfassen::{ErfassteNennung, Erfassung};
 pub use export::{Export, als_json};
 pub use folge::{Beleg, Besitzer};
@@ -34,6 +38,7 @@ pub use gebaeude::{ErfasstesGebaeude, Wertgeschichte, wertgeschichte};
 pub use karte::{
     FlaechenArt, NeuerPlan, PlanAnsicht, PlanBeschriftung, PlanFlaeche, PlanImport, PlanInfo,
 };
+pub use kennung::{KennungPerson, PersonZuKennung};
 pub use personen::{GruppenArt, NamensGruppe, NennungKurz, PersonKurz};
 pub use projekt::Projekt;
 pub use pruefarten::{
@@ -51,6 +56,7 @@ pub use ueber_haeuser::{
     PersonNennung, PersonVerweis, PersonenKandidat, Zeitraum,
 };
 pub use verlauf::Stand;
+pub use vorschlag::{Vorschlag, VorschlagInhalt};
 pub use zaehlungen::{
     HausZuordnung, Reparatur, ZaehlungInfo, ZuordnungZeile, ZuordnungsStatus, ZuordnungsVorschlag,
 };
@@ -72,6 +78,11 @@ pub enum Fehler {
          Änderungen sind nicht möglich."
     )]
     NurLesend,
+    #[error(
+        "Die Projektdatei wird gerade von einem anderen Programm geschrieben. Bitte gleich noch \
+         einmal versuchen."
+    )]
+    Belegt,
     #[error("{0}")]
     Ungueltig(String),
 }
@@ -79,10 +90,10 @@ pub enum Fehler {
 impl From<rusqlite::Error> for Fehler {
     /// Schreibversuche auf eine lesend geöffnete Datei bekommen eine eigene Meldung.
     fn from(e: rusqlite::Error) -> Self {
-        if e.sqlite_error_code() == Some(rusqlite::ErrorCode::ReadOnly) {
-            Fehler::NurLesend
-        } else {
-            Fehler::Datenbank(e)
+        match e.sqlite_error_code() {
+            Some(rusqlite::ErrorCode::ReadOnly) => Fehler::NurLesend,
+            Some(rusqlite::ErrorCode::DatabaseBusy) => Fehler::Belegt,
+            _ => Fehler::Datenbank(e),
         }
     }
 }

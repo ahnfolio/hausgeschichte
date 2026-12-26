@@ -21,6 +21,10 @@ pub const ART_VERTAUSCHT: &str = "Vor- und Nachname vertauscht?";
 /// Art der Gründe, bei denen ein Nachname auf -s ein Genitiv sein kann („Klaus Reins Haus“).
 pub const ART_GENITIV: &str = "Genitiv-s?";
 
+/// Fundstelle, die eine KI eingetragen hat. Erledigt wird das nur einzeln, mit `als_geprueft`;
+/// deshalb passt keine Regel dazu.
+pub const ART_KI: &str = "von KI eingetragen";
+
 /// Ein Prüfgrund, zerlegt.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pruefgrund {
@@ -108,6 +112,7 @@ impl PruefRegel {
     /// Die Regeln, die zu einer Art passen; die erste ist der Vorschlag.
     pub fn fuer(art: &str) -> &'static [PruefRegel] {
         match art {
+            ART_KI => &[],
             ART_ZEILE => &[PruefRegel::AlsBemerkung, PruefRegel::DeutungBestaetigen],
             ART_VERTAUSCHT => &[PruefRegel::Tauschen, PruefRegel::Belassen],
             ART_GENITIV => &[PruefRegel::GenitivEntfernen, PruefRegel::Belassen],

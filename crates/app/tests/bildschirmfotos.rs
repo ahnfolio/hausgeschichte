@@ -517,3 +517,85 @@ fn neue_fassung() {
     };
     foto(&app, "19c-laedt");
 }
+
+/// Prüfen › Von KI: Durchgang, Vorschläge, Rückfrage und das Kennzeichen im Haus.
+#[test]
+#[ignore]
+fn von_ki() {
+    use hausgeschichte_app::app::{Message, PruefArt, Workspace};
+    use kern::{ErfassteNennung, Erfassung, KiFundstelle, VorschlagInhalt};
+    let (_d, mut app) = gemeinsam::haselbronn();
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+    let _ = app.update(Message::PruefArtWaehlen(PruefArt::Ki));
+    foto(&app, "20a-von-ki-leer");
+    let _ = app.update(Message::KiFreigeben(true));
+    let tab = app.projekt().unwrap();
+    let mut p = kern::Projekt::oeffnen(&tab.pfad).unwrap();
+    let d = p
+        .durchgang_beginnen("Claude Desktop", "Bürgerbuch 1820 bis 1830, S. 12 bis 19")
+        .unwrap();
+    let quelle = tab.quellen[0].id;
+    let liste: Vec<KiFundstelle> = (12..20)
+        .map(|i| KiFundstelle {
+            erfassung: Erfassung {
+                quelle,
+                angabe: format!("S. {i}"),
+                haus: "102".into(),
+                originaltext: "Eva Neu, Wittib".into(),
+                nennungen: vec![ErfassteNennung {
+                    rolle: "Besitzer".into(),
+                    vorname: "Eva".into(),
+                    nachname: "Neu".into(),
+                    jahr: Some(1810 + i),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            unsicher: vec!["Neu oder Neun".into()],
+        })
+        .collect();
+    let e = p.ki_fundstellen_eintragen(d, &liste).unwrap();
+    p.als_geprueft(e[0].fundstelle).unwrap();
+    let personen = p.personen_suchen("a").unwrap();
+    let k = |i: usize| p.kennung_der_person(personen[i].id).unwrap().unwrap();
+    let paar = VorschlagInhalt::Zusammenfuehren {
+        personen: vec![k(0), k(1)],
+    };
+    p.vorschlagen(d, &paar, "gleicher Beruf, 1819 Umzug laut S. 14")
+        .unwrap();
+    let f = tab.fundstellen[0].id;
+    let mut neu = p.erfassung_von(f).unwrap().unwrap();
+    neu.bemerkung = "am Rand: verkauft".into();
+    neu.angabe.push('a');
+    p.vorschlagen(
+        d,
+        &VorschlagInhalt::FundstelleAendern {
+            fundstelle: f,
+            neu: Box::new(neu),
+        },
+        "steht so in der Vorlage",
+    )
+    .unwrap();
+    let _ = app.update(Message::FremdPruefen);
+    let _ = app.update(Message::MeldungSchliessen);
+    foto(&app, "20b-von-ki");
+    foto_in(&app, "20c-von-ki-klein", (900.0, 600.0));
+    let _ = app.update(Message::KiDurchgangPruefen(d));
+    foto(&app, "20d-pruefen");
+    let _ = app.update(Message::PruefArtWaehlen(PruefArt::Ki));
+    let v: Vec<i64> = app
+        .projekt()
+        .unwrap()
+        .vorschlaege
+        .iter()
+        .map(|v| v.id)
+        .collect();
+    for id in v {
+        let _ = app.update(Message::VorschlagAblehnen(id));
+    }
+    let _ = app.update(Message::KiZuruecknehmenFragen(Some(d)));
+    foto(&app, "20e-zuruecknehmen");
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Haeuser));
+    let _ = app.update(Message::HausOeffnen("102".into()));
+    foto(&app, "20f-haus");
+}
