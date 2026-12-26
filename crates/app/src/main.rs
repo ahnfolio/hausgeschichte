@@ -14,8 +14,22 @@ fn main() -> iced::Result {
         println!("Hausgeschichte {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    // Ohne Fenster: Auskunft für KI-Programme (siehe `mcp`).
+    if std::env::args().nth(1).as_deref() == Some("--mcp") {
+        #[cfg(windows)]
+        laeuft_anzeigen("Hausgeschichte-ki-laeuft\0");
+        let q = hausgeschichte_app::mcp::Quellen {
+            zuletzt: hausgeschichte_app::zuletzt::standard_datei(),
+        };
+        if let Err(e) =
+            hausgeschichte_app::mcp::dienen(&q, std::io::stdin().lock(), std::io::stdout())
+        {
+            eprintln!("Hausgeschichte: {e}");
+        }
+        return Ok(());
+    }
     #[cfg(windows)]
-    laeuft_anzeigen();
+    laeuft_anzeigen("Hausgeschichte-laeuft\0");
     let mut programm = iced::application(App::neu, App::update, App::view)
         .title(App::titel)
         .subscription(App::abo)
@@ -42,10 +56,11 @@ fn main() -> iced::Result {
 
 /// Meldet Windows unter einem festen Namen, dass Hausgeschichte läuft, bis das Programm endet.
 /// Installation und Deinstallation (`AppMutex` in `packaging/windows/hausgeschichte.iss`)
-/// warten darauf bzw. bitten darum, es erst zu schließen.
+/// warten darauf bzw. bitten darum, es erst zu schließen. Für KI-Programme gilt ein eigener
+/// Name: Sie halten eine neue Fassung nicht auf.
 #[cfg(windows)]
-fn laeuft_anzeigen() {
-    let name: Vec<u16> = "Hausgeschichte-laeuft\0".encode_utf16().collect();
+fn laeuft_anzeigen(name: &str) {
+    let name: Vec<u16> = name.encode_utf16().collect();
     // SAFETY: `name` endet mit 0 und lebt über den Aufruf. Das Handle bleibt absichtlich
     // offen; Windows schließt es mit dem Programm. Ein Fehler ist hier ohne Folgen.
     unsafe {

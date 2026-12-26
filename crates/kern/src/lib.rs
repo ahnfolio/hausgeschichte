@@ -45,7 +45,7 @@ pub use schreiben::{
     EreignisId, FundstelleId, HausId, NeueFundstelle, NeuePerson, NeueQuelle, NeuesEreignis,
     NeuesGebaeude, PersonId, QuelleId, Schreiber,
 };
-pub use suche::{Treffer, TrefferArt};
+pub use suche::{PersonTreffer, Treffer, TrefferArt};
 pub use ueber_haeuser::{
     Einschaetzung, HausKennung, Hinweis, KandidatPerson, NennungenImHaus, PersonAnsicht,
     PersonNennung, PersonVerweis, PersonenKandidat, Zeitraum,
