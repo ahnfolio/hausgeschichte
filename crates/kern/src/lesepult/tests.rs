@@ -1006,10 +1006,14 @@ fn rueckgaengig_stellt_den_inhalt_wieder_her() {
 #[test]
 fn sicherung_hoechstens_einmal_am_tag() {
     let mut b = beispiel();
-    let ordner = b._dir.path().to_path_buf();
+    // SQLite nennt den aufgelösten Pfad (unter macOS ist `/var` eine Verknüpfung)
+    let ordner = b._dir.path().canonicalize().unwrap();
     let p = &mut b.projekt;
     let kopie = p.lesepult_sichern(H).unwrap().unwrap();
-    assert_eq!(kopie, ordner.join("a.vor-lesepult-1.hausgeschichte"));
+    assert_eq!(
+        kopie.canonicalize().unwrap(),
+        ordner.join("a.vor-lesepult-1.hausgeschichte")
+    );
     erstes(p, &inhalt(vec![taufe()]));
     assert_eq!(p.lesepult_sichern(H).unwrap(), None);
     // ein anderes Lesepult-Projekt zum ersten Mal: wieder
