@@ -10,6 +10,8 @@ Hausgeschichte: Wer lebte wann in welchem Haus, und woher wissen wir das? Deskto
 
 Die Dateien stehen unten unter „Assets“. Entpacken muss man nichts.
 
+*English: Hausgeschichte is available in English and German. Download the file for your computer under “Assets” below. Step-by-step help in English: [ahnfolio.github.io](https://ahnfolio.github.io/en/hausgeschichte/).*
+
 Hausgeschichte ist nicht bei Apple oder Microsoft angemeldet. Deshalb warnen Mac und Windows **beim ersten Start**. Das ist hier in Ordnung, wenn die Datei von dieser Seite stammt; danach startet Hausgeschichte ohne Nachfrage. Nach einer neuen Fassung kann die Warnung noch einmal kommen.
 
 ### Mac
@@ -37,13 +39,28 @@ Passiert dabei nichts, fehlen meist zwei Bausteine des Systems. Unter Ubuntu, De
 
 ### Neue Fassung
 
-Hausgeschichte meldet sich selbst: Gibt es eine neue Fassung, erscheint oben rechts **Neue Fassung**. Ein Klick darauf und auf **Jetzt aktualisieren** genügt. Ungefragt wird nichts eingebaut. Nachgesehen wird beim Start, höchstens einmal am Tag, bei GitHub; dabei wird nichts über dich oder deine Projekte verschickt. Abschalten: **Hilfe › Beim Start nachsehen** (Mac: **Hilfe › Beim Start nach neuer Fassung suchen**).
+Hausgeschichte meldet sich selbst: Gibt es eine neue Fassung, erscheint oben rechts **Neue Fassung**. Ein Klick darauf und auf **Jetzt aktualisieren** genügt. Ungefragt wird nichts eingebaut. Nachgesehen wird beim Start, höchstens einmal am Tag, bei GitHub; dabei wird nichts über dich oder deine Projekte verschickt. Abschalten: **Datei › Einstellungen … › Nach neuen Fassungen suchen** (Mac: **Hausgeschichte › Einstellungen …**).
 
 Von Hand geht es auch: Hausgeschichte schließen und die neue Datei genauso öffnen; sie ersetzt die alte Fassung (auf dem Mac beim Ziehen **Ersetzen** wählen).
 
 ## Ausprobieren
 
 Ein erfundenes Dorf mit Quellen und Hausnummernplan liegt im Ordner [`beispiel`](https://github.com/ahnfolio/hausgeschichte/tree/main/beispiel). Dort steht auch, wie man es einliest.
+
+## Neu in 0.7
+
+- **Einträge aus Lesepult einlesen:** Was du in [Lesepult](https://github.com/ahnfolio/lesepult) abgeschrieben und aufbereitet hast, kommt mit **Datei › Aus Lesepult einlesen …** in dein Projekt. Beim ersten Mal zeigt eine Vorschau, was wohin kommt; Späteres wird von selbst übernommen. Wo hier und dort Verschiedenes steht, fragt das Programm.
+- **Personen zusammenführen:** Der Vergleich über Häuser hinweg achtet jetzt auch auf Beruf, Ehepartner und Kinder. Einen Familiennamen kannst du in allen Häusern auf einmal vereinheitlichen.
+- **Quellen in Lesepult klären:** **Im Lesepult klären …** (unter „Quellen“) gibt eine Quelle ohne Foto als Lesepult-Datei aus. Zurück kommen nach einer Vorschau nur geklärte Namen und Berufe.
+- **Deutsch und Englisch:** Die Oberfläche gibt es jetzt in beiden Sprachen. Beim ersten Start richtet sie sich nach dem Rechner; umstellen unter **Datei › Einstellungen …** (Mac: **Hausgeschichte › Einstellungen …**). Noch nur deutsch: die Auskünfte an KI-Programme.
+- **Neues Aussehen:** Hausgeschichte und Lesepult sind jetzt gleich aufgebaut. Die Suche nach neuen Fassungen schaltest du in den Einstellungen ab, nicht mehr im Menü Hilfe.
+
+**Vor dem ersten Einlesen aus Lesepult:**
+
+1. **Lege eine Kopie deiner Projektdatei an.** Die Übergabe ist neu und bisher nur mit erfundenen Daten erprobt.
+2. **Bring Lesepult auf 0.7.0 oder neuer.** Ältere Fassungen können deine Projektdatei nicht mehr lesen, sobald etwas aus Lesepult darin steht.
+
+**Projektdateien werden beim ersten Öffnen umgestellt.** Eine Kopie der alten Datei bleibt daneben liegen. Hausgeschichte 0.6 und älter kann die umgestellte Datei nicht mehr öffnen.
 
 ## Neu in 0.6
 

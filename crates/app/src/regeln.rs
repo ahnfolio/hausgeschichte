@@ -70,9 +70,9 @@ pub fn update(app: &mut App, m: Message) {
         Message::RegelSpeichern => {
             let e = p.regel_entwurf.clone();
             let was = if e.id.is_some() {
-                "Regel ändern"
+                tr!("Regel ändern", "Change rule")
             } else {
-                "Regel anlegen"
+                tr!("Regel anlegen", "Create rule")
             };
             match p.aendern(was, |pr| pr.regel_speichern(e.id, &e.muster, e.bedeutung)) {
                 Ok(_) => p.regel_entwurf = RegelEntwurf::default(),
@@ -80,17 +80,24 @@ pub fn update(app: &mut App, m: Message) {
             }
         }
         Message::RegelLoeschen(id) => {
-            if let Err(f) = p.aendern("Regel löschen", |pr| pr.regel_loeschen(id)) {
+            if let Err(f) = p.aendern(tr!("Regel löschen", "Delete rule"), |pr| {
+                pr.regel_loeschen(id)
+            }) {
                 meldung = Some((f, true));
             }
         }
         Message::RegelnAnwenden => {
             meldung = Some(
-                match p.aendern("Regeln anwenden", |pr| pr.regeln_anwenden()) {
+                match p.aendern(tr!("Regeln anwenden", "Apply rules"), |pr| {
+                    pr.regeln_anwenden()
+                }) {
                     Ok(b) => (
-                        format!(
+                        trf!(
                             "Regeln angewandt: {} Nennungen mit Folge (gemeinsam, Nachfolger), {} Zeilen nach Regel erledigt, {} neue Prüfgründe „Genitiv-s?“. Strg+Z nimmt es zurück.",
-                            b.folgen, b.zeilen_erledigt, b.genitiv
+                            "Rules applied: {} mentions with an order (joint, successor), {} lines settled by rule, {} new reasons for review “Genitive -s?”. Ctrl+Z undoes it.",
+                            b.folgen,
+                            b.zeilen_erledigt,
+                            b.genitiv
                         ),
                         false,
                     ),
@@ -114,8 +121,8 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
         ui::linie(),
         container(
             column![
-                halbfett("Zuordnungsregeln", 14),
-                klein("Was Verbindungswörter und Zeilen der Quellen bedeuten. Sie wirken beim Import, bei „Zeile nicht zugeordnet“ (Nach Art) und in der Besitzerfolge."),
+                halbfett(tr!("Zuordnungsregeln", "Assignment rules"), 14),
+                klein(tr!("Was Verbindungswörter und Zeilen der Quellen bedeuten. Sie wirken beim Import, bei „Zeile nicht zugeordnet“ (Nach Art) und in der Besitzerfolge.", "What connecting words and lines in the sources mean. They apply during import, for “Line not assigned” (By kind) and in the succession of owners.")),
             ]
             .spacing(4)
         )
@@ -131,9 +138,9 @@ fn formular(e: &RegelEntwurf) -> Element<'_, Message> {
     let wahl: Vec<Wahl> = Bedeutung::ALLE.into_iter().map(Wahl).collect();
     let mut knoepfe = row![
         button(t(if e.id.is_some() {
-            "Regel speichern"
+            tr!("Regel speichern", "Save rule")
         } else {
-            "Regel hinzufügen"
+            tr!("Regel hinzufügen", "Add rule")
         }))
         .padding([6, 14])
         .style(stil::knopf_primaer)
@@ -142,7 +149,7 @@ fn formular(e: &RegelEntwurf) -> Element<'_, Message> {
     .spacing(8);
     if e.id.is_some() {
         knoepfe = knoepfe.push(
-            button(t("Abbrechen"))
+            button(t(tr!("Abbrechen", "Cancel")))
                 .padding([6, 14])
                 .style(stil::knopf)
                 .on_press(Message::RegelAbbrechen),
@@ -151,27 +158,36 @@ fn formular(e: &RegelEntwurf) -> Element<'_, Message> {
     column![
         halbfett(
             if e.id.is_some() {
-                "Regel ändern"
+                tr!("Regel ändern", "Change rule")
             } else {
-                "Neue Regel"
+                tr!("Neue Regel", "New rule")
             },
             15
         ),
         row![
             column![
-                klein("Muster (ganze Zeile; JJJJ = Jahr, … = beliebiger Text)"),
-                text_input("etwa „Wittib“ oder „abg. JJJJ“", &e.muster)
-                    .on_input(Message::RegelMuster)
-                    .on_submit(Message::RegelSpeichern)
-                    .font(stil::MONO)
-                    .size(14)
-                    .padding([6, 10])
-                    .style(stil::feld),
+                klein(tr!(
+                    "Muster (ganze Zeile; JJJJ = Jahr, … = beliebiger Text)",
+                    "Pattern (whole line; JJJJ = year, … = any text)"
+                )),
+                text_input(
+                    tr!(
+                        "etwa „Wittib“ oder „abg. JJJJ“",
+                        "e.g. “Wittib” or “abg. JJJJ”"
+                    ),
+                    &e.muster
+                )
+                .on_input(Message::RegelMuster)
+                .on_submit(Message::RegelSpeichern)
+                .font(stil::MONO)
+                .size(14)
+                .padding([6, 10])
+                .style(stil::feld),
             ]
             .spacing(3)
             .width(Length::FillPortion(3)),
             column![
-                klein("Bedeutung"),
+                klein(tr!("Bedeutung", "Meaning")),
                 pick_list(wahl, Some(Wahl(e.bedeutung)), |w: Wahl| {
                     Message::RegelBedeutung(w.0)
                 })
@@ -194,8 +210,8 @@ fn formular(e: &RegelEntwurf) -> Element<'_, Message> {
 pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     let mut zeilen = column![
         row![
-            container(klein("Muster")).width(Length::FillPortion(3)),
-            container(klein("Bedeutung")).width(Length::FillPortion(4)),
+            container(klein(tr!("Muster", "Pattern"))).width(Length::FillPortion(3)),
+            container(klein(tr!("Bedeutung", "Meaning"))).width(Length::FillPortion(4)),
             Space::new().width(170),
         ]
         .spacing(12)
@@ -213,11 +229,11 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                     ]
                     .spacing(8)
                     .width(Length::FillPortion(4)),
-                    button(text("Ändern").size(13).font(stil::SANS))
+                    button(text(tr!("Ändern", "Change")).size(13).font(stil::SANS))
                         .padding([4, 10])
                         .style(stil::knopf)
                         .on_press(Message::RegelBearbeiten(r.id)),
-                    button(text("Löschen").size(13).font(stil::SANS))
+                    button(text(tr!("Löschen", "Delete")).size(13).font(stil::SANS))
                         .padding([4, 10])
                         .style(stil::knopf)
                         .on_press(Message::RegelLoeschen(r.id)),
@@ -239,15 +255,15 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     let anwenden = container(
         row![
             column![
-                halbfett("Auf die ganze Projektdatei anwenden", 15),
-                text("Setzt gemeinsame Besitzer und Nachfolger aus dem Originaltext, erledigt nicht zugeordnete Zeilen, auf die eine Regel passt, und legt „Genitiv-s?“ vor. Zusammenführungen, geprüfte Fundstellen und Zuordnungen bleiben.")
+                halbfett(tr!("Auf die ganze Projektdatei anwenden", "Apply to the whole project file"), 15),
+                text(tr!("Setzt gemeinsame Besitzer und Nachfolger aus dem Originaltext, erledigt nicht zugeordnete Zeilen, auf die eine Regel passt, und legt „Genitiv-s?“ vor. Zusammenführungen, geprüfte Fundstellen und Zuordnungen bleiben.", "Sets joint owners and successors from the original text, settles unassigned lines that match a rule, and raises “Genitive -s?”. Merges, reviewed source entries and assignments stay."))
                     .size(13)
                     .font(stil::SANS)
                     .style(stil::text2),
             ]
             .spacing(4)
             .width(Length::Fill),
-            button(t("Regeln anwenden"))
+            button(t(tr!("Regeln anwenden", "Apply rules")))
                 .padding([7, 14])
                 .style(stil::knopf)
                 .on_press(Message::RegelnAnwenden),
@@ -261,9 +277,9 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     let mitte = scrollable(
         column![
             column![
-                klein(format!("{} Regeln", p.regeln.len())),
-                halbfett("Zuordnungsregeln", 22),
-                text("Ein Muster steht für eine ganze Zeile der Quelle; Groß- und Kleinschreibung zählen nicht. Verbindungswörter (Nachfolger, gemeinsame Besitzer) gelten auch am Anfang („nun Adam Reusner“) oder Ende („Joseph Hepp und“) einer Namenszeile.")
+                klein(trf!("{} Regeln", "{} rules", p.regeln.len())),
+                halbfett(tr!("Zuordnungsregeln", "Assignment rules"), 22),
+                text(tr!("Ein Muster steht für eine ganze Zeile der Quelle; Groß- und Kleinschreibung zählen nicht. Verbindungswörter (Nachfolger, gemeinsame Besitzer) gelten auch am Anfang („nun Adam Reusner“) oder Ende („Joseph Hepp und“) einer Namenszeile.", "A pattern stands for a whole line of the source; upper and lower case do not matter. Connecting words (successor, joint owners) also apply at the beginning (“nun Adam Reusner”) or end (“Joseph Hepp und”) of a line with a name."))
                     .size(13)
                     .font(stil::SANS)
                     .style(stil::text2),

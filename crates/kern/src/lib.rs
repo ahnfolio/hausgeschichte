@@ -1,18 +1,24 @@
 //! Kern von Hausgeschichte: Projektdatei, Datenmodell, Prüfliste und Export.
 
+#[macro_use]
+extern crate sprache;
+
 pub mod abfragen;
 pub mod abschrift;
 pub mod ansicht;
+pub mod anzeige;
 pub mod bearbeiten;
 pub mod datum;
 pub mod durchgang;
 pub mod erfassen;
 pub mod export;
+pub mod familiennamen;
 pub mod folge;
 pub mod gebaeude;
 pub mod hausnummer;
 pub mod karte;
 pub mod kennung;
+pub mod lesepult;
 pub mod personen;
 pub mod projekt;
 pub mod pruefarten;
@@ -20,6 +26,7 @@ pub mod regeln;
 pub mod schreiben;
 pub mod suche;
 pub mod ueber_haeuser;
+pub mod umfeld;
 pub mod verlauf;
 pub mod vorschlag;
 pub mod zaehlungen;
@@ -27,8 +34,8 @@ pub mod zusatz;
 
 pub use abfragen::{PruefEintrag, Zaehler};
 pub use ansicht::{
-    FundstelleDetail, FundstelleZeile, HausAnsicht, HausKurz, NennungDetail, QuelleImHaus,
-    QuelleInfo,
+    FundstelleDetail, FundstelleZeile, HausAnsicht, HausKurz, LesepultFundstelle, LesepultNennung,
+    NennungDetail, QuelleImHaus, QuelleInfo,
 };
 pub use durchgang::{Durchgang, Eingetragen, KiFundstelle, Zuruecknahme};
 pub use erfassen::{ErfassteNennung, Erfassung};
@@ -67,21 +74,17 @@ use std::path::PathBuf;
 /// Fehler des Kerns. Meldungen sind für Menschen geschrieben.
 #[derive(Debug, thiserror::Error)]
 pub enum Fehler {
-    #[error("Die Datei {0} gibt es schon. Bitte einen neuen Dateinamen wählen.")]
+    #[error("{}", trf!("Die Datei {0} gibt es schon. Bitte einen neuen Dateinamen wählen.", "The file {0} already exists. Please choose a new file name.", .0.display()))]
     DateiExistiert(PathBuf),
-    #[error("Die Projektdatei enthält schon Daten.")]
+    #[error("{}", tr!("Die Projektdatei enthält schon Daten.", "The project file already contains data."))]
     NichtLeer,
-    #[error("Datenbankfehler: {0}")]
+    #[error("{}", trf!("Datenbankfehler: {0}", "Database error: {0}", .0))]
     Datenbank(#[source] rusqlite::Error),
-    #[error(
-        "Die Projektdatei ist nur zum Lesen geöffnet (oder schreibgeschützt); \
-         Änderungen sind nicht möglich."
-    )]
+    #[error("{}", tr!("Die Projektdatei ist nur zum Lesen geöffnet (oder schreibgeschützt); \
+         Änderungen sind nicht möglich.", "The project file is open for reading only (or write-protected); changes are not possible."))]
     NurLesend,
-    #[error(
-        "Die Projektdatei wird gerade von einem anderen Programm geschrieben. Bitte gleich noch \
-         einmal versuchen."
-    )]
+    #[error("{}", tr!("Die Projektdatei wird gerade von einem anderen Programm geschrieben. Bitte gleich noch \
+         einmal versuchen.", "Another program is writing to the project file right now. Please try again in a moment."))]
     Belegt,
     #[error("{0}")]
     Ungueltig(String),

@@ -4,7 +4,7 @@ Wer lebte wann in welchem Haus, und woher wissen wir das? Hausgeschichte führt 
 
 Hausgeschichte gehört zusammen mit [Lesepult](https://github.com/ahnfolio/lesepult): Mit Lesepult schreibst du handschriftliche Quellen vom Foto ab, mit Hausgeschichte führst du die Angaben Haus für Haus zusammen. Jedes Programm lässt sich auch allein benutzen. Mehr dazu auf der [Webseite](https://ahnfolio.github.io/hausgeschichte/).
 
-*Hausgeschichte is a desktop app for house and local history research: who lived in which house, when, and according to which source. The interface is in German.*
+*Hausgeschichte is a desktop app for house and local history research: who lived in which house, when, and according to which source. The interface is available in English and German.*
 
 ![Ein Haus mit Besitzerfolge und Werten](bilder/haus.png)
 
@@ -21,7 +21,9 @@ Hausgeschichte ist noch eine Vorschau. Die Bilder hier zeigen ein [erfundenes Do
 - **Suchen** nach Hausnummer und Name, **Export** als JSON für eine eigene Website ([Format](docs/export-format.md)).
 - **KI-Hilfe, wenn man möchte:** Über eine Schnittstelle (MCP) kann ein KI-Programm im Projekt nachlesen und Fragen mit Beleg beantworten. Auf Wunsch trägt es auch ein; ein Mensch prüft danach. Das ist optional und von Haus aus nicht verbunden.
 
-Ein Projekt ist eine einzige Datei auf dem eigenen Rechner. Hausgeschichte braucht kein Konto, und deine Daten bleiben auf dem Rechner. Ins Internet geht von sich aus nur die Frage nach einer neuen Fassung: beim Start, höchstens einmal am Tag, bei GitHub; unter „Hilfe“ lässt sie sich abschalten.
+**Sprache:** Hausgeschichte gibt es auf Deutsch und Englisch. Beim ersten Start richtet es sich nach der Sprache des Rechners (weder Deutsch noch Englisch: Englisch); umstellen unter Datei › Einstellungen … (Mac: Hausgeschichte › Einstellungen …), ohne Neustart. Noch nur auf Deutsch: die Auskünfte an KI-Programme (MCP). Projektdateien sind in beiden Sprachen gleich.
+
+Ein Projekt ist eine einzige Datei auf dem eigenen Rechner. Hausgeschichte braucht kein Konto, und deine Daten bleiben auf dem Rechner. Ins Internet geht von sich aus nur die Frage nach einer neuen Fassung: beim Start, höchstens einmal am Tag, bei GitHub; in den Einstellungen lässt sie sich abschalten.
 
 ![Der Hausnummernplan als Karte](bilder/karte.png)
 
@@ -75,6 +77,7 @@ cargo test --workspace
 | Ordner | Inhalt |
 | --- | --- |
 | `crates/app` | Oberfläche und MCP-Schnittstelle |
+| `crates/gestalt` | Farben, Schriften und Bauteile, gemeinsam mit dem Lesepult |
 | `crates/kern` | Projektdatei, Datenmodell, Prüfregeln, Karte, Export |
 | `crates/import-tabelle` | Import beliebiger Tabellen ([Regeln](docs/import-regeln.md)) |
 | `crates/import-brandkataster` | Leser für die Zellinger Brandkataster-Abschriften |
@@ -88,6 +91,6 @@ Entwickelt wird in einem eigenen Arbeitsbereich, hier erscheinen die fertigen Fa
 
 Copyright © 2026 Joberndo
 
-Hausgeschichte ist freie Software unter der [GNU General Public License, Version 3](LICENSE) (nur diese Version). Es kommt ohne jede Gewährleistung. Fremde Bausteine und ihre Lizenzen: [packaging/FREMDLIZENZEN.txt](packaging/FREMDLIZENZEN.txt), Schriften: [OFL.txt](crates/app/assets/fonts/OFL.txt).
+Hausgeschichte ist freie Software unter der [GNU General Public License, Version 3](LICENSE) (nur diese Version). Es kommt ohne jede Gewährleistung. Fremde Bausteine und ihre Lizenzen: [packaging/FREMDLIZENZEN.txt](packaging/FREMDLIZENZEN.txt), Schriften: [OFL.txt](crates/gestalt/assets/fonts/OFL.txt).
 
 Entstanden mit Hilfe von KI.

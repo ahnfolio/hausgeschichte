@@ -172,14 +172,13 @@ fn hilfe_menue_sucht_und_schaltet() {
             .iter()
             .any(|m| matches!(m, Message::Aktualisierung(N::Suchen)))
     );
-    for m in klick(&app, "Beim Start nachsehen: an") {
-        let _ = app.update(m);
-    }
+    app.menue = None;
+    let _ = app.update(Message::EinstellungenZeigen);
+    assert!(sichtbar(&app, "Nach neuen Fassungen suchen"));
+    an(&mut app, N::BeimStartUmschalten);
     assert!(!app.aktualisierung.faellig());
     let e = laden(&dir.path().join("einstellungen.json")).unwrap();
     assert!(!e.aktualisierung.suchen);
-    app.menue = Some(Menue::Hilfe);
-    assert!(sichtbar(&app, "Beim Start nachsehen: aus"));
 }
 
 /// Eine Antwort im Hintergrund klappt kein Menü zu.

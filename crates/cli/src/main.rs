@@ -490,7 +490,7 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
             for g in &gruppen {
                 let regeln: Vec<&str> = kern::PruefRegel::fuer(&g.art)
                     .iter()
-                    .map(|r| r.name())
+                    .map(|r| r.name().de)
                     .collect();
                 println!(
                     "{:>5}  {} ({} Untergruppen; Regeln: {})",
@@ -606,8 +606,14 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
             if let Some(v) = &a.vater {
                 println!("Vater: #{} {}", v.id, v.name);
             }
-            for s in &a.soehne {
-                println!("Sohn: #{} {}", s.id, s.name);
+            if let Some(m) = &a.mutter {
+                println!("Mutter: #{} {}", m.id, m.name);
+            }
+            for s in &a.ehepartner {
+                println!("Ehe mit: #{} {}", s.id, s.name);
+            }
+            for s in &a.kinder {
+                println!("Kind: #{} {}", s.id, s.name);
             }
             for h in &a.haeuser {
                 match &h.haus {

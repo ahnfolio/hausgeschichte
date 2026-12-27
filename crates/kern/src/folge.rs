@@ -184,7 +184,8 @@ impl HausAnsicht {
                 (None, None) => None,
                 (v, b) => Some((v.or(b).unwrap_or_default(), b.or(v).unwrap_or_default())),
             };
-            for f in &q.fundstellen {
+            // Wer in einem Haus wohnt oder getauft wird, muss es nicht besitzen
+            for f in q.fundstellen.iter().filter(|f| f.lesepult.is_none()) {
                 // die vorige und die laufende Stufe dieser Fundstelle
                 let mut davor: Vec<usize> = Vec::new();
                 let mut stufe: Vec<usize> = Vec::new();

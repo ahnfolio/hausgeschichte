@@ -168,12 +168,20 @@ pub(crate) fn lesen(svg: &str) -> Result<SvgPlan> {
         allow_dtd: true,
         ..Default::default()
     };
-    let doc = roxmltree::Document::parse_with_options(svg, optionen)
-        .map_err(|e| Fehler::Ungueltig(format!("Die Datei ist keine lesbare SVG: {e}")))?;
+    let doc = roxmltree::Document::parse_with_options(svg, optionen).map_err(|e| {
+        Fehler::Ungueltig(trf!(
+            "Die Datei ist keine lesbare SVG: {e}",
+            "The file is not a readable SVG: {e}"
+        ))
+    })?;
     let wurzel = doc.root_element();
     if wurzel.tag_name().name() != "svg" {
         return Err(Fehler::Ungueltig(
-            "Die Datei ist keine SVG (kein <svg> am Anfang).".into(),
+            tr!(
+                "Die Datei ist keine SVG (kein <svg> am Anfang).",
+                "The file is not an SVG (no <svg> at the start)."
+            )
+            .into(),
         ));
     }
     let mut plan = SvgPlan {

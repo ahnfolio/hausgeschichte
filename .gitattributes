@@ -3,4 +3,4 @@ crates/** text=auto eol=lf
 packaging/** text=auto eol=lf
 # Prüfdaten und Schriften Byte für Byte
 crates/*/tests/daten/** -text
-crates/app/assets/fonts/** -text
+crates/gestalt/assets/fonts/** -text

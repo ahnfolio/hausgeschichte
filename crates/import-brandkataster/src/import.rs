@@ -31,7 +31,7 @@ pub fn importieren(projekt: &mut Projekt, dateien: &[PathBuf]) -> Result<Zaehler
     let buecher = buecher_zuordnen(dateien)?;
     if !projekt.ist_leer()? {
         return Err(ImportFehler::Allgemein(
-            "Die Projektdatei enthält schon Daten. Der Import läuft nur in eine neue, leere Projektdatei."
+            tr!("Die Projektdatei enthält schon Daten. Der Import läuft nur in eine neue, leere Projektdatei.", "The project file already contains data. The import only runs into a new, empty project file.")
                 .into(),
         ));
     }
@@ -113,12 +113,16 @@ fn buecher_zuordnen(dateien: &[PathBuf]) -> Result<BTreeMap<Buch, PathBuf>, Impo
         let buch = Buch::aus_dateiname(&name).ok_or_else(|| {
             ImportFehler::datei(
                 pfad,
-                "unbekannte Datei: Der Name muss „BVII 1“ bis „BVII 5“ enthalten.",
+                tr!(
+                    "unbekannte Datei: Der Name muss „BVII 1“ bis „BVII 5“ enthalten.",
+                    "unknown file: the name must contain “BVII 1” to “BVII 5”."
+                ),
             )
         })?;
         if let Some(vorher) = buecher.get(&buch) {
-            return Err(ImportFehler::Allgemein(format!(
+            return Err(ImportFehler::Allgemein(trf!(
                 "Zwei Dateien für {}: {} und {}",
+                "Two files for {}: {} and {}",
                 buch.signatur(),
                 dateiname(vorher),
                 name
@@ -127,7 +131,9 @@ fn buecher_zuordnen(dateien: &[PathBuf]) -> Result<BTreeMap<Buch, PathBuf>, Impo
         buecher.insert(buch, pfad.clone());
     }
     if buecher.is_empty() {
-        return Err(ImportFehler::Allgemein("Keine Datei angegeben.".into()));
+        return Err(ImportFehler::Allgemein(
+            tr!("Keine Datei angegeben.", "No file given.").into(),
+        ));
     }
     Ok(buecher)
 }

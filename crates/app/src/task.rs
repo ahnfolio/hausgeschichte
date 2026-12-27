@@ -14,15 +14,29 @@ pub fn blockierend<T: Send + 'static>(
     let gestartet = std::thread::Builder::new()
         .name("hausgeschichte-arbeit".into())
         .spawn(move || {
-            let ergebnis = catch_unwind(AssertUnwindSafe(arbeit))
-                .unwrap_or_else(|_| Err("Die Arbeit im Hintergrund ist abgestürzt.".into()));
+            let ergebnis = catch_unwind(AssertUnwindSafe(arbeit)).unwrap_or_else(|_| {
+                Err(tr!(
+                    "Die Arbeit im Hintergrund ist abgestürzt.",
+                    "The work in the background has crashed."
+                )
+                .into())
+            });
             let _ = sender.send(ergebnis);
         });
     async move {
-        gestartet.map_err(|e| format!("Arbeits-Thread nicht gestartet: {e}"))?;
-        empfaenger
-            .await
-            .unwrap_or_else(|_| Err("Arbeit im Hintergrund abgebrochen".into()))
+        gestartet.map_err(|e| {
+            trf!(
+                "Arbeits-Thread nicht gestartet: {e}",
+                "Worker thread not started: {e}"
+            )
+        })?;
+        empfaenger.await.unwrap_or_else(|_| {
+            Err(tr!(
+                "Arbeit im Hintergrund abgebrochen",
+                "Work in the background canceled"
+            )
+            .into())
+        })
     }
 }
 

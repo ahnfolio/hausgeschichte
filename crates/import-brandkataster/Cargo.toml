@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+sprache = { path = "../sprache" }
 kern = { path = "../kern" }
 quick-xml = "0.42.0"
 regex = "1.13.1"

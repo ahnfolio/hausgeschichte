@@ -70,6 +70,26 @@ pub(crate) fn kennung_weitergeben(s: &Schreiber, von: i64, an: i64, art: Ueberga
     Ok(())
 }
 
+/// Alle Personen, zu denen eine Kennung heute führt.
+pub(crate) fn personen_zu_kennung(
+    conn: &rusqlite::Connection,
+    kennung: &str,
+) -> Result<Vec<KennungPerson>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT id, vorname, nachname FROM persons WHERE kennung = ?1 \
+             OR id IN (SELECT person_id FROM personen_verlauf WHERE kennung = ?1) ORDER BY id",
+        )?
+        .query_map([kennung], |r| {
+            Ok(KennungPerson {
+                id: r.get(0)?,
+                vorname: r.get(1)?,
+                nachname: r.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 impl Projekt {
     /// Kennung der Projektdatei; Kopien derselben Datei tragen dieselbe.
     pub fn projekt_kennung(&self) -> Result<String> {
@@ -95,20 +115,7 @@ impl Projekt {
     /// ([`Projekt::projekt_kennung`]) eine andere ist.
     pub fn person_zu_kennung(&self, kennung: &str) -> Result<PersonZuKennung> {
         self.kennungen_dauerhaft()?;
-        let mut personen: Vec<KennungPerson> = self
-            .conn
-            .prepare(
-                "SELECT id, vorname, nachname FROM persons WHERE kennung = ?1 \
-                 OR id IN (SELECT person_id FROM personen_verlauf WHERE kennung = ?1) ORDER BY id",
-            )?
-            .query_map([kennung], |r| {
-                Ok(KennungPerson {
-                    id: r.get(0)?,
-                    vorname: r.get(1)?,
-                    nachname: r.get(2)?,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
+        let mut personen = personen_zu_kennung(&self.conn, kennung)?;
         Ok(match personen.len() {
             0 => PersonZuKennung::Keine,
             1 => PersonZuKennung::Eine(personen.remove(0)),
@@ -120,8 +127,8 @@ impl Projekt {
     fn kennungen_dauerhaft(&self) -> Result<()> {
         if self.kennungen_fluechtig {
             return Err(Fehler::Ungueltig(
-                "Diese Projektdatei hat noch keine dauerhaften Kennungen. Bitte sie einmal in \
-                 Hausgeschichte öffnen."
+                tr!("Diese Projektdatei hat noch keine dauerhaften Kennungen. Bitte sie einmal in \
+                 Hausgeschichte öffnen.", "This project file does not have permanent identifiers yet. Please open it once in Hausgeschichte.")
                     .into(),
             ));
         }

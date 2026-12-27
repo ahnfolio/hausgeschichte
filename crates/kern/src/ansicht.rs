@@ -40,6 +40,8 @@ pub struct QuelleInfo {
     pub pruefen: u64,
     /// Von einer KI angelegt.
     pub von_ki: bool,
+    /// Hier kommen Einträge aus dem Lesepult an.
+    pub aus_lesepult: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,6 +59,8 @@ pub struct NennungDetail {
     pub jahr: Option<i32>,
     /// Wie die Nennung zur vorigen Nennung der Fundstelle steht.
     pub folge: Option<crate::Folge>,
+    /// Was das Lesepult dazu sagt; nur bei Nennungen von dort.
+    pub lesepult: Option<LesepultNennung>,
 }
 
 impl NennungDetail {
@@ -85,6 +89,35 @@ pub struct FundstelleDetail {
     pub bemerkung: Option<String>,
     pub nennungen: Vec<NennungDetail>,
     pub gebaeude: Vec<ExportGebaeude>,
+    /// Gesetzt bei Fundstellen aus dem Lesepult.
+    pub lesepult: Option<LesepultFundstelle>,
+}
+
+/// Was eine Fundstelle aus dem Lesepult von anderen unterscheidet.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LesepultFundstelle {
+    /// „Taufe“, „Tod“, „Trauung“ …
+    pub art: String,
+    /// Die Hausnummer steht nicht im Eintrag, das Lesepult hat sie erschlossen.
+    pub haus_vermutet: bool,
+    pub haus_grund: Option<String>,
+}
+
+/// Was eine Nennung aus dem Lesepult von anderen unterscheidet.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LesepultNennung {
+    /// Rolle, wie sie im Lesepult heißt.
+    pub rolle: Option<String>,
+    /// Wohnt im genannten Haus.
+    pub wohnt: bool,
+    /// Nur Regeln haben sie mit anderen Nennungen zusammengefasst, kein Mensch.
+    pub nach_regel: bool,
+    /// Name mit Hilfe der Hausgeschichte gelesen: kein eigener Beleg.
+    pub namenshilfe: bool,
+    pub stand: Option<String>,
+    pub herkunftsort: Option<String>,
+    /// Felder, die nicht dastehen, sondern erschlossen sind.
+    pub erschlossen: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -121,6 +154,7 @@ pub struct FundstelleZeile {
     pub besitzer: String,
     pub pruefen: bool,
     pub von_ki: bool,
+    pub aus_lesepult: bool,
 }
 
 fn zeilen(von: Option<u32>, bis: Option<u32>) -> Option<(u32, u32)> {
@@ -145,6 +179,7 @@ impl Projekt {
              JOIN event_citations ec ON ec.event_id = e.id JOIN citations c ON c.id = ec.citation_id \
              JOIN sources s ON s.id = c.source_id JOIN persons p ON p.id = e.person_id \
              JOIN houses h ON h.id = c.haus_id WHERE e.typ = 'Besitzer' \
+             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen) \
              AND (?1 IS NULL OR h.zaehlung_id = ?1) \
              ORDER BY h.id, {QUELLEN_REIHENFOLGE}, c.zeilen_von, e.reihenfolge, e.id"
         ))?;
@@ -158,7 +193,8 @@ impl Projekt {
                 .or_insert((name.clone(), name));
         }
         let mut stmt = self.conn.prepare(
-            "SELECT h.id, h.hausnummer, h.sortierung, count(c.id), max(c.status = 'pruefen'), h.zaehlung_id \
+            "SELECT h.id, h.hausnummer, h.sortierung, count(c.id), max(c.status = 'pruefen' \
+             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen)), h.zaehlung_id \
              FROM houses h JOIN citations c ON c.haus_id = h.id \
              WHERE (?1 IS NULL OR h.zaehlung_id = ?1) \
              GROUP BY h.id ORDER BY h.zaehlung_id, h.sortierung, h.hausnummer",
@@ -235,7 +271,10 @@ impl Projekt {
             .iter()
             .filter(|z| z.status == crate::zaehlungen::ZuordnungsStatus::Sicher)
         {
-            haeuser.push((z.haus_id, Some(format!("Nr. {} ({})", z.nr, z.zaehlung))));
+            haeuser.push((
+                z.haus_id,
+                Some(trf!("Nr. {} ({})", "No. {} ({})", z.nr, z.zaehlung)),
+            ));
         }
         let mut stmt = self.conn.prepare(&format!(
             "SELECT c.id, c.source_id, c.haus_id FROM citations c JOIN sources s ON s.id = c.source_id \
@@ -289,7 +328,9 @@ impl Projekt {
     pub fn quellen_info(&self) -> Result<Vec<QuelleInfo>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT s.id, s.titel, s.signatur, s.archiv, s.von, s.bis, s.bearbeitung, count(c.id), s.typ, \
-             coalesce(sum(c.status = 'pruefen'), 0), s.zaehlung_id, s.abschrift_von, s.durchgang_id IS NOT NULL FROM sources s LEFT JOIN citations c ON c.source_id = s.id \
+             coalesce(sum(c.status = 'pruefen' AND c.id NOT IN (SELECT id FROM lesepult_fundstellen)), 0), \
+             s.zaehlung_id, s.abschrift_von, s.durchgang_id IS NOT NULL, \
+             EXISTS (SELECT 1 FROM lesepult_baende b WHERE b.source_id = s.id) FROM sources s LEFT JOIN citations c ON c.source_id = s.id \
              GROUP BY s.id ORDER BY {QUELLEN_REIHENFOLGE}"
         ))?;
         let liste = stmt
@@ -306,6 +347,7 @@ impl Projekt {
                     bearbeitung: r.get(6)?,
                     abschrift_von: r.get(11)?,
                     von_ki: r.get(12)?,
+                    aus_lesepult: r.get(13)?,
                     fundstellen: r.get::<_, i64>(7)? as u64,
                     pruefen: r.get::<_, i64>(9)? as u64,
                 })
@@ -324,9 +366,11 @@ impl Projekt {
             "SELECT c.id, c.angabe, h.hausnummer, c.zeilen_von, c.zeilen_bis, c.status, \
              (SELECT group_concat(trim(p.vorname || ' ' || p.nachname), ', ' ORDER BY e.reihenfolge, e.id) \
               FROM event_citations ec JOIN events e ON e.id = ec.event_id JOIN persons p ON p.id = e.person_id \
-              WHERE ec.citation_id = c.id AND e.typ = 'Besitzer'), c.durchgang_id IS NOT NULL \
+              WHERE ec.citation_id = c.id AND (e.typ = 'Besitzer' OR c.id IN (SELECT id FROM lesepult_fundstellen))), \
+             c.durchgang_id IS NOT NULL, c.id IN (SELECT id FROM lesepult_fundstellen) \
              FROM citations c LEFT JOIN houses h ON h.id = c.haus_id \
-             WHERE c.source_id = ?1 AND (?2 = 0 OR c.status = 'pruefen') ORDER BY c.zeilen_von, c.id",
+             WHERE c.source_id = ?1 AND (?2 = 0 OR (c.status = 'pruefen' \
+             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen))) ORDER BY c.zeilen_von, c.id",
         )?;
         let liste = stmt
             .query_map(params![quelle, nur_pruefen], |r| {
@@ -338,6 +382,7 @@ impl Projekt {
                     pruefen: r.get::<_, String>(5)? == "pruefen",
                     besitzer: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
                     von_ki: r.get(7)?,
+                    aus_lesepult: r.get(8)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -350,7 +395,9 @@ impl Projekt {
             .conn
             .query_row(
                 "SELECT c.source_id, s.titel, c.angabe, h.hausnummer, c.zeilen_von, c.zeilen_bis, c.status, \
-                 c.pruefgrund, c.originaltext, c.lage, c.bemerkung, c.durchgang_id IS NOT NULL FROM citations c \
+                 c.pruefgrund, c.originaltext, c.lage, c.bemerkung, c.durchgang_id IS NOT NULL, \
+                 l.kennung IS NOT NULL, l.haus_vermutet, l.haus_grund, l.stand ->> 'art' FROM citations c \
+                 LEFT JOIN lesepult_eintraege l ON l.citation_id = c.id \
                  JOIN sources s ON s.id = c.source_id LEFT JOIN houses h ON h.id = c.haus_id WHERE c.id = ?1",
                 [id],
                 |r| {
@@ -369,6 +416,15 @@ impl Projekt {
                         lage: r.get(9)?,
                         bemerkung: r.get(10)?,
                         von_ki: r.get(11)?,
+                        lesepult: if r.get(12)? {
+                            Some(LesepultFundstelle {
+                                haus_vermutet: r.get(13)?,
+                                haus_grund: r.get(14)?,
+                                art: r.get::<_, Option<String>>(15)?.unwrap_or_default(),
+                            })
+                        } else {
+                            None
+                        },
                         nennungen: Vec::new(),
                         gebaeude: Vec::new(),
                     })
@@ -378,8 +434,11 @@ impl Projekt {
         let Some(mut f) = kopf else { return Ok(None) };
         let mut stmt = self.conn.prepare_cached(
             "SELECT e.id, p.id, p.vorname, p.nachname, e.beruf, e.zusatz, e.name_original, e.typ, \
-             e.reihenfolge, e.datum_text, e.jahr, e.folge FROM event_citations ec \
+             e.reihenfolge, e.datum_text, e.jahr, e.folge, l.kennung IS NOT NULL, l.wohnt = 'ja', \
+             l.nach_regel, l.namenshilfe, l.stand ->> 'rolle_dort', l.stand ->> 'stand', \
+             l.stand ->> 'herkunftsort', l.stand ->> 'erschlossen' FROM event_citations ec \
              JOIN events e ON e.id = ec.event_id \
+             LEFT JOIN lesepult_nennungen l ON l.event_id = e.id \
              JOIN persons p ON p.id = e.person_id WHERE ec.citation_id = ?1 ORDER BY e.reihenfolge, e.id",
         )?;
         f.nennungen = stmt
@@ -400,6 +459,19 @@ impl Projekt {
                         .get::<_, Option<String>>(11)?
                         .as_deref()
                         .and_then(crate::Folge::aus_text),
+                    lesepult: if r.get(12)? {
+                        Some(LesepultNennung {
+                            wohnt: r.get(13)?,
+                            nach_regel: r.get(14)?,
+                            namenshilfe: r.get(15)?,
+                            rolle: r.get(16)?,
+                            stand: r.get(17)?,
+                            herkunftsort: r.get(18)?,
+                            erschlossen: r.get(19)?,
+                        })
+                    } else {
+                        None
+                    },
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -411,7 +483,8 @@ impl Projekt {
     pub fn pruef_ids(&self, quelle: Option<i64>) -> Result<Vec<i64>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT c.id FROM citations c JOIN sources s ON s.id = c.source_id \
-             WHERE c.status = 'pruefen' AND (?1 IS NULL OR c.source_id = ?1) \
+             WHERE c.status = 'pruefen' AND c.id NOT IN (SELECT id FROM lesepult_fundstellen) \
+             AND (?1 IS NULL OR c.source_id = ?1) \
              ORDER BY {QUELLEN_REIHENFOLGE}, c.zeilen_von, c.id"
         ))?;
         let ids = stmt

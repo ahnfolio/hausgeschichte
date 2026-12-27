@@ -4,6 +4,7 @@
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length};
 
+use crate::anzeige;
 use crate::app::{App, Message, ProjektTab, PruefArt};
 use crate::stil;
 use crate::ui::{self, halbfett, klein, t};
@@ -37,7 +38,7 @@ pub fn update(app: &mut App, m: Message) {
                     .map(|x| x.id)
                     .filter(|id| *id != behalten)
                     .collect();
-                if let Err(e) = p.aendern("Personen zusammenführen", |pr| {
+                if let Err(e) = p.aendern(tr!("Personen zusammenführen", "Merge persons"), |pr| {
                     pr.personen_zusammenfuehren(behalten, &andere)
                 }) {
                     fehler = Some(e);
@@ -46,9 +47,10 @@ pub fn update(app: &mut App, m: Message) {
         }
         Message::NamenVaterSohn => {
             if let Some(kern::GruppenArt::VaterSohn { vater, sohn }) = gruppe.map(|g| g.art)
-                && let Err(e) = p.aendern("Vater und Sohn verknüpfen", |pr| {
-                    pr.als_vater_sohn(vater, sohn)
-                })
+                && let Err(e) = p.aendern(
+                    tr!("Vater und Sohn verknüpfen", "Link father and son"),
+                    |pr| pr.als_vater_sohn(vater, sohn),
+                )
             {
                 fehler = Some(e);
             }
@@ -56,9 +58,10 @@ pub fn update(app: &mut App, m: Message) {
         Message::NamenVerschieden => {
             if let Some(g) = gruppe {
                 let ids: Vec<i64> = g.personen.iter().map(|x| x.id).collect();
-                if let Err(e) =
-                    p.aendern("Als verschieden markieren", |pr| pr.als_verschieden(&ids))
-                {
+                if let Err(e) = p.aendern(
+                    tr!("Als verschieden markieren", "Mark as different"),
+                    |pr| pr.als_verschieden(&ids),
+                ) {
                     fehler = Some(e);
                 }
             }
@@ -67,12 +70,18 @@ pub fn update(app: &mut App, m: Message) {
             if let Some(g) = gruppe {
                 // diese Person ist von jeder anderen der Gruppe verschieden
                 let mut fehler_ = None;
-                if let Err(e) = p.aendern("Person aus der Gruppe nehmen", |pr| {
-                    for andere in g.personen.iter().filter(|x| x.id != person) {
-                        pr.als_verschieden(&[person, andere.id])?;
-                    }
-                    Ok::<_, kern::Fehler>(())
-                }) {
+                if let Err(e) = p.aendern(
+                    tr!(
+                        "Person aus der Gruppe nehmen",
+                        "Take person out of the group"
+                    ),
+                    |pr| {
+                        for andere in g.personen.iter().filter(|x| x.id != person) {
+                            pr.als_verschieden(&[person, andere.id])?;
+                        }
+                        Ok::<_, kern::Fehler>(())
+                    },
+                ) {
                     fehler_ = Some(e);
                 }
                 fehler = fehler_;
@@ -97,27 +106,45 @@ pub fn umschalter(p: &ProjektTab) -> Element<'_, Message> {
             .on_press(Message::PruefArtWaehlen(art))
     };
     let namen = if p.pruef_art == PruefArt::Namen {
-        format!("Ähnliche Namen {}", p.namens_gruppen.len())
+        trf!(
+            "Ähnliche Namen {}",
+            "Similar names {}",
+            p.namens_gruppen.len()
+        )
     } else {
-        "Ähnliche Namen".to_string()
+        tr!("Ähnliche Namen", "Similar names").to_string()
     };
     let personen = if p.pruef_art == PruefArt::Personen {
-        format!("Personen {}", p.personen_sichtbar().len())
+        trf!("Personen {}", "Persons {}", p.personen_sichtbar().len())
     } else {
-        "Personen".to_string()
+        tr!("Personen", "Persons").to_string()
     };
     row![
-        knopf("Fundstellen".into(), PruefArt::Fundstellen),
-        knopf("Nach Art".into(), PruefArt::Arten),
+        knopf(
+            tr!("Fundstellen", "Source entries").into(),
+            PruefArt::Fundstellen
+        ),
+        knopf(tr!("Nach Art", "By kind").into(), PruefArt::Arten),
         knopf(namen, PruefArt::Namen),
         knopf(personen, PruefArt::Personen),
-        knopf("Regeln".into(), PruefArt::Regeln),
+        knopf(
+            tr!("Familiennamen", "Family names").into(),
+            PruefArt::Familien
+        ),
+        knopf(tr!("Regeln", "Rules").into(), PruefArt::Regeln),
         knopf(
             match crate::ki::offen(p) {
-                0 => "Von KI".to_string(),
-                n => format!("Von KI {n}"),
+                0 => tr!("Von KI", "From AI").to_string(),
+                n => trf!("Von KI {n}", "From AI {n}"),
             },
             PruefArt::Ki
+        ),
+        knopf(
+            match p.lesepult.offen() {
+                0 => tr!("Aus Lesepult", "From Lesepult").to_string(),
+                n => trf!("Aus Lesepult {n}", "From Lesepult {n}"),
+            },
+            PruefArt::Lesepult
         )
     ]
     .spacing(4)
@@ -131,8 +158,10 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
     for (i, g) in p.namens_gruppen.iter().enumerate() {
         let namen: Vec<&str> = g.personen.iter().map(|x| x.name.as_str()).collect();
         let titel = match g.art {
-            kern::GruppenArt::VaterSohn { .. } => format!("Haus {} · Vater → Sohn?", g.nr),
-            kern::GruppenArt::Aehnlich => format!("Haus {}", g.nr),
+            kern::GruppenArt::VaterSohn { .. } => {
+                trf!("Haus {} · Vater → Sohn?", "House {} · father → son?", g.nr)
+            }
+            kern::GruppenArt::Aehnlich => trf!("Haus {}", "House {}", g.nr),
         };
         l = l
             .push(
@@ -172,8 +201,11 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
             ui::trenner(10000.0),
             container(
                 column![
-                    halbfett("Keine ähnlichen Namen", 22),
-                    t("Alle Gruppen sind entschieden.")
+                    halbfett(tr!("Keine ähnlichen Namen", "No similar names"), 22),
+                    t(tr!(
+                        "Alle Gruppen sind entschieden.",
+                        "All groups have been decided."
+                    ))
                 ]
                 .spacing(6)
             )
@@ -186,19 +218,30 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     for person in &g.personen {
         let mut nennungen = column![].spacing(8);
         for n in &person.nennungen {
-            let mut z = format!("{}, {} · {}", n.quelle, n.angabe, n.rolle);
+            let mut z = format!("{}, {} · {}", n.quelle, n.angabe, anzeige::rolle(&n.rolle));
             if let Some(j) = n.jahr {
                 z.push_str(&format!(" · {j}"));
             }
-            let mut original =
-                format!("im Original: {}", n.name_original.as_deref().unwrap_or("–"));
+            let mut original = trf!(
+                "im Original: {}",
+                "in the original: {}",
+                n.name_original.as_deref().unwrap_or("–")
+            );
+            if let Some(b) = &n.beruf {
+                original.push_str(&format!(" · {b}"));
+            }
             if let Some(zu) = &n.zusatz {
-                original.push_str(&format!(" · Zusatz: {zu}"));
+                original.push_str(&trf!(" · Zusatz: {zu}", " · addition: {zu}"));
             }
             nennungen = nennungen.push(
                 column![
                     text(z).size(13).font(stil::SANS),
                     klein(original),
+                    column(
+                        ui::lesepult_hinweise(n.haus_vermutet, n.namenshilfe, false)
+                            .into_iter()
+                            .map(|h| klein(h).into())
+                    ),
                     crate::original::werkzeuge(
                         p,
                         n.fundstelle_id,
@@ -212,15 +255,18 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
         let mut knoepfe = row![].spacing(8);
         if !vater_sohn {
             knoepfe = knoepfe.push(
-                button(t("Zusammenführen unter diesem Namen"))
-                    .padding([6, 12])
-                    .style(stil::knopf)
-                    .on_press(Message::NamenBehalten(person.id)),
+                button(t(tr!(
+                    "Zusammenführen unter diesem Namen",
+                    "Merge under this name"
+                )))
+                .padding([6, 12])
+                .style(stil::knopf)
+                .on_press(Message::NamenBehalten(person.id)),
             );
         }
         if g.personen.len() > 2 {
             knoepfe = knoepfe.push(
-                button(t("gehört nicht dazu"))
+                button(t(tr!("gehört nicht dazu", "does not belong")))
                     .padding([6, 12])
                     .style(stil::knopf)
                     .on_press(Message::NamenNichtDazu(person.id)),
@@ -234,7 +280,7 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                 .font(stil::SANS_MITTEL)
                 .style(stil::text2)
                 .into(),
-            None => klein("ohne Jahr").into(),
+            None => klein(tr!("ohne Jahr", "no year")).into(),
         };
         let mut kopf = row![halbfett(person.name.as_str(), 17)]
             .spacing(10)
@@ -243,8 +289,8 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
             kopf = kopf.push(
                 container(
                     text(match generation {
-                        kern::Generation::Alt => "alt · Vater?",
-                        kern::Generation::Jung => "jung · Sohn?",
+                        kern::Generation::Alt => tr!("alt · Vater?", "alt · father?"),
+                        kern::Generation::Jung => tr!("jung · Sohn?", "jung · son?"),
                     })
                     .size(12)
                     .font(stil::SANS_HALBFETT),
@@ -256,16 +302,43 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
         kopf = kopf
             .push(Space::new().width(Length::Fill))
             .push(zeitraum)
-            .push(klein(format!(
+            .push(klein(trf!(
                 "{} Nennung{}",
+                "{} mention{}",
                 person.nennungen.len(),
                 if person.nennungen.len() == 1 {
                     ""
                 } else {
-                    "en"
+                    tr!("en", "s")
                 }
             )));
-        let mut karte = column![kopf, nennungen].spacing(8);
+        let mut familie = column![].spacing(2);
+        let u = &person.umfeld;
+        for (titel, namen) in [
+            (tr!("Beruf", "Occupation"), u.berufe.clone()),
+            (tr!("Ehe mit", "Marriage to"), u.ehepartner()),
+            (tr!("Kinder", "Children"), u.kinder()),
+            (tr!("Vater", "Father"), u.vater().into_iter().collect()),
+            (tr!("Mutter", "Mother"), u.mutter().into_iter().collect()),
+        ] {
+            if !namen.is_empty() {
+                familie = familie.push(
+                    row![
+                        klein(titel).width(64),
+                        text(namen.join(", "))
+                            .size(13)
+                            .font(stil::SANS)
+                            .width(Length::Fill)
+                    ]
+                    .spacing(8),
+                );
+            }
+        }
+        let mut karte = column![kopf].spacing(8);
+        if !u.ist_leer() {
+            karte = karte.push(familie);
+        }
+        karte = karte.push(nennungen);
         if !vater_sohn || g.personen.len() > 2 {
             karte = karte.push(knoepfe);
         }
@@ -278,25 +351,29 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     }
     let (frage, erklaerung) = if vater_sohn {
         (
-            "Vater → Sohn?",
-            format!(
+            tr!("Vater → Sohn?", "Father → son?"),
+            trf!(
                 "Haus {} ({}). Gleicher Name, aber „alt“ und „jung“: zwei Personen, meist Vater und Sohn. Der Alte ist der Vater.",
-                g.nr, g.zaehlung
+                "House {} ({}). Same name, but “alt” (the elder) and “jung” (the younger): two persons, usually father and son. The elder is the father.",
+                g.nr,
+                g.zaehlung
             ),
         )
     } else {
         (
-            "Dieselbe Person?",
-            format!(
+            tr!("Dieselbe Person?", "The same person?"),
+            trf!(
                 "Haus {} ({}). Gleich oder fast gleich geschrieben. Über Jahrzehnte können es Vater und Sohn sein; die Jahre und Quellen helfen beim Entscheiden. Die Schreibweise der Quelle bleibt beim Zusammenführen erhalten.",
-                g.nr, g.zaehlung
+                "House {} ({}). Spelled the same or almost the same. Over decades they may be father and son; the years and sources help you decide. The spelling of the source is kept when merging.",
+                g.nr,
+                g.zaehlung
             ),
         )
     };
     let mut unten = row![].spacing(8);
     if vater_sohn {
         unten = unten.push(
-            button(t("Vater → Sohn verknüpfen"))
+            button(t(tr!("Vater → Sohn verknüpfen", "Link father → son")))
                 .padding([7, 14])
                 .style(stil::knopf_primaer)
                 .on_press(Message::NamenVaterSohn),
@@ -304,13 +381,13 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     }
     let unten = unten
         .push(
-            button(t("Verschiedene Personen"))
+            button(t(tr!("Verschiedene Personen", "Different persons")))
                 .padding([7, 14])
                 .style(stil::knopf)
                 .on_press(Message::NamenVerschieden),
         )
         .push(
-            button(t("Überspringen"))
+            button(t(tr!("Überspringen", "Skip")))
                 .padding([7, 14])
                 .style(stil::knopf)
                 .on_press_maybe(
@@ -321,8 +398,9 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     let mitte = scrollable(
         column![
             column![
-                klein(format!(
+                klein(trf!(
                     "Gruppe {} von {}",
+                    "Group {} of {}",
                     p.namens_pos + 1,
                     p.namens_gruppen.len()
                 )),
@@ -333,6 +411,12 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                     .style(stil::text2),
             ]
             .spacing(4),
+            column(g.gemeinsam().into_iter().map(|x| {
+                text(trf!("Auch gleich: {x}", "Also the same: {x}"))
+                    .size(14)
+                    .font(stil::SANS_HALBFETT)
+                    .into()
+            })),
             personen,
             unten,
         ]

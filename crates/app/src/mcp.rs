@@ -213,7 +213,7 @@ fn werkzeuge() -> Value {
         w(
             "haus_lesen",
             "Haus lesen",
-            "Ein Haus: fortlaufende Besitzerfolge mit Belegen, Gebäude und ihre Werte in Gulden, dasselbe Haus in anderen Zählungen, alle Fundstellen.",
+            "Ein Haus: fortlaufende Besitzerfolge mit Belegen, Gebäude und ihre Werte in Gulden, dasselbe Haus in anderen Zählungen, alle Fundstellen. Fundstellen mit aus_lesepult (Taufe, Trauung, Tod …) belegen keinen Besitz; mit haus_vermutet steht die Hausnummer nicht in der Quelle.",
             json!({
                 "nummer": {"type": "string", "description": "Hausnummer, z. B. „102“ oder „101 ½“"},
                 "zaehlung": zaehlung,
@@ -223,7 +223,7 @@ fn werkzeuge() -> Value {
         w(
             "person_lesen",
             "Person lesen",
-            "Eine Person mit allen Nennungen je Haus, Berufen, Vater und Söhnen.",
+            "Eine Person mit allen Nennungen je Haus, Berufen, Eltern, Ehepartnern und Kindern.",
             json!({"person": {"type": "integer", "description": "Nummer der Person, z. B. aus suchen oder haus_lesen"}}),
             &["person"]
         ),
@@ -473,6 +473,7 @@ fn uebersicht(p: &Projekt) -> Antwort {
                 "zaehlung": zaehlungen.iter().find(|z| z.id == q.zaehlung_id).map(|z| &z.name),
                 "fundstellen": q.fundstellen,
                 "zu_pruefen": q.pruefen,
+                "aus_lesepult": q.aus_lesepult.then_some(true),
             })
         })
         .collect();
@@ -628,6 +629,7 @@ fn haus_lesen(p: &Projekt, a: &Value) -> Antwort {
                     "quelle": quelle_name(&q.quelle),
                     "angabe": f.angabe,
                     "haus_dort": q.als,
+                    "aus_lesepult": f.lesepult.as_ref().map(aus_lesepult),
                     "pruefgruende": Some(&f.pruefgruende).filter(|g| f.status_pruefen && !g.is_empty()),
                 })
             })
@@ -671,6 +673,10 @@ fn person_lesen(p: &Projekt, a: &Value) -> Antwort {
                         "name_dort": n.name_original,
                         "beruf": n.beruf,
                         "von_ki_ungeprueft": n.ki_offen.then_some(true),
+                        "ehepartner": n.ehepartner,
+                        "haus_vermutet": n.haus_vermutet.then_some(true),
+                        "name_aus_diesem_projekt_gelesen": n.namenshilfe.then_some(true),
+                        "nur_nach_regel_zugeordnet": n.nach_regel.then_some(true),
                     })
                 })
                 .collect();
@@ -686,7 +692,9 @@ fn person_lesen(p: &Projekt, a: &Value) -> Antwort {
         "name": x.name,
         "berufe": x.berufe,
         "vater": x.vater.as_ref().map(verweis),
-        "soehne": x.soehne.iter().map(verweis).collect::<Vec<_>>(),
+        "mutter": x.mutter.as_ref().map(verweis),
+        "ehepartner": x.ehepartner.iter().map(verweis).collect::<Vec<_>>(),
+        "kinder": x.kinder.iter().map(verweis).collect::<Vec<_>>(),
         "haeuser": haeuser,
     }))
 }
@@ -714,7 +722,9 @@ fn quelle_lesen(p: &Projekt, a: &Value) -> Antwort {
             "fundstelle": f.id,
             "angabe": f.angabe,
             "haus": f.haus,
-            "besitzer": Some(&f.besitzer).filter(|b| !b.is_empty()),
+            "besitzer": Some(&f.besitzer).filter(|b| !b.is_empty() && !f.aus_lesepult),
+            "genannt": Some(&f.besitzer).filter(|b| !b.is_empty() && f.aus_lesepult),
+            "aus_lesepult": f.aus_lesepult.then_some(true),
             "zu_pruefen": f.pruefen,
             "von_ki": f.von_ki.then_some(true),
         })
@@ -722,6 +732,15 @@ fn quelle_lesen(p: &Projekt, a: &Value) -> Antwort {
     m.insert("titel".into(), json!(q.titel));
     m.insert("signatur".into(), json!(q.signatur));
     Ok(Value::Object(m))
+}
+
+/// Einträge aus Kirchenbüchern und Listen; sie stehen nicht in der Besitzerfolge.
+fn aus_lesepult(l: &kern::LesepultFundstelle) -> Value {
+    json!({
+        "art": l.art,
+        "haus_vermutet": l.haus_vermutet.then_some(true),
+        "haus_grund": l.haus_grund,
+    })
 }
 
 fn fundstelle_lesen(p: &Projekt, a: &Value) -> Antwort {
@@ -749,6 +768,15 @@ fn fundstelle_lesen(p: &Projekt, a: &Value) -> Antwort {
                     kern::Folge::Gemeinsam => "gemeinsam",
                     kern::Folge::Nachfolger => "nachfolger",
                 }),
+                "aus_lesepult": n.lesepult.as_ref().map(|l| json!({
+                    "rolle": l.rolle,
+                    "wohnt_im_haus": l.wohnt,
+                    "stand": l.stand,
+                    "herkunftsort": l.herkunftsort,
+                    "erschlossen": l.erschlossen,
+                    "name_aus_diesem_projekt_gelesen": l.namenshilfe.then_some(true),
+                    "nur_nach_regel_zugeordnet": l.nach_regel.then_some(true),
+                })),
             })
         })
         .collect();
@@ -780,6 +808,7 @@ fn fundstelle_lesen(p: &Projekt, a: &Value) -> Antwort {
         "gebaeude": gebaeude,
         "zu_pruefen": f.status_pruefen,
         "von_ki": f.von_ki.then_some(true),
+        "aus_lesepult": f.lesepult.as_ref().map(aus_lesepult),
         "pruefgruende": f.pruefgruende,
     }))
 }

@@ -6,6 +6,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length};
 use kern::{ErfassteNennung, Erfassung};
 
+use crate::anzeige;
 use crate::app::{
     App, ErfFeld, ErfassungsEntwurf, GebaeudeFeld, Message, ProjektTab, Workspace, ZeilenEntwurf,
     ZeilenFeld,
@@ -33,15 +34,18 @@ fn jahr(zeile: usize, wert: &str) -> Result<Option<i32>, String> {
     }
     match wert.parse::<i32>() {
         Ok(j) if (500..=2100).contains(&j) => Ok(Some(j)),
-        _ => Err(format!(
-            "Zeile {zeile}: „{wert}“ ist keine Jahreszahl. Bitte etwa 1850 eingeben oder das Feld leer lassen."
+        _ => Err(trf!(
+            "Zeile {zeile}: „{wert}“ ist keine Jahreszahl. Bitte etwa 1850 eingeben oder das Feld leer lassen.",
+            "Line {zeile}: “{wert}” is not a year. Please enter something like 1850 or leave the field empty."
         )),
     }
 }
 
 /// Wandelt den Entwurf in die Erfassung des Kerns.
 fn erfassung(e: &ErfassungsEntwurf) -> Result<Erfassung, String> {
-    let quelle = e.quelle.ok_or("Bitte eine Quelle wählen.")?;
+    let quelle = e
+        .quelle
+        .ok_or(tr!("Bitte eine Quelle wählen.", "Please choose a source."))?;
     let mut nennungen = Vec::new();
     for (i, z) in e.zeilen.iter().enumerate() {
         nennungen.push(ErfassteNennung {
@@ -111,15 +115,15 @@ fn entwurf_von(p: &ProjektTab, id: i64) -> Result<Option<ErfassungsEntwurf>, Str
     if zeilen.is_empty() {
         zeilen.push(neue_zeile(None));
     }
-    let pruefgruende = p
-        .projekt
-        .fundstelle(id)
-        .map_err(|e| e.to_string())?
+    let fundstelle = p.projekt.fundstelle(id).map_err(|e| e.to_string())?;
+    let aus_lesepult = fundstelle.as_ref().is_some_and(|f| f.lesepult.is_some());
+    let pruefgruende = fundstelle
         .filter(|f| f.status_pruefen)
         .map(|f| f.pruefgruende)
         .unwrap_or_default();
     Ok(Some(ErfassungsEntwurf {
         aus_pruefen: false,
+        aus_lesepult,
         pruefgruende,
         vorher,
         id: Some(id),
@@ -141,7 +145,7 @@ fn unveraendert(p: &ProjektTab) -> Result<(), String> {
     if p.projekt.erfassung_von(id).map_err(|e| e.to_string())? == e.vorher {
         return Ok(());
     }
-    Err("Ein anderes Programm hat diese Fundstelle inzwischen geändert. Damit nichts verloren geht, bitte abbrechen und sie neu öffnen.".into())
+    Err(tr!("Ein anderes Programm hat diese Fundstelle inzwischen geändert. Damit nichts verloren geht, bitte abbrechen und sie neu öffnen.", "Another program has changed this source entry in the meantime. So that nothing gets lost, please cancel and open it again.").into())
 }
 
 /// Verarbeitet die Nachrichten der Fundstellen-Maske.
@@ -152,7 +156,7 @@ pub fn update(app: &mut App, m: Message) {
         Message::FundstelleNeu => {
             if p.quellen.is_empty() {
                 meldung = Some((
-                    "Für eine Fundstelle braucht es zuerst eine Quelle. Lege sie unter Quellen › Neue Quelle an.".into(),
+                    tr!("Für eine Fundstelle braucht es zuerst eine Quelle. Lege sie unter Quellen › Neue Quelle an.", "A source entry needs a source first. Create one under Sources › New source.").into(),
                     true,
                 ));
             } else {
@@ -178,13 +182,23 @@ pub fn update(app: &mut App, m: Message) {
                     gebaeude_arten: gebaeude_arten(p),
                     aus_pruefen: false,
                     pruefgruende: Vec::new(),
+                    aus_lesepult: false,
                     vorher: None,
                 });
             }
         }
         Message::FundstelleBearbeiten(id) => match entwurf_von(p, id) {
             Ok(Some(e)) => p.erfassung = Some(e),
-            Ok(None) => meldung = Some(("Diese Fundstelle gibt es nicht mehr.".into(), true)),
+            Ok(None) => {
+                meldung = Some((
+                    tr!(
+                        "Diese Fundstelle gibt es nicht mehr.",
+                        "This source entry no longer exists."
+                    )
+                    .into(),
+                    true,
+                ))
+            }
             Err(e) => meldung = Some((e, true)),
         },
         Message::ErfAbbrechen => p.erfassung = None,
@@ -289,7 +303,14 @@ pub fn update(app: &mut App, m: Message) {
                         p.erfassung = Some(e);
                     }
                     Ok(None) => {
-                        meldung = Some(("Diese Fundstelle gibt es nicht mehr.".into(), true))
+                        meldung = Some((
+                            tr!(
+                                "Diese Fundstelle gibt es nicht mehr.",
+                                "This source entry no longer exists."
+                            )
+                            .into(),
+                            true,
+                        ))
                     }
                     Err(e) => meldung = Some((e, true)),
                 }
@@ -299,14 +320,21 @@ pub fn update(app: &mut App, m: Message) {
             if let Some(id) = p.erfassung.as_ref().and_then(|e| e.id) {
                 meldung = Some(
                     match unveraendert(p).and_then(|()| {
-                        p.aendern("Fundstelle löschen", |pr| pr.fundstelle_loeschen(id))
+                        p.aendern(tr!("Fundstelle löschen", "Delete source entry"), |pr| {
+                            pr.fundstelle_loeschen(id)
+                        })
                     }) {
                         Ok(()) => {
                             p.erfassung = None;
                             match p.neu_laden() {
-                                Ok(()) => {
-                                    ("Fundstelle gelöscht. Strg+Z holt sie zurück.".into(), false)
-                                }
+                                Ok(()) => (
+                                    tr!(
+                                        "Fundstelle gelöscht. Strg+Z holt sie zurück.",
+                                        "Source entry deleted. Ctrl+Z brings it back."
+                                    )
+                                    .into(),
+                                    false,
+                                ),
                                 Err(e) => (e.to_string(), true),
                             }
                         }
@@ -329,13 +357,16 @@ fn speichern(
     id: Option<i64>,
     geprueft: bool,
 ) -> Result<(String, bool), String> {
-    let entwurf = p.erfassung.as_ref().ok_or("Keine Fundstelle offen.")?;
+    let entwurf = p
+        .erfassung
+        .as_ref()
+        .ok_or(tr!("Keine Fundstelle offen.", "No source entry open."))?;
     let aus_pruefen = entwurf.aus_pruefen;
     let e = erfassung(entwurf)?;
     let was = match (aus_pruefen, id.is_some()) {
-        (true, _) => "Fundstelle berichtigen",
-        (false, true) => "Fundstelle ändern",
-        (false, false) => "Fundstelle anlegen",
+        (true, _) => tr!("Fundstelle berichtigen", "Correct source entry"),
+        (false, true) => tr!("Fundstelle ändern", "Change source entry"),
+        (false, false) => tr!("Fundstelle anlegen", "Create source entry"),
     };
     unveraendert(p)?;
     let fid = p.aendern(was, |pr| {
@@ -351,9 +382,17 @@ fn speichern(
         p.neu_laden().map_err(|e| e.to_string())?;
         return Ok((
             if geprueft {
-                "Berichtigt und als geprüft markiert. Weiter mit der nächsten Stelle.".into()
+                tr!(
+                    "Berichtigt und als geprüft markiert. Weiter mit der nächsten Stelle.",
+                    "Corrected and marked as reviewed. On to the next entry."
+                )
+                .into()
             } else {
-                "Berichtigt. Die Stelle bleibt zu prüfen.".into()
+                tr!(
+                    "Berichtigt. Die Stelle bleibt zu prüfen.",
+                    "Corrected. The entry still needs review."
+                )
+                .into()
             },
             false,
         ));
@@ -363,7 +402,10 @@ fn speichern(
         .projekt
         .fundstelle(fid)
         .map_err(|e| e.to_string())?
-        .ok_or("Die Fundstelle wurde nicht gefunden.")?;
+        .ok_or(tr!(
+            "Die Fundstelle wurde nicht gefunden.",
+            "The source entry was not found."
+        ))?;
     match &f.haus {
         Some(nr) => {
             p.workspace = Workspace::Haeuser;
@@ -378,11 +420,16 @@ fn speichern(
     }
     p.neu_laden().map_err(|e| e.to_string())?;
     let wo = match &f.haus {
-        Some(nr) => format!(", Haus {nr}"),
+        Some(nr) => trf!(", Haus {nr}", ", house {nr}"),
         None => String::new(),
     };
     Ok((
-        format!("Gespeichert: {}, {}{wo}", f.quelle_titel, f.angabe),
+        trf!(
+            "Gespeichert: {}, {}{wo}",
+            "Saved: {}, {}{wo}",
+            f.quelle_titel,
+            f.angabe
+        ),
         false,
     ))
 }
@@ -439,8 +486,8 @@ fn personen_zeile<'a>(i: usize, z: &'a ZeilenEntwurf) -> Element<'a, Message> {
             container(
                 text(match z.folge {
                     None => "–",
-                    Some(kern::Folge::Gemeinsam) => "und",
-                    Some(kern::Folge::Nachfolger) => "nun",
+                    Some(kern::Folge::Gemeinsam) => tr!("und", "and"),
+                    Some(kern::Folge::Nachfolger) => tr!("nun", "now"),
                 })
                 .size(13)
                 .font(stil::SANS),
@@ -537,9 +584,12 @@ fn gebaeude_abschnitt(e: &ErfassungsEntwurf) -> Element<'_, Message> {
         |name: &'static str, anteil: u16| container(klein(name)).width(Length::FillPortion(anteil));
     let mut c = column![
         row![
-            halbfett("Gebäude und Werte", 16),
+            halbfett(tr!("Gebäude und Werte", "Buildings and values"), 16),
             klein(if e.gebaeude.is_empty() {
-                "Gebäude mit Versicherungswert, falls die Quelle sie nennt."
+                tr!(
+                    "Gebäude mit Versicherungswert, falls die Quelle sie nennt.",
+                    "Buildings with their insured value, if the source names them."
+                )
             } else {
                 ""
             })
@@ -547,7 +597,7 @@ fn gebaeude_abschnitt(e: &ErfassungsEntwurf) -> Element<'_, Message> {
             button(
                 row![
                     symbol(pfad::PLUS, 14.0, stil::BLAU),
-                    t("Gebäude hinzufügen")
+                    t(tr!("Gebäude hinzufügen", "Add building"))
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -565,11 +615,11 @@ fn gebaeude_abschnitt(e: &ErfassungsEntwurf) -> Element<'_, Message> {
     }
     c = c.push(
         row![
-            titel("Art", GEBAEUDE_SPALTEN[0]),
-            titel("Wert (fl.)", GEBAEUDE_SPALTEN[1]),
-            titel("Wert neu", GEBAEUDE_SPALTEN[2]),
-            titel("Datum oder Jahr", GEBAEUDE_SPALTEN[3]),
-            titel("Bemerkung", GEBAEUDE_SPALTEN[4]),
+            titel(tr!("Art", "Kind"), GEBAEUDE_SPALTEN[0]),
+            titel(tr!("Wert (fl.)", "Value (fl.)"), GEBAEUDE_SPALTEN[1]),
+            titel(tr!("Wert neu", "New value"), GEBAEUDE_SPALTEN[2]),
+            titel(tr!("Datum oder Jahr", "Date or year"), GEBAEUDE_SPALTEN[3]),
+            titel(tr!("Bemerkung", "Remark"), GEBAEUDE_SPALTEN[4]),
             Space::new().width(26),
         ]
         .spacing(8),
@@ -585,8 +635,9 @@ fn gebaeude_abschnitt(e: &ErfassungsEntwurf) -> Element<'_, Message> {
         .collect();
     for w in unklar {
         c = c.push(
-            text(format!(
-                "„{w}“ ist keine lesbare Zahl; gespeichert wird der Wortlaut ohne Wert."
+            text(trf!(
+                "„{w}“ ist keine lesbare Zahl; gespeichert wird der Wortlaut ohne Wert.",
+                "“{w}” is not a readable number; the wording is saved without a value."
             ))
             .size(12)
             .font(stil::SANS)
@@ -594,7 +645,7 @@ fn gebaeude_abschnitt(e: &ErfassungsEntwurf) -> Element<'_, Message> {
         );
     }
     c.push(klein(
-        "Werte wie in der Quelle, etwa „400“ oder „100 fl.“. „Wert neu“: zweite Schätzung desselben Gebäudes, das Datum gilt dann für sie. Bemerkung etwa die Nebennummer „Nr. 306“.",
+        tr!("Werte wie in der Quelle, etwa „400“ oder „100 fl.“. „Wert neu“: zweite Schätzung desselben Gebäudes, das Datum gilt dann für sie. Bemerkung etwa die Nebennummer „Nr. 306“.", "Values as in the source, such as “400” or “100 fl.”. “New value”: a second valuation of the same building; the date then belongs to it. Remark: for example the secondary number “Nr. 306”."),
     ))
     .into()
 }
@@ -611,7 +662,7 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
         .collect();
     let gewaehlt = wahl.iter().find(|w| Some(w.id) == e.quelle).cloned();
     let quelle = pick_list(wahl, gewaehlt, |w: QuelleWahl| Message::ErfQuelle(w.id))
-        .placeholder("Quelle wählen")
+        .placeholder(tr!("Quelle wählen", "Choose source"))
         .font(stil::SANS)
         .text_size(14)
         .padding([6, 10])
@@ -622,13 +673,13 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
         column![
             halbfett(
                 if e.id.is_some() {
-                    "Fundstelle bearbeiten"
+                    tr!("Fundstelle bearbeiten", "Edit source entry")
                 } else {
-                    "Neue Fundstelle anlegen"
+                    tr!("Neue Fundstelle anlegen", "Create new source entry")
                 },
                 22
             ),
-            text("Eine Stelle in einer Quelle und die Personen, die dort genannt sind. Nur eintragen, was in der Quelle steht.")
+            text(tr!("Eine Stelle in einer Quelle und die Personen, die dort genannt sind. Nur eintragen, was in der Quelle steht.", "One place in a source and the persons named there. Only enter what is in the source."))
                 .size(13)
                 .font(stil::SANS)
                 .style(stil::text2),
@@ -639,7 +690,7 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
     .align_y(Alignment::Start);
     if e.id.is_some() && !e.aus_pruefen {
         kopf = kopf.push(
-            button(t("Fundstelle löschen"))
+            button(t(tr!("Fundstelle löschen", "Delete source entry")))
                 .padding([6, 12])
                 .style(stil::knopf)
                 .on_press(Message::FundstelleLoeschen),
@@ -647,27 +698,32 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
     }
 
     let wo = row![
-        container(beschriftet("Quelle", quelle.into())).width(Length::FillPortion(5)),
+        container(beschriftet(tr!("Quelle", "Source"), quelle.into()))
+            .width(Length::FillPortion(5)),
         container(beschriftet(
-            "Stelle in der Quelle",
-            eingabe("S. 34 oder Nr. 102", &e.angabe, |w| {
-                Message::ErfFeld(ErfFeld::Angabe, w)
-            })
+            tr!("Stelle in der Quelle", "Place in the source"),
+            eingabe(
+                tr!("S. 34 oder Nr. 102", "p. 34 or no. 102"),
+                &e.angabe,
+                |w| { Message::ErfFeld(ErfFeld::Angabe, w) }
+            )
         ))
         .width(Length::FillPortion(3)),
         container(beschriftet(
-            "Haus",
-            eingabe("leer = ohne Haus", &e.haus, |w| Message::ErfFeld(
-                ErfFeld::Haus,
-                w
-            ))
+            tr!("Haus", "House"),
+            eingabe(tr!("leer = ohne Haus", "empty = no house"), &e.haus, |w| {
+                Message::ErfFeld(ErfFeld::Haus, w)
+            })
         ))
         .width(Length::FillPortion(2)),
     ]
     .spacing(12);
 
     let original = beschriftet(
-        "Originaltext (Wortlaut der Stelle, Zeile für Zeile)",
+        tr!(
+            "Originaltext (Wortlaut der Stelle, Zeile für Zeile)",
+            "Original text (exact wording, line by line)"
+        ),
         text_editor(&e.originaltext)
             .on_action(Message::ErfOriginal)
             .font(stil::MONO)
@@ -680,15 +736,18 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
     let titel =
         |name: &'static str, anteil: u16| container(klein(name)).width(Length::FillPortion(anteil));
     let mut personen = column![
-        halbfett("Genannte Personen", 16),
+        halbfett(tr!("Genannte Personen", "Persons named"), 16),
         row![
-            container(klein("Folge")).width(FOLGE_BREITE),
-            titel("Rolle", SPALTEN[0]),
-            titel("Vorname", SPALTEN[1]),
-            titel("Nachname", SPALTEN[2]),
-            titel("Beruf", SPALTEN[3]),
-            titel("Zusatz (W., alt, jung …)", SPALTEN[4]),
-            titel("Jahr", SPALTEN[5]),
+            container(klein(tr!("Folge", "Order"))).width(FOLGE_BREITE),
+            titel(tr!("Rolle", "Role"), SPALTEN[0]),
+            titel(tr!("Vorname", "First name"), SPALTEN[1]),
+            titel(tr!("Nachname", "Last name"), SPALTEN[2]),
+            titel(tr!("Beruf", "Occupation"), SPALTEN[3]),
+            titel(
+                tr!("Zusatz (W., alt, jung …)", "Addition (W., alt, jung …)"),
+                SPALTEN[4]
+            ),
+            titel(tr!("Jahr", "Year"), SPALTEN[5]),
             Space::new().width(26),
         ]
         .spacing(8),
@@ -700,7 +759,7 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
     personen = personen
         .push(
             button(
-                row![symbol(pfad::PLUS, 14.0, stil::BLAU), t("Person hinzufügen")]
+                row![symbol(pfad::PLUS, 14.0, stil::BLAU), t(tr!("Person hinzufügen", "Add person"))]
                     .spacing(6)
                     .align_y(Alignment::Center),
             )
@@ -708,14 +767,14 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
             .style(stil::flach)
             .on_press(Message::ErfZeileNeu),
         )
-        .push(klein(format!(
-            "Rollen zum Beispiel: {}. Leer bleibt „{}“. Folge: „und“ = gemeinsam mit der Zeile davor, „nun“ = ihr Nachfolger.",
-            kern::erfassen::ROLLEN.join(", "),
+        .push(klein(trf!(
+            "Rollen zum Beispiel: {}. Leer bleibt „{}“. Folge: „und“ = gemeinsam mit der Zeile davor, „nun“ = ihr Nachfolger.", "Roles are saved in German, for example: {}. If left empty: “{}”. Order: “and” = together with the line before, “now” = their successor.",
+            kern::erfassen::ROLLEN.map(anzeige::rolle_erklaert).join(", "),
             kern::erfassen::ROLLE_STANDARD
         )));
 
     let bemerkung = beschriftet(
-        "Bemerkung",
+        tr!("Bemerkung", "Remark"),
         eingabe("", &e.bemerkung, |w| {
             Message::ErfFeld(ErfFeld::Bemerkung, w)
         }),
@@ -723,11 +782,11 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
 
     let mut knoepfe = row![
         Space::new().width(Length::Fill),
-        button(t("Abbrechen"))
+        button(t(tr!("Abbrechen", "Cancel")))
             .padding([7, 16])
             .style(stil::knopf)
             .on_press(Message::ErfAbbrechen),
-        button(t("Speichern"))
+        button(t(tr!("Speichern", "Save")))
             .padding([7, 16])
             .style(if e.aus_pruefen {
                 stil::knopf
@@ -739,10 +798,13 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
     .spacing(8);
     if e.aus_pruefen {
         knoepfe = knoepfe.push(
-            button(t("Speichern und als geprüft markieren"))
-                .padding([7, 16])
-                .style(stil::knopf_primaer)
-                .on_press(Message::ErfSpeichernGeprueft),
+            button(t(tr!(
+                "Speichern und als geprüft markieren",
+                "Save and mark as reviewed"
+            )))
+            .padding([7, 16])
+            .style(stil::knopf_primaer)
+            .on_press(Message::ErfSpeichernGeprueft),
         );
     }
 
@@ -765,24 +827,39 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
 
     let mut spalte = column![kopf].spacing(16).max_width(1180);
     if !e.pruefgruende.is_empty() {
-        let mut gruende = column![halbfett("Zu prüfen", 14)].spacing(4);
+        let mut gruende = column![halbfett(
+            if e.aus_lesepult {
+                tr!("Offen im Lesepult", "Open in Lesepult")
+            } else {
+                tr!("Zu prüfen", "Needs review")
+            },
+            14
+        )]
+        .spacing(4);
         for g in &e.pruefgruende {
             gruende = gruende.push(
-                text(g.as_str())
+                text(anzeige::pruefgrund(g))
                     .size(13)
                     .font(stil::SANS)
                     .style(stil::bernstein),
             );
         }
-        gruende = gruende.push(klein(
-            "Im Originaltext nachsehen, was gemeint ist, und unten berichtigen. Nichts ergänzen, was dort nicht steht.",
-        ));
+        gruende = gruende.push(klein(if e.aus_lesepult {
+            tr!("Wird im Lesepult am Foto geklärt; der Vermerk verschwindet danach von selbst.", "Will be settled in Lesepult using the photo; the note then disappears by itself.")
+        } else {
+            tr!("Im Originaltext nachsehen, was gemeint ist, und unten berichtigen. Nichts ergänzen, was dort nicht steht.", "Check the original text to see what is meant and correct it below. Do not add anything that is not there.")
+        }));
         spalte = spalte.push(
             container(gruende)
                 .padding([12, 16])
                 .width(Length::Fill)
                 .style(stil::pruefen_marke),
         );
+    }
+    if e.aus_lesepult {
+        spalte = spalte.push(klein(
+            tr!("Aus dem Lesepult. Was du hier änderst, bleibt hier und ändert die Abschrift nicht. Ändert sich dieselbe Angabe später auch im Lesepult, wirst du gefragt.", "From Lesepult. What you change here stays here and does not change the transcription. If the same detail later changes in Lesepult too, you will be asked."),
+        ).size(13));
     }
     // Die Knöpfe stehen fest unter dem Scrollbereich, damit Speichern auch bei vielen
     // Personen und Gebäuden oder in kleinen Fenstern immer erreichbar ist.

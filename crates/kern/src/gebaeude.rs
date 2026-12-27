@@ -420,8 +420,9 @@ pub(crate) fn gebaeude_schreiben(
 ) -> Result<u64> {
     for (i, g) in gebaeude.iter().enumerate() {
         if !g.ist_leer() && g.art.trim().is_empty() {
-            return Err(Fehler::Ungueltig(format!(
+            return Err(Fehler::Ungueltig(trf!(
                 "In Gebäudezeile {} fehlt die Art, etwa „Wohnhaus“ oder „Scheuer“.",
+                "The kind is missing in building line {}, for example “Wohnhaus” (dwelling) or “Scheuer” (barn).",
                 i + 1
             )));
         }

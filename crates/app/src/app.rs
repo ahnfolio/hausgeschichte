@@ -6,10 +6,14 @@ use iced::widget::{column, container, mouse_area, stack, text_editor};
 use iced::{Element, Event, Length, Subscription, Task, event, keyboard};
 use kern::{FundstelleZeile, HausAnsicht, HausKurz, Projekt, QuelleInfo};
 
+use sprache::Sprache;
+
+use crate::aktualisierung::einstellungen::SprachWahl;
 use crate::aktualisierung::{self, AktualisierungNachricht};
 use crate::{
-    datei, erfassen, karte, ki, menueleiste, namen, personen, pruefarten, pruefen, quellen, regeln,
-    shell, start, stil, tabelle, ui, zaehlungen, zuletzt,
+    datei, einstellungsfenster, erfassen, hilfe, karte, ki, menueleiste, namen, personen,
+    pruefarten, pruefen, quellen, regeln, shell, start, stil, tabelle, titel, ui, zaehlungen,
+    zuletzt,
 };
 
 /// Die vier Arbeitsbereiche eines Projekts.
@@ -31,19 +35,19 @@ impl Workspace {
 
     pub fn name(self) -> &'static str {
         match self {
-            Workspace::Haeuser => "Häuser",
-            Workspace::Karte => "Karte",
-            Workspace::Quellen => "Quellen",
-            Workspace::Pruefen => "Prüfen",
+            Workspace::Haeuser => tr!("Häuser", "Houses"),
+            Workspace::Karte => tr!("Karte", "Map"),
+            Workspace::Quellen => tr!("Quellen", "Sources"),
+            Workspace::Pruefen => tr!("Prüfen", "Review"),
         }
     }
 
     pub fn beschreibung(self) -> &'static str {
         match self {
-            Workspace::Haeuser => "Besitzerfolge je Haus",
-            Workspace::Karte => "Häuser im Plan",
-            Workspace::Quellen => "Bücher und ihre Fundstellen",
-            Workspace::Pruefen => "Unsichere Lesungen",
+            Workspace::Haeuser => tr!("Besitzerfolge je Haus", "Succession of owners per house"),
+            Workspace::Karte => tr!("Häuser im Plan", "Houses on the plan"),
+            Workspace::Quellen => tr!("Bücher und ihre Fundstellen", "Books and their entries"),
+            Workspace::Pruefen => tr!("Unsichere Lesungen", "Uncertain readings"),
         }
     }
 
@@ -52,8 +56,20 @@ impl Workspace {
             Workspace::Haeuser => ui::pfad::HAUS,
             Workspace::Karte => ui::pfad::KARTE,
             Workspace::Quellen => ui::pfad::QUELLE,
-            Workspace::Pruefen => ui::pfad::PRUEFEN,
+            // Das Warndreieck gehört zu „n zu prüfen“.
+            Workspace::Pruefen => ui::pfad::HAKEN,
         }
+    }
+
+    pub fn kuerzel(self) -> &'static str {
+        match self {
+            Workspace::Haeuser => hilfe::HAEUSER,
+            Workspace::Karte => hilfe::KARTE,
+            Workspace::Quellen => hilfe::QUELLEN,
+            Workspace::Pruefen => hilfe::PRUEFEN,
+        }
+        .0
+        .t()
     }
 }
 
@@ -72,6 +88,10 @@ pub enum PruefArt {
     Regeln,
     /// Durchgänge und Vorschläge einer KI.
     Ki,
+    /// Ein Familienname in allen Häusern gleich.
+    Familien,
+    /// Übergaben aus dem Lesepult und Fragen dazu.
+    Lesepult,
 }
 
 pub use crate::personen::PaarFilter;
@@ -93,6 +113,15 @@ pub enum Menue {
     Bearbeiten,
     Ansicht,
     Hilfe,
+    /// Alle offenen Projekte, wenn die Tabs keinen Platz haben.
+    Tabs,
+}
+
+/// Dialog über der ganzen Oberfläche.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialog {
+    Einstellungen,
+    Tastenkuerzel,
 }
 
 /// Eine Meldung unter der Werkzeugleiste.
@@ -108,8 +137,17 @@ pub struct Meldung {
 pub enum Message {
     /// Neue Fassung suchen, laden, einbauen.
     Aktualisierung(AktualisierungNachricht),
+    EinstellungenZeigen,
+    TastenkuerzelZeigen,
+    DialogSchliessen,
+    /// Einstellungen › Sprache.
+    SpracheGewaehlt(SprachWahl),
     /// Das Fenster soll zu.
     Beenden,
+    /// Übergabedateien aus dem Lesepult.
+    Lesepult(crate::lesepult::Nachricht),
+    /// Prüfen › Familiennamen.
+    Familien(crate::familien::Nachricht),
     // Prüfen › Ähnliche Namen
     PruefArtWaehlen(PruefArt),
     NamenGehe(usize),
@@ -419,6 +457,8 @@ pub struct ErfassungsEntwurf {
     pub pruefgruende: Vec<String>,
     /// Die bestehende Fundstelle, wie sie beim Öffnen der Maske war.
     pub vorher: Option<kern::Erfassung>,
+    /// Die Fundstelle kommt aus dem Lesepult.
+    pub aus_lesepult: bool,
 }
 
 /// Schritte des Tabellen-Imports nach der Wahl der Datei.
@@ -560,6 +600,8 @@ pub struct ProjektTab {
     pub originale: std::collections::HashMap<i64, kern::FundstelleDetail>,
     /// Quellen: die aus einer Prüfansicht geöffnete Fundstelle, hervorgehoben.
     pub fundstelle_markiert: Option<i64>,
+    pub lesepult: crate::lesepult::Zustand,
+    pub familien: crate::familien::Zustand,
 }
 
 /// Höchstzahl der Schritte, die sich rückgängig machen lassen.
@@ -592,7 +634,7 @@ impl ProjektTab {
         let name = pfad
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Projekt".into());
+            .unwrap_or_else(|| tr!("Projekt", "Project").into());
         let name = {
             let mut z = name.chars();
             z.next()
@@ -672,6 +714,8 @@ impl ProjektTab {
             nachzuladen: None,
             originale: Default::default(),
             fundstelle_markiert: None,
+            lesepult: Default::default(),
+            familien: Default::default(),
         };
         tab.neu_laden()?;
         Ok(tab)
@@ -692,7 +736,25 @@ impl ProjektTab {
         self.verlauf_zurueck.clear();
         self.verlauf_vor.clear();
         self.plan_bild = None;
+        self.neu_laden_mit_stellen()?;
+        self.nachzuladen = None;
+        let mut text = trf!(
+            "Ein anderes Programm hat „{}“ geändert, der neue Stand ist geladen.",
+            "Another program has changed “{}”, the new state is loaded.",
+            self.name
+        );
+        if verlauf {
+            text.push_str(tr!(
+                " Frühere Schritte lassen sich nicht mehr zurücknehmen.",
+                " Earlier steps can no longer be undone."
+            ));
+        }
+        Ok(Some(text))
+    }
 
+    /// Lädt neu, ohne dass sich unter der Hand verschiebt, was gerade angesehen wird: offene
+    /// Masken, die gewählte Prüfstelle, Gruppe und das Paar bleiben.
+    pub(crate) fn neu_laden_mit_stellen(&mut self) -> Result<(), String> {
         let gewaehlt = |p: &ProjektTab| {
             p.quelle_gewaehlt
                 .and_then(|id| p.quellen.iter().find(|q| q.id == id))
@@ -719,7 +781,6 @@ impl ProjektTab {
             e.veraltet = true;
         }
         geladen.map_err(|e| e.to_string())?;
-        self.nachzuladen = None;
         if let Some(i) = self.pruef_liste.iter().position(|k| Some(k.id) == stelle) {
             self.pruef_pos = i;
             self.pruef_aktuell_laden().map_err(|e| e.to_string())?;
@@ -743,22 +804,18 @@ impl ProjektTab {
             self.personen_aktuell_laden().map_err(|e| e.to_string())?;
             self.personen_umgedreht = umgedreht;
         }
-        let mut text = format!(
-            "Ein anderes Programm hat „{}“ geändert, der neue Stand ist geladen.",
-            self.name
-        );
-        if verlauf {
-            text.push_str(" Frühere Schritte lassen sich nicht mehr zurücknehmen.");
-        }
-        Ok(Some(text))
+        Ok(())
     }
 
     /// Wie `fremdes_uebernehmen`, aber eine fremde Änderung hält den laufenden Klick auf: Er
     /// galt dem alten Stand.
-    fn ist_aktuell(&mut self) -> Result<(), String> {
+    pub(crate) fn ist_aktuell(&mut self) -> Result<(), String> {
         match self.fremdes_uebernehmen()? {
             None => Ok(()),
-            Some(text) => Err(format!("{text} Bitte ansehen und noch einmal auslösen.")),
+            Some(text) => Err(trf!(
+                "{text} Bitte ansehen und noch einmal auslösen.",
+                "{text} Please have a look and trigger it again."
+            )),
         }
     }
 
@@ -805,6 +862,7 @@ impl ProjektTab {
             (&mut self.verlauf_vor, &mut self.verlauf_zurueck)
         };
         let (was, stand) = von.pop()?;
+        let uebernommen = self.projekt.lesepult_projekte().unwrap_or_default();
         let ergebnis = self
             .projekt
             .stand_sichern()
@@ -834,6 +892,17 @@ impl ProjektTab {
                             nr.clone_from(eine);
                         }
                         was
+                    })
+                    .and_then(|was| {
+                        // sonst käme dieselbe Übergabe gleich wieder von selbst herein
+                        if zurueck && self.lesepult_anhalten(&uebernommen)? {
+                            Ok(trf!(
+                                "{was}. Von selbst wird aus dem Lesepult vorerst nichts mehr \
+                                 übernommen; einschalten unter „Prüfen › Aus Lesepult“.", "{was}. For now nothing more is taken over from Lesepult automatically; switch it on under “Review › From Lesepult”."
+                            ))
+                        } else {
+                            Ok(was)
+                        }
                     })
                     .map_err(|e| e.to_string())
             }
@@ -874,6 +943,10 @@ impl ProjektTab {
         if self.pruef_art == PruefArt::Arten {
             self.arten_laden()?;
         }
+        if self.pruef_art == PruefArt::Familien {
+            self.familien_laden()?;
+        }
+        self.lesepult_laden()?;
         // Paare über Häuser sind teuer (≈ 0,25 s): nur rechnen, wo sie zu sehen sind
         self.personen_geladen = false;
         if self.pruef_art == PruefArt::Personen && self.workspace == Workspace::Pruefen {
@@ -1037,8 +1110,11 @@ pub struct App {
     pub aktiv: usize,
     pub zuletzt: Vec<PathBuf>,
     pub zuletzt_datei: Option<PathBuf>,
+    /// Sprache des Rechners für „Wie das System“; in Tests Deutsch.
+    pub systemsprache: Sprache,
     pub meldung: Option<Meldung>,
     pub menue: Option<Menue>,
+    pub dialog: Option<Dialog>,
     /// Zuletzt aktiver Projekt-Tab (wohin es nach dem Schließen eines Tabs geht).
     pub letztes_projekt: Option<usize>,
     /// Datei-Ansicht über dem aktiven Projekt-Tab (wie „Datei“ in Word); der Tab bleibt.
@@ -1051,8 +1127,23 @@ pub struct App {
 impl App {
     pub fn neu() -> (App, Task<Message>) {
         let mut app = App::mit_zuletzt(zuletzt::standard_datei());
+        app.systemsprache = Sprache::aus_kennung(&sys_locale::get_locale().unwrap_or_default());
+        app.sprache_anwenden();
         let start = app.aktualisierung_beim_start();
         (app, start)
+    }
+
+    /// Stellt die Oberfläche auf die gewählte Sprache um, unter macOS auch die Menüleiste.
+    fn sprache_anwenden(&self) {
+        let neu = match self.aktualisierung.einstellungen.sprache {
+            SprachWahl::System => self.systemsprache,
+            SprachWahl::Deutsch => Sprache::Deutsch,
+            SprachWahl::Englisch => Sprache::Englisch,
+        };
+        if neu != sprache::aktuell() {
+            sprache::setzen(neu);
+            menueleiste::sprache_geaendert();
+        }
     }
 
     pub fn mit_zuletzt(zuletzt_datei: Option<PathBuf>) -> App {
@@ -1066,8 +1157,10 @@ impl App {
             aktualisierung: aktualisierung::Zustand::laden(zuletzt_datei.as_deref()),
             zuletzt,
             zuletzt_datei,
+            systemsprache: Sprache::Deutsch,
             meldung: None,
             menue: None,
+            dialog: None,
             letztes_projekt: None,
             datei_offen: false,
             tabelle_nach_neu: false,
@@ -1109,7 +1202,7 @@ impl App {
     }
 
     /// Übernimmt fremde Änderungen in allen Tabs.
-    fn fremd_pruefen(&mut self) {
+    fn fremd_pruefen(&mut self) -> Task<Message> {
         let texte: Vec<_> = self
             .tabs
             .iter_mut()
@@ -1124,6 +1217,7 @@ impl App {
                 Err(e) => self.melden(e, true),
             }
         }
+        crate::lesepult::nachsehen(self)
     }
 
     fn tab_waehlen(&mut self, i: usize) {
@@ -1143,7 +1237,6 @@ impl App {
             p.and_then(|p| p.rueckgaengig_text()),
             p.and_then(|p| p.wiederholen_text()),
             p.is_some(),
-            self.aktualisierung.sucht_beim_start(),
         );
         task
     }
@@ -1158,13 +1251,34 @@ impl App {
             }
             Message::Beenden => return self.beenden(),
             Message::FremdPruefen => {
-                self.fremd_pruefen();
+                return self.fremd_pruefen();
+            }
+            Message::Lesepult(n) => {
+                if !n.hintergrund() {
+                    self.menue = None;
+                }
+                return crate::lesepult::update(self, n);
+            }
+            Message::Familien(n) => {
+                self.menue = None;
+                crate::familien::update(self, n);
                 return Task::none();
             }
             m => m,
         };
         if !matches!(m, Message::MenueUmschalten(_)) {
             self.menue = None;
+        }
+        // Ein Kürzel, das die Ansicht wechselt, soll nicht unter dem Dialog wirken.
+        if matches!(
+            m,
+            Message::NeuesProjekt
+                | Message::Oeffnen
+                | Message::WorkspaceWaehlen(_)
+                | Message::AktivenTabSchliessen
+                | Message::DateiAnsicht
+        ) {
+            self.dialog = None;
         }
         if matches!(
             m,
@@ -1387,7 +1501,7 @@ impl App {
                     .is_some_and(|p| p.erfassung.is_some() || p.quelle_entwurf.is_some())
                 {
                     self.melden(
-                        "Rückgängig wirkt auf gespeicherte Änderungen. Bitte erst speichern oder abbrechen.",
+                        tr!("Rückgängig wirkt auf gespeicherte Änderungen. Bitte erst speichern oder abbrechen.", "Undo works on saved changes. Please save or cancel first."),
                         false,
                     );
                     return Task::none();
@@ -1396,9 +1510,9 @@ impl App {
                 match self.projekt_mut().and_then(|p| p.schritt(zurueck)) {
                     Some(Ok(was)) => {
                         let wort = if zurueck {
-                            "Rückgängig"
+                            tr!("Rückgängig", "Undone")
                         } else {
-                            "Wiederholt"
+                            tr!("Wiederholt", "Redone")
                         };
                         self.melden(format!("{wort}: {was}"), false);
                     }
@@ -1406,6 +1520,21 @@ impl App {
                     None => {}
                 }
             }
+            Message::SpracheGewaehlt(wahl) => {
+                self.aktualisierung.einstellungen.sprache = wahl;
+                self.sprache_anwenden();
+                self.einstellungen_speichern();
+                if let Some(grund) = &self.aktualisierung.kaputt {
+                    let text = trf!(
+                        "Die Sprache gilt nur bis zum Beenden: Die Einstellungen (einstellungen.json) sind nicht lesbar ({grund}).",
+                        "The language only applies until you quit: the settings (einstellungen.json) cannot be read ({grund})."
+                    );
+                    self.melden(text, true);
+                }
+            }
+            Message::EinstellungenZeigen => self.dialog = Some(Dialog::Einstellungen),
+            Message::TastenkuerzelZeigen => self.dialog = Some(Dialog::Tastenkuerzel),
+            Message::DialogSchliessen => self.dialog = None,
             Message::FensterOffen => menueleiste::einrichten(),
             Message::AktivenTabSchliessen => {
                 if matches!(self.tabs.get(self.aktiv), Some(Tab::Projekt(_))) {
@@ -1441,6 +1570,7 @@ impl App {
             Message::MenueSchliessen if self.aktualisierung.dialog => {
                 self.aktualisierung.dialog = false;
             }
+            Message::MenueSchliessen if self.dialog.is_some() => self.dialog = None,
             Message::MenueSchliessen => {
                 if self.menue.is_none() {
                     self.datei_offen = false;
@@ -1544,7 +1674,10 @@ impl App {
                 p.auswahl = None;
             }
             Ok(None) => self.melden(
-                format!("Ein Haus „{nr}“ gibt es in diesem Projekt nicht."),
+                trf!(
+                    "Ein Haus „{nr}“ gibt es in diesem Projekt nicht.",
+                    "There is no house “{nr}” in this project."
+                ),
                 true,
             ),
             Err(e) => self.melden(e.to_string(), true),
@@ -1566,7 +1699,7 @@ impl App {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let mut spalte = column![shell::anwendungsleiste(self)];
+        let mut spalte = column![titel::ansicht(self)];
         if let Some(p) = self.projekt()
             && !self.datei_offen
         {
@@ -1587,7 +1720,15 @@ impl App {
         if self.aktualisierung.dialog {
             return stack![basis, aktualisierung::dialog(self)].into();
         }
+        if let Some(d) = self.dialog {
+            let dialog = match d {
+                Dialog::Einstellungen => einstellungsfenster::dialog(self),
+                Dialog::Tastenkuerzel => hilfe::dialog(),
+            };
+            return stack![basis, dialog].into();
+        }
         if self.menue.is_none()
+            && !self.datei_offen
             && let Some(p) = self.projekt()
             && !p.treffer.is_empty()
         {
@@ -1628,7 +1769,7 @@ fn fremd_takt() -> impl iced::futures::Stream<Item = Message> {
     rx
 }
 
-/// Tastenkürzel: Strg/Cmd+1–4 für die Workspaces, +N neues Projekt, +O öffnen, Esc schließt Menüs.
+/// Tastenkürzel, aufgeführt in [`hilfe::KUERZEL`].
 fn taste(ereignis: Event, _status: event::Status, _fenster: iced::window::Id) -> Option<Message> {
     let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = ereignis else {
         return None;
@@ -1650,6 +1791,8 @@ fn taste(ereignis: Event, _status: event::Status, _fenster: iced::window::Id) ->
             "Z" | "y" => Some(Message::Wiederholen),
             "n" => Some(Message::NeuesProjekt),
             "o" => Some(Message::Oeffnen),
+            "w" => Some(Message::AktivenTabSchliessen),
+            "," => Some(Message::EinstellungenZeigen),
             _ => None,
         },
         _ => None,

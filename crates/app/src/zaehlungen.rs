@@ -33,14 +33,15 @@ pub fn update(app: &mut App, m: Message) {
         }
         Message::ZaehlungAnlegen => {
             let name = p.zaehlung_name.clone();
-            match p.aendern("Zählung anlegen", |pr| {
+            match p.aendern(tr!("Zählung anlegen", "Create numbering"), |pr| {
                 pr.zaehlung_anlegen(&name, None, None)
             }) {
                 Ok(_) => {
                     p.zaehlung_name.clear();
                     meldung = Some((
-                        format!(
+                        trf!(
                             "Zählung „{}“ angelegt. Jetzt Quellen zuordnen.",
+                            "Numbering “{}” created. Now assign sources.",
                             name.trim()
                         ),
                         false,
@@ -50,14 +51,18 @@ pub fn update(app: &mut App, m: Message) {
             }
         }
         Message::QuelleZaehlung(quelle, zaehlung) => {
-            if let Err(e) = p.aendern("Quelle in andere Zählung", |pr| {
-                pr.quelle_verschieben(quelle, zaehlung)
-            }) {
+            if let Err(e) = p.aendern(
+                tr!(
+                    "Quelle in andere Zählung",
+                    "Move source to another numbering"
+                ),
+                |pr| pr.quelle_verschieben(quelle, zaehlung),
+            ) {
                 meldung = Some((e, true));
             }
         }
         Message::ZuordnungVorschlagen { alt, neu } => {
-            let ergebnis = p.aendern("Zuordnung vorschlagen", |pr| {
+            let ergebnis = p.aendern(tr!("Zuordnung vorschlagen", "Suggest assignment"), |pr| {
                 let v = pr.zuordnung_vorschlagen(alt, neu)?;
                 let n = pr.vorschlaege_speichern(alt, neu, &v)?;
                 Ok::<_, kern::Fehler>((v.len(), n))
@@ -65,8 +70,9 @@ pub fn update(app: &mut App, m: Message) {
             p.zuordnung_paar = Some((alt, neu));
             meldung = Some(match ergebnis {
                 Ok((paare, neu_gespeichert)) => (
-                    format!(
-                        "{paare} Paare gefunden, {neu_gespeichert} neue Vorschläge. Bitte in der Liste oder im Haus bestätigen."
+                    trf!(
+                        "{paare} Paare gefunden, {neu_gespeichert} neue Vorschläge. Bitte in der Liste oder im Haus bestätigen.",
+                        "{paare} pairs found, {neu_gespeichert} new suggestions. Please confirm them in the list or in the house."
                     ),
                     false,
                 ),
@@ -75,21 +81,25 @@ pub fn update(app: &mut App, m: Message) {
         }
         Message::ZuordnungSetzen(id, status) => {
             let was = match status {
-                ZuordnungsStatus::Sicher => "Zuordnung bestätigen",
-                ZuordnungsStatus::Abgelehnt => "Zuordnung ablehnen",
-                ZuordnungsStatus::Vorschlag => "Zuordnung zurücksetzen",
+                ZuordnungsStatus::Sicher => tr!("Zuordnung bestätigen", "Confirm assignment"),
+                ZuordnungsStatus::Abgelehnt => tr!("Zuordnung ablehnen", "Reject assignment"),
+                ZuordnungsStatus::Vorschlag => tr!("Zuordnung zurücksetzen", "Reset assignment"),
             };
             if let Err(e) = p.aendern(was, |pr| pr.zuordnung_status(id, status)) {
                 meldung = Some((e, true));
             }
         }
         Message::VorschlaegeBestaetigen { alt, neu } => {
-            match p.aendern("Alle Vorschläge bestätigen", |pr| {
-                pr.vorschlaege_bestaetigen(alt, neu)
-            }) {
+            match p.aendern(
+                tr!("Alle Vorschläge bestätigen", "Confirm all suggestions"),
+                |pr| pr.vorschlaege_bestaetigen(alt, neu),
+            ) {
                 Ok(n) => {
                     meldung = Some((
-                        format!("{n} Zuordnungen bestätigt. Strg+Z nimmt das zurück."),
+                        trf!(
+                            "{n} Zuordnungen bestätigt. Strg+Z nimmt das zurück.",
+                            "{n} assignments confirmed. Ctrl+Z undoes this."
+                        ),
                         false,
                     ))
                 }
@@ -138,38 +148,42 @@ pub fn wahl(z: &[ZaehlungInfo]) -> Vec<ZaehlungWahl> {
 }
 
 /// Auswahl der Zählung, nur wenn es mehrere gibt.
-pub fn auswahl<'a>(p: &'a ProjektTab) -> Option<Element<'a, Message>> {
+pub fn auswahl<'a>(p: &'a ProjektTab) -> Option<(Element<'a, Message>, f32)> {
     if p.zaehlungen.len() < 2 {
         return None;
     }
     let liste = wahl(&p.zaehlungen);
     let gewaehlt = liste.iter().find(|w| Some(w.id) == p.zaehlung).cloned();
-    Some(
+    let namen: Vec<String> = liste.iter().map(ToString::to_string).collect();
+    let breite = crate::shell::auswahl_breite(namen.iter().map(String::as_str));
+    Some((
         pick_list(liste, gewaehlt, |w: ZaehlungWahl| {
             Message::ZaehlungWaehlen(w.id)
         })
         .font(stil::SANS)
         .text_size(13)
         .padding([6, 10])
+        .width(breite)
         .style(stil::auswahl)
         .into(),
-    )
+        breite,
+    ))
 }
 
 fn zeitraum(z: &ZaehlungInfo) -> String {
     match (z.von, z.bis) {
         (Some(a), Some(b)) => format!("{a}–{b}"),
-        (Some(a), None) => format!("ab {a}"),
-        (None, Some(b)) => format!("bis {b}"),
+        (Some(a), None) => trf!("ab {a}", "from {a}"),
+        (None, Some(b)) => trf!("bis {b}", "until {b}"),
         _ => String::new(),
     }
 }
 
 fn status_text(s: ZuordnungsStatus) -> &'static str {
     match s {
-        ZuordnungsStatus::Vorschlag => "Vorschlag",
-        ZuordnungsStatus::Sicher => "bestätigt",
-        ZuordnungsStatus::Abgelehnt => "abgelehnt",
+        ZuordnungsStatus::Vorschlag => tr!("Vorschlag", "Suggestion"),
+        ZuordnungsStatus::Sicher => tr!("bestätigt", "confirmed"),
+        ZuordnungsStatus::Abgelehnt => tr!("abgelehnt", "rejected"),
     }
 }
 
@@ -190,15 +204,15 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     let alle = wahl(&p.zaehlungen);
     let kopf = row![
         column![
-            halbfett("Zählungen", 22),
-            text("Wurde ein Ort umnummeriert, gehört jede Quelle zu der Zählung, die sie benutzt. Häuser verschiedener Zählungen werden einander zugeordnet: Die App schlägt Paare vor, du bestätigst sie.")
+            halbfett(tr!("Zählungen", "Numberings"), 22),
+            text(tr!("Wurde ein Ort umnummeriert, gehört jede Quelle zu der Zählung, die sie benutzt. Häuser verschiedener Zählungen werden einander zugeordnet: Die App schlägt Paare vor, du bestätigst sie.", "If a place was renumbered, each source belongs to the numbering it uses. Houses of different numberings are assigned to each other: the app suggests pairs, you confirm them."))
                 .size(13)
                 .font(stil::SANS)
                 .style(stil::text2),
         ]
         .spacing(4)
         .width(Length::Fill),
-        knopf("Fertig", Message::ZaehlungenSchliessen, false),
+        knopf(tr!("Fertig", "Done"), Message::ZaehlungenSchliessen, false),
     ]
     .spacing(16)
     .align_y(Alignment::Start);
@@ -229,8 +243,9 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                 column![
                     row![
                         halbfett(z.name.as_str(), 16).width(Length::Fill),
-                        klein(format!(
+                        klein(trf!(
                             "{} {} Quellen, {} Häuser",
+                            "{} {} sources, {} houses",
                             zeitraum(z),
                             z.quellen,
                             z.haeuser
@@ -248,7 +263,10 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     }
     let neu = row![
         text_input(
-            "Name der neuen Zählung, etwa „Zählung 1817“",
+            tr!(
+                "Name der neuen Zählung, etwa „Zählung 1817“",
+                "Name of the new numbering, e.g. “Zählung 1817”"
+            ),
             &p.zaehlung_name
         )
         .on_input(Message::ZaehlungName)
@@ -257,21 +275,26 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
         .size(14)
         .padding([6, 10])
         .style(stil::feld),
-        knopf("Zählung anlegen", Message::ZaehlungAnlegen, false),
+        knopf(
+            tr!("Zählung anlegen", "Create numbering"),
+            Message::ZaehlungAnlegen,
+            false
+        ),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
 
-    let mut zuordnung = column![halbfett("Häuser zuordnen", 17)].spacing(10);
+    let mut zuordnung = column![halbfett(tr!("Häuser zuordnen", "Assign houses"), 17)].spacing(10);
     if p.zaehlungen.len() < 2 {
-        zuordnung = zuordnung.push(klein(
+        zuordnung = zuordnung.push(klein(tr!(
             "Mit einer zweiten Zählung lassen sich die Häuser beider einander zuordnen.",
-        ));
+            "With a second numbering, the houses of both can be assigned to each other."
+        )));
     } else {
         let mut paare = row![].spacing(8);
         for paar in p.zaehlungen.windows(2) {
             paare = paare.push(knopf(
-                "Zuordnung vorschlagen",
+                tr!("Zuordnung vorschlagen", "Suggest assignment"),
                 Message::ZuordnungVorschlagen {
                     alt: paar[0].id,
                     neu: paar[1].id,
@@ -287,13 +310,13 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                 .iter()
                 .filter(|z| z.status == ZuordnungsStatus::Vorschlag)
                 .count();
-            zuordnung = zuordnung.push(klein(format!(
-                "{} Paare, davon {offen} noch zu bestätigen. Bestätigte Paare zeigen die Fundstellen beider Nummern im Haus.",
+            zuordnung = zuordnung.push(klein(trf!(
+                "{} Paare, davon {offen} noch zu bestätigen. Bestätigte Paare zeigen die Fundstellen beider Nummern im Haus.", "{} pairs, {offen} of them still to be confirmed. Confirmed pairs show the source entries of both numbers in the house.",
                 p.zuordnungs_liste.len()
             )));
             if let (true, Some((alt, neu))) = (offen > 0, p.zuordnung_paar) {
                 zuordnung = zuordnung.push(knopf(
-                    "Alle Vorschläge bestätigen",
+                    tr!("Alle Vorschläge bestätigen", "Confirm all suggestions"),
                     Message::VorschlaegeBestaetigen { alt, neu },
                     false,
                 ));
@@ -309,24 +332,29 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                         .size(12)
                         .font(stil::SANS_HALBFETT)
                         .width(90),
-                    text(z.begruendung.clone().unwrap_or_default())
-                        .size(12)
-                        .font(stil::SANS)
-                        .style(stil::text2)
-                        .width(Length::Fill),
+                    text(
+                        z.begruendung
+                            .as_deref()
+                            .map(crate::anzeige::begruendung)
+                            .unwrap_or_default()
+                    )
+                    .size(12)
+                    .font(stil::SANS)
+                    .style(stil::text2)
+                    .width(Length::Fill),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center);
                 if z.status != ZuordnungsStatus::Sicher {
                     r = r.push(knopf(
-                        "Bestätigen",
+                        tr!("Bestätigen", "Confirm"),
                         Message::ZuordnungSetzen(z.id, ZuordnungsStatus::Sicher),
                         false,
                     ));
                 }
                 if z.status != ZuordnungsStatus::Abgelehnt {
                     r = r.push(knopf(
-                        "Ablehnen",
+                        tr!("Ablehnen", "Reject"),
                         Message::ZuordnungSetzen(z.id, ZuordnungsStatus::Abgelehnt),
                         false,
                     ));
@@ -361,13 +389,19 @@ pub fn im_haus<'a>(p: &'a ProjektTab, h: &'a kern::HausAnsicht) -> Option<Elemen
     if p.zaehlungen.len() < 2 {
         return None;
     }
-    let mut spalte = column![klein(format!("Nummer in der {}", h.zaehlung))].spacing(6);
+    let mut spalte =
+        column![klein(trf!("Nummer in der {}", "Number in {}", h.zaehlung))].spacing(6);
     for z in &h.zuordnungen {
         let mut r = row![
             button(
-                text(format!(
+                text(trf!(
                     "{} Nr. {} ({})",
-                    if z.frueher { "Früher" } else { "Später" },
+                    "{} no. {} ({})",
+                    if z.frueher {
+                        tr!("Früher", "Earlier")
+                    } else {
+                        tr!("Später", "Later")
+                    },
                     z.nr,
                     z.zaehlung
                 ))
@@ -387,17 +421,17 @@ pub fn im_haus<'a>(p: &'a ProjektTab, h: &'a kern::HausAnsicht) -> Option<Elemen
         .spacing(10)
         .align_y(Alignment::Center);
         if let Some(b) = &z.begruendung {
-            r = r.push(klein(b.as_str()));
+            r = r.push(klein(crate::anzeige::begruendung(b)));
         }
         if z.status == ZuordnungsStatus::Vorschlag {
             r = r
                 .push(knopf(
-                    "Bestätigen",
+                    tr!("Bestätigen", "Confirm"),
                     Message::ZuordnungSetzen(z.id, ZuordnungsStatus::Sicher),
                     true,
                 ))
                 .push(knopf(
-                    "Ablehnen",
+                    tr!("Ablehnen", "Reject"),
                     Message::ZuordnungSetzen(z.id, ZuordnungsStatus::Abgelehnt),
                     false,
                 ));

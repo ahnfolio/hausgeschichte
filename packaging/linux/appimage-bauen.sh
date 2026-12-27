@@ -25,7 +25,7 @@ chmod +x "$ARBEIT/appimagetool"
 
 BAUM="$ARBEIT/Hausgeschichte.AppDir"
 install -Dm755 "$HG_BINARY" "$BAUM/usr/bin/hausgeschichte"
-install -Dm644 crates/app/assets/fonts/OFL.txt "$BAUM/usr/share/doc/hausgeschichte/OFL-Schriften.txt"
+install -Dm644 crates/gestalt/assets/fonts/OFL.txt "$BAUM/usr/share/doc/hausgeschichte/OFL-Schriften.txt"
 install -Dm644 LICENSE "$BAUM/usr/share/doc/hausgeschichte/LICENSE"
 install -Dm644 packaging/FREMDLIZENZEN.txt "$BAUM/usr/share/doc/hausgeschichte/FREMDLIZENZEN.txt"
 install -Dm644 packaging/linux/hausgeschichte.desktop "$BAUM/usr/share/applications/io.github.joberndo.hausgeschichte.desktop"

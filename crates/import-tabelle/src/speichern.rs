@@ -32,12 +32,20 @@ pub fn speichern(
 ) -> kern::Result<Zaehler> {
     if quelle.titel.trim().is_empty() {
         return Err(Fehler::Ungueltig(
-            "Bitte der Quelle einen Titel geben.".into(),
+            tr!(
+                "Bitte der Quelle einen Titel geben.",
+                "Please give the source a title."
+            )
+            .into(),
         ));
     }
     if eintraege.is_empty() {
         return Err(Fehler::Ungueltig(
-            "Die Tabelle ergibt keine Einträge.".into(),
+            tr!(
+                "Die Tabelle ergibt keine Einträge.",
+                "The table does not contain any entries."
+            )
+            .into(),
         ));
     }
     let quelle = NeueQuelle {

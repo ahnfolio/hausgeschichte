@@ -1,4 +1,4 @@
-//! Einstellungen der Aktualisierung in `einstellungen.json` neben `zuletzt.json`.
+//! Einstellungen der App in `einstellungen.json` neben `zuletzt.json`.
 
 use std::io;
 use std::path::Path;
@@ -41,10 +41,22 @@ impl Default for Aktualisierung {
     }
 }
 
+/// Gewünschte Sprache der Oberfläche.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SprachWahl {
+    /// Deutsch, wenn der Rechner deutsch eingestellt ist, sonst Englisch.
+    #[default]
+    System,
+    Deutsch,
+    Englisch,
+}
+
 /// Inhalt der Datei. Was diese Fassung nicht kennt, bleibt beim Speichern erhalten.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Einstellungen {
+    pub sprache: SprachWahl,
     pub aktualisierung: Aktualisierung,
     #[serde(flatten)]
     pub weitere: serde_json::Map<String, serde_json::Value>,
@@ -99,6 +111,16 @@ mod tests {
                 .contains("spaetere_fassung")
         );
         assert_eq!(std::fs::read_dir(p.parent().unwrap()).unwrap().count(), 1);
+        // Eine Datei ohne das Feld (bis 0.6) folgt dem System.
+        assert_eq!(e.sprache, SprachWahl::System);
+        e.sprache = SprachWahl::Englisch;
+        speichern(&p, &e).unwrap();
+        assert!(
+            std::fs::read_to_string(&p)
+                .unwrap()
+                .contains("\"sprache\": \"englisch\"")
+        );
+        assert_eq!(laden(&p).unwrap(), e);
         std::fs::write(&p, "{kaputt").unwrap();
         assert!(laden(&p).is_err());
     }

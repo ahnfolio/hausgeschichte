@@ -23,7 +23,10 @@ pub fn erlaubt(zuletzt_datei: Option<&Path>, projekt: &Path) -> bool {
 
 /// Erlaubt oder verbietet es.
 pub fn setzen(zuletzt_datei: Option<&Path>, projekt: &Path, an: bool) -> Result<(), String> {
-    let datei = datei(zuletzt_datei.ok_or("Die Einstellungen lassen sich hier nicht speichern.")?);
+    let datei = datei(zuletzt_datei.ok_or(tr!(
+        "Die Einstellungen lassen sich hier nicht speichern.",
+        "The settings cannot be saved here."
+    ))?);
     let mut liste = zuletzt::laden(&datei);
     liste.retain(|p| !gleiche_datei(p, projekt));
     if an {
@@ -34,6 +37,10 @@ pub fn setzen(zuletzt_datei: Option<&Path>, projekt: &Path, an: bool) -> Result<
     if let Some(ordner) = datei.parent() {
         std::fs::create_dir_all(ordner).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&datei, json)
-        .map_err(|e| format!("Die Einstellung ließ sich nicht speichern: {e}"))
+    std::fs::write(&datei, json).map_err(|e| {
+        trf!(
+            "Die Einstellung ließ sich nicht speichern: {e}",
+            "The setting could not be saved: {e}"
+        )
+    })
 }
