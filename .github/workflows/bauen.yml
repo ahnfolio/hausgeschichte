@@ -21,7 +21,7 @@ jobs:
   macos:
     name: macOS (.dmg)
     if: contains(inputs.systeme, 'macos')
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 60
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
