@@ -38,7 +38,8 @@ jobs:
   bauen:
     name: Bauen
     needs: version
-    if: github.event_name == 'workflow_dispatch' || needs.version.outputs.neu == 'ja'
+    # `!cancelled()`: Außerhalb des öffentlichen Repositorys wird `version` übersprungen
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.version.outputs.neu == 'ja') }}
     uses: ./.github/workflows/bauen.yml
 
   veroeffentlichen:

@@ -640,3 +640,28 @@ fn karte_aus_einem_bild() {
     let liste = hg(&["karten", p]);
     assert!(text(&liste.stdout).contains("Uraufnahme"));
 }
+
+#[test]
+fn schreibender_befehl_meldet_umstellung_einmal() {
+    let dir = tempfile::tempdir().unwrap();
+    let projekt = dir.path().join("alt.hausgeschichte");
+    datei_mit_schema_3(&projekt);
+    let p = projekt.to_str().unwrap();
+    let meldung = "Der vorherige Stand liegt daneben als alt.vor-schema-7.hausgeschichte.";
+    let lesen = hg(&["personen", p]);
+    assert!(!text(&lesen.stderr).contains("umgestellt"));
+    let erstes = hg(&["reparieren", p]);
+    assert!(erstes.status.success(), "{}", text(&erstes.stderr));
+    assert!(
+        text(&erstes.stderr).contains(meldung),
+        "{}",
+        text(&erstes.stderr)
+    );
+    assert!(
+        !text(&erstes.stdout).contains("umgestellt"),
+        "nur auf stderr"
+    );
+    assert!(dir.path().join("alt.vor-schema-7.hausgeschichte").exists());
+    let zweites = hg(&["reparieren", p]);
+    assert!(!text(&zweites.stderr).contains("umgestellt"));
+}

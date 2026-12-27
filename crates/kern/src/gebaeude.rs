@@ -98,7 +98,7 @@ fn art_schluessel(bezeichnung: &str) -> String {
 }
 
 /// Ein Gebäude in der Fundstellen-Maske oder aus dem Tabellen-Import.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ErfasstesGebaeude {
     /// Bestehende Zeile beim Bearbeiten (die erste Schätzung).
     pub id: Option<i64>,
@@ -140,6 +140,8 @@ pub struct Schaetzung {
     /// Wortlaut des Werts in der Quelle.
     pub text: Option<String>,
     pub jahr: Option<i32>,
+    /// Von einer KI eingetragen und noch von keinem Menschen bestätigt.
+    pub ki_offen: bool,
 }
 
 /// Eine Quelle (Spalte) der Wertgeschichte.
@@ -216,6 +218,7 @@ pub fn wertgeschichte(h: &HausAnsicht) -> Wertgeschichte {
                     wert: g.wert_fl,
                     text: g.wert_text.clone(),
                     jahr: g.jahr,
+                    ki_offen: f.von_ki && f.status_pruefen,
                 };
                 let gruppen = &mut quellen[i].1;
                 // Neuschätzung: gleiche Bezeichnung direkt dahinter

@@ -19,6 +19,9 @@ struct Aufruf {
     befehl: Befehl,
 }
 
+/// Hinter Angaben einer KI, die noch niemand bestätigt hat.
+const KI_OFFEN: &str = " (KI, zu prüfen)";
+
 #[derive(Subcommand)]
 enum Befehl {
     /// Neue, leere Projektdatei anlegen
@@ -179,7 +182,7 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
         Befehl::Import {
             art: ImportArt::Brandkataster { datei, ods },
         } => {
-            let mut projekt = Projekt::oeffnen(&datei)?;
+            let mut projekt = oeffnen(&datei, true)?;
             let z = import_brandkataster::import::importieren(&mut projekt, &ods)?;
             for (titel, gesamt, pruefen) in &z.fundstellen_je_quelle {
                 println!("{titel}: {gesamt} Fundstellen, {pruefen} zu prüfen");
@@ -204,7 +207,7 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
                     zaehlung,
                 },
         } => {
-            let mut projekt = Projekt::oeffnen(&datei)?;
+            let mut projekt = oeffnen(&datei, true)?;
             let zaehlung = match zaehlung {
                 Some(n) => Some(projekt.zaehlung_anlegen(&n, None, None)?),
                 None => None,
@@ -287,7 +290,7 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
             jahr,
             herkunft,
         } => {
-            let mut projekt = Projekt::oeffnen(&datei)?;
+            let mut projekt = oeffnen(&datei, true)?;
             let z = projekt
                 .zaehlungen()?
                 .into_iter()
@@ -345,7 +348,7 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
             }
         }
         Befehl::Zuordnen { datei, alt, neu } => {
-            let mut projekt = Projekt::oeffnen(&datei)?;
+            let mut projekt = oeffnen(&datei, true)?;
             let finde = |name: &str| -> Result<i64> {
                 projekt
                     .zaehlungen()?
@@ -381,10 +384,13 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
             let zelle = |werte: &[kern::gebaeude::Schaetzung]| -> String {
                 werte
                     .iter()
-                    .map(|s| match (s.wert, &s.text) {
-                        (Some(w), _) => w.to_string(),
-                        (None, Some(t)) => format!("„{t}“"),
-                        (None, None) => "?".into(),
+                    .map(|s| {
+                        let ki = if s.ki_offen { " (KI)" } else { "" };
+                        match (s.wert, &s.text) {
+                            (Some(w), _) => format!("{w}{ki}"),
+                            (None, Some(t)) => format!("„{t}“{ki}"),
+                            (None, None) => format!("?{ki}"),
+                        }
                     })
                     .collect::<Vec<_>>()
                     .join(" → ")
@@ -460,6 +466,9 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
                         }
                         if let Some(j) = x.jahr {
                             s.push_str(&format!(" {j}"));
+                        }
+                        if x.ki_offen {
+                            s.push_str(KI_OFFEN);
                         }
                         s
                     })
@@ -578,7 +587,7 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
             }
         }
         Befehl::Reparieren { datei } => {
-            let mut projekt = Projekt::oeffnen(&datei)?;
+            let mut projekt = oeffnen(&datei, true)?;
             let r = projekt.reparieren()?;
             println!(
                 "{} Personen getrennt (über Zählungen unter derselben Hausnummer verbunden)",
@@ -618,8 +627,9 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
                         .filter(|o| **o != a.name)
                         .map(|o| format!("  als „{o}“"))
                         .unwrap_or_default();
+                    let ki = if n.ki_offen { KI_OFFEN } else { "" };
                     println!(
-                        "  {jahr:<11} {}, {}  {}{original}",
+                        "  {jahr:<11} {}, {}  {}{original}{ki}",
                         n.quelle, n.angabe, n.rolle
                     );
                 }
@@ -683,7 +693,11 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
 /// Befehle verändern die Datei nie, auch wenn eine ältere App sie gerade offen hat.
 fn oeffnen(datei: &Path, schreiben: bool) -> kern::Result<Projekt> {
     if schreiben {
-        Projekt::oeffnen(datei)
+        let projekt = Projekt::oeffnen(datei)?;
+        if let Some(text) = projekt.umstellung_meldung() {
+            eprintln!("{text}");
+        }
+        Ok(projekt)
     } else {
         Projekt::oeffnen_lesend(datei)
     }

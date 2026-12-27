@@ -258,6 +258,10 @@ impl App {
                 "ein Karten-Import"
             } else if !p.namen_entwurf.is_empty() {
                 "ein geänderter Name unter „Prüfen“"
+            } else if p.regel_entwurf != Default::default() {
+                "eine Zuordnungsregel"
+            } else if !p.zaehlung_name.trim().is_empty() {
+                "der Name einer neuen Zählung"
             } else {
                 return None;
             };

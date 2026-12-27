@@ -45,9 +45,18 @@ Von Hand geht es auch: Hausgeschichte schließen und die neue Datei genauso öff
 
 Ein erfundenes Dorf mit Quellen und Hausnummernplan liegt im Ordner [`beispiel`](https://github.com/ahnfolio/hausgeschichte/tree/main/beispiel). Dort steht auch, wie man es einliest.
 
+## Neu in 0.6
+
+- **KI darf eintragen, wenn du es erlaubst:** Ein verbundenes KI-Programm kann Quellen und Fundstellen eintragen. Eingeschaltet wird das je Projekt unter **Prüfen › Von KI › KI darf hier eintragen**; von Haus aus ist es aus.
+- **Du prüfst, was die KI einträgt:** Alles von ihr ist als „KI, zu prüfen“ gekennzeichnet, bis du es bestätigst. Einen ganzen Durchgang kannst du auf einmal zurücknehmen. Vorhandenes ändern, zusammenführen oder löschen kann die KI nur vorschlagen.
+- **Änderungen von außen:** Ändert ein anderes Programm die geöffnete Projektdatei, zeigt Hausgeschichte den neuen Stand von selbst.
+- **Automatische Aktualisierung:** wartet auch auf angefangene Zuordnungsregeln und Zählungen, und unter Linux wird nur noch die eigene AppImage-Datei ersetzt.
+
+**Projektdateien werden beim ersten Öffnen umgestellt.** Eine Kopie der alten Datei bleibt daneben liegen. Hausgeschichte 0.5 und älter kann die umgestellte Datei nicht mehr öffnen. Wer auch [Lesepult](https://github.com/ahnfolio/lesepult) benutzt, bringt es zuerst auf 0.5.0 oder neuer: Ältere Fassungen lesen eine Projektdatei nicht mehr, in die eine KI eingetragen hat.
+
 ## Neu in 0.5
 
-- **KI-Hilfe, wenn man möchte:** Ein KI-Programm, das MCP unterstützt (zum Beispiel Claude Desktop), kann in deinen Projekten nachlesen und Fragen mit Beleg beantworten: „Wer besaß Haus 102 nach 1825, und woher wissen wir das?“ Es kann nur lesen, nichts ändern. Von Haus aus ist nichts verbunden, und was die KI liest, geht an ihren Anbieter. So geht es: [KI anbinden](https://github.com/ahnfolio/hausgeschichte#ki-anbinden-optional).
+- **KI-Hilfe, wenn man möchte:** Ein KI-Programm, das MCP unterstützt (zum Beispiel Claude Desktop), kann in deinen Projekten nachlesen und Fragen mit Beleg beantworten: „Wer besaß Haus 102 nach 1825, und woher wissen wir das?“ In 0.5 kann es nur lesen, nichts ändern. Von Haus aus ist nichts verbunden, und was die KI liest, geht an ihren Anbieter. So geht es: [KI anbinden](https://github.com/ahnfolio/hausgeschichte#ki-anbinden-optional).
 - **Windows:** Ein verbundenes KI-Programm muss für eine neue Fassung nicht beendet werden.
 
 An den Projektdateien ändert sich gegenüber 0.4 nichts.

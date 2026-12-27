@@ -106,6 +106,8 @@ pub struct PersonNennung {
     pub quelle_zeitraum: Option<(i32, i32)>,
     pub name_original: Option<String>,
     pub beruf: Option<String>,
+    /// Von einer KI eingetragen und noch von keinem Menschen bestätigt.
+    pub ki_offen: bool,
 }
 
 /// Die Nennungen einer Person in einem Haus (oder ohne Haus).
@@ -778,7 +780,8 @@ impl Projekt {
         let mut haeuser: Vec<NennungenImHaus> = Vec::new();
         let mut stmt = self.conn.prepare(
             "SELECT e.id, c.id, s.id, coalesce(s.signatur, s.titel), c.angabe, e.typ, e.jahr, \
-             s.von, s.bis, e.name_original, e.beruf, h.id, h.zaehlung_id, z.name, h.hausnummer \
+             s.von, s.bis, e.name_original, e.beruf, h.id, h.zaehlung_id, z.name, h.hausnummer, \
+             c.durchgang_id IS NOT NULL AND c.status = 'pruefen' \
              FROM events e JOIN event_citations ec ON ec.event_id = e.id \
              JOIN citations c ON c.id = ec.citation_id JOIN sources s ON s.id = c.source_id \
              LEFT JOIN houses h ON h.id = e.haus_id LEFT JOIN zaehlungen z ON z.id = h.zaehlung_id \
@@ -808,6 +811,7 @@ impl Projekt {
                 quelle_zeitraum: von.or(bis).zip(bis.or(von)),
                 name_original: z.get(9)?,
                 beruf: z.get(10)?,
+                ki_offen: z.get(15)?,
             };
             if let Some(b) = &n.beruf
                 && !berufe.contains(b)

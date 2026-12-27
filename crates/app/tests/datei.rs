@@ -201,3 +201,39 @@ fn import_aus_der_datei_ansicht_zeigt_danach_die_haeuser() {
     assert!(!a.meldung.clone().unwrap().fehler);
     assert!(!a.projekt().unwrap().haeuser.is_empty());
 }
+
+/// Projektdatei, wie sie Version 0.3.0 schreibt (Schema 5).
+fn datei_mit_schema_5(pfad: &std::path::Path) {
+    let conn = rusqlite::Connection::open(pfad).unwrap();
+    for sql in [
+        include_str!("../../kern/src/schema/0001_grundmodell.sql"),
+        include_str!("../../kern/src/schema/0002_zaehlungen.sql"),
+        include_str!("../../kern/src/schema/0003_personen_verschieden.sql"),
+        include_str!("../../kern/src/schema/0004_karten.sql"),
+        include_str!("../../kern/src/schema/0005_regeln.sql"),
+    ] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.pragma_update(None, "user_version", 5).unwrap();
+}
+
+#[test]
+fn umstellung_wird_einmal_gemeldet() {
+    let dir = tempfile::tempdir().unwrap();
+    let pfad = dir.path().join("Zellingen.hausgeschichte");
+    datei_mit_schema_5(&pfad);
+    let mut a = app(&dir);
+    let _ = a.update(Message::OeffnenGewaehlt(Some(pfad.clone())));
+    assert!(a.projekt().is_some());
+    let m = a.meldung.clone().expect("Meldung");
+    assert!(!m.fehler);
+    assert_eq!(
+        m.text,
+        "Projektdatei umgestellt. Der vorherige Stand liegt daneben als \
+         Zellingen.vor-schema-7.hausgeschichte."
+    );
+    let mut a = app(&dir);
+    let _ = a.update(Message::OeffnenGewaehlt(Some(pfad)));
+    assert!(a.projekt().is_some());
+    assert!(a.meldung.is_none());
+}

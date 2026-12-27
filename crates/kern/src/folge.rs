@@ -28,6 +28,8 @@ pub struct Beleg {
     /// Hausnummer einer anderen Zählung, etwa „Nr. 179 ½ (Zählung 1796)“.
     pub als: Option<String>,
     pub name_original: Option<String>,
+    /// Von einer KI eingetragen und noch von keinem Menschen bestätigt.
+    pub ki_offen: bool,
 }
 
 /// Ein Eintrag der fortlaufenden Besitzerfolge.
@@ -238,6 +240,7 @@ impl HausAnsicht {
                         jahr: n.jahr,
                         als: q.als.clone(),
                         name_original: n.name_original.clone(),
+                        ki_offen: f.von_ki && f.status_pruefen,
                     });
                     kn.positionen.push(pos);
                     pos += 1;

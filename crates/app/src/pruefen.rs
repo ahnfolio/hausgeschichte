@@ -40,6 +40,7 @@ pub fn update(app: &mut App, m: Message) {
     match m {
         Message::PruefenQuelle(q) => {
             p.pruef_quelle = q;
+            p.pruef_durchgang = None;
             p.pruef_pos = 0;
         }
         Message::PruefenGehe(i) => p.pruef_pos = i,
@@ -115,13 +116,30 @@ pub fn update(app: &mut App, m: Message) {
 /// Filter der Prüfliste nach Quelle („Alle“ und je Quelle mit offenen Fundstellen).
 pub fn quellen_filter(p: &ProjektTab) -> Element<'_, Message> {
     let alle = p.quellen.iter().map(|q| q.pruefen).sum::<u64>();
+    let durchgang = p
+        .pruef_durchgang
+        .filter(|_| p.pruef_art == crate::app::PruefArt::Fundstellen);
     let mut filter = row![
         button(text(format!("Alle {alle}")).size(13).font(stil::SANS))
             .padding([4, 10])
-            .style(stil::filter(p.pruef_quelle.is_none()))
+            .style(stil::filter(
+                p.pruef_quelle.is_none() && durchgang.is_none()
+            ))
             .on_press(Message::PruefenQuelle(None))
     ]
     .spacing(6);
+    if let Some(d) = durchgang {
+        filter = filter.push(
+            button(
+                text(format!("KI, Durchgang {d}: {}", p.pruef_liste.len()))
+                    .size(13)
+                    .font(stil::SANS),
+            )
+            .padding([4, 10])
+            .style(stil::filter(true))
+            .on_press(Message::KiDurchgangPruefen(d)),
+        );
+    }
     for q in p.quellen.iter().filter(|q| q.pruefen > 0) {
         let name = q.signatur.clone().unwrap_or_else(|| q.titel.clone());
         filter = filter.push(
@@ -420,6 +438,7 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
         crate::app::PruefArt::Arten => return crate::pruefarten::ansicht(p),
         crate::app::PruefArt::Personen => return crate::personen::ansicht(p),
         crate::app::PruefArt::Regeln => return crate::regeln::ansicht(p),
+        crate::app::PruefArt::Ki => return crate::ki::ansicht(p),
         crate::app::PruefArt::Fundstellen => {}
     }
     let Some(f) = &p.pruef_aktuell else {
@@ -448,7 +467,12 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                 p.pruef_pos + 1,
                 p.pruef_liste.len()
             )),
-            halbfett(format!("{}, {}", f.quelle_titel, f.angabe), 22),
+            row![
+                halbfett(format!("{}, {}", f.quelle_titel, f.angabe), 22),
+                f.von_ki.then(|| crate::ki::marke(true)),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
             text(format!(
                 "{}{}. Der Punkt am Rand markiert Zeilen mit offenem Prüfgrund.",
                 f.haus

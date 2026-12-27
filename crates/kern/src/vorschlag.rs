@@ -1,0 +1,774 @@
+//! Vorschläge einer KI zu Vorhandenem: zusammenführen, bestätigen, ändern, löschen. Entschieden
+//! wird in der App; ein Vorschlag gilt nur, solange sein Gegenstand unverändert ist.
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+use crate::bearbeiten::quelle_aendern_in;
+use crate::durchgang::{durchgang_offen, lesbar_ab_setzen, stand_fundstelle, stand_quelle};
+use crate::erfassen::{aufraeumen, loeschen_in, speichern_in};
+use crate::personen::personen_zusammenfuehren_in;
+use crate::{Erfassung, Fehler, NeueQuelle, Projekt, Result, Schreiber};
+
+/// So viele Nennungen je Person stehen bei einem Vorschlag zum Zusammenführen.
+const BELEGE: usize = 6;
+
+/// Feld, bisher, neu.
+pub type Zeile = (String, String, String);
+
+/// Worum es geht und was danach gelten soll.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum VorschlagInhalt {
+    /// Dauerhafte Kennungen; die erste Person bleibt.
+    Zusammenfuehren {
+        personen: Vec<String>,
+    },
+    /// Vorgeschlagene Zuordnung zweier Häuser bestätigen oder ablehnen.
+    Zuordnung {
+        zuordnung: i64,
+        bestaetigen: bool,
+    },
+    FundstelleAendern {
+        fundstelle: i64,
+        neu: Box<Erfassung>,
+    },
+    FundstelleLoeschen {
+        fundstelle: i64,
+    },
+    QuelleAendern {
+        quelle: i64,
+        neu: NeueQuelle,
+    },
+}
+
+/// Ein offener Vorschlag, wie die App ihn zeigt.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Vorschlag {
+    pub id: i64,
+    pub durchgang: i64,
+    pub programm: String,
+    pub inhalt: VorschlagInhalt,
+    pub grund: String,
+    pub titel: String,
+    /// Was sich ändert: Feld, bisher, neu. Beim Zusammenführen je Person: Name, leer, Nennungen.
+    pub zeilen: Vec<Zeile>,
+    /// Warum er sich nicht mehr annehmen lässt.
+    pub hindernis: Option<String>,
+}
+
+fn person_id(conn: &Connection, kennung: &str) -> Result<Option<i64>> {
+    // nur die lebende Person: Eine zusammengeführte ist nicht mehr die, um die es ging
+    Ok(conn
+        .query_row(
+            "SELECT id FROM persons WHERE kennung = ?1",
+            [kennung],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+fn person_text(conn: &Connection, id: i64) -> Result<String> {
+    Ok(conn.query_row(
+        "SELECT trim(vorname || ' ' || nachname) || coalesce((SELECT ' (Haus ' || \
+         group_concat(DISTINCT h.hausnummer) || ')' FROM events e JOIN houses h ON h.id = e.haus_id \
+         WHERE e.person_id = p.id), '') FROM persons p WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Stand des Gegenstands; `None`, wenn es ihn nicht mehr gibt.
+fn stand(conn: &Connection, v: &VorschlagInhalt) -> Result<Option<String>> {
+    match v {
+        VorschlagInhalt::Zusammenfuehren { personen } => {
+            let mut namen = Vec::new();
+            for k in personen {
+                let name: Option<String> = conn
+                    .query_row(
+                        "SELECT vorname || ' ' || nachname FROM persons WHERE kennung = ?1",
+                        [k],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let Some(name) = name else { return Ok(None) };
+                namen.push(name);
+            }
+            Ok(Some(namen.join("; ")))
+        }
+        VorschlagInhalt::Zuordnung { zuordnung, .. } => Ok(conn
+            .query_row(
+                "SELECT haus_id || ' ' || ziel_id || ' ' || status FROM haus_zuordnungen WHERE id = ?1",
+                [zuordnung],
+                |r| r.get(0),
+            )
+            .optional()?),
+        VorschlagInhalt::FundstelleAendern { fundstelle, .. }
+        | VorschlagInhalt::FundstelleLoeschen { fundstelle } => stand_fundstelle(conn, *fundstelle),
+        VorschlagInhalt::QuelleAendern { quelle, .. } => stand_quelle(conn, *quelle),
+    }
+}
+
+fn hindernis(conn: &Connection, v: &VorschlagInhalt, vorher: &str) -> Result<Option<String>> {
+    match stand(conn, v)? {
+        None => return Ok(Some("Das gibt es inzwischen nicht mehr.".into())),
+        Some(s) if s != vorher => {
+            return Ok(Some("Das wurde inzwischen geändert.".into()));
+        }
+        Some(_) => {}
+    }
+    if let VorschlagInhalt::Zusammenfuehren { personen } = v {
+        let liste = serde_json::to_string(personen).unwrap_or_default();
+        let verschieden: bool = conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM personen_verschieden v \
+             JOIN persons a ON a.id = v.a JOIN persons b ON b.id = v.b \
+             WHERE a.kennung IN (SELECT value FROM json_each(?1)) \
+             AND b.kennung IN (SELECT value FROM json_each(?1)))",
+            [liste],
+            |r| r.get(0),
+        )?;
+        if verschieden {
+            return Ok(Some("Diese Personen sind als verschieden markiert.".into()));
+        }
+    }
+    Ok(None)
+}
+
+fn ausfuehren(s: &Schreiber, v: &VorschlagInhalt) -> Result<()> {
+    match v {
+        VorschlagInhalt::Zusammenfuehren { personen } => {
+            let mut ids = Vec::new();
+            for k in personen {
+                ids.extend(person_id(&s.tx, k)?);
+            }
+            let (erste, andere) = ids
+                .split_first()
+                .ok_or_else(|| Fehler::Ungueltig("Es braucht zwei Personen.".into()))?;
+            personen_zusammenfuehren_in(s, *erste, andere)?;
+        }
+        VorschlagInhalt::Zuordnung {
+            zuordnung,
+            bestaetigen,
+        } => {
+            let status = if *bestaetigen { "sicher" } else { "abgelehnt" };
+            s.tx.execute(
+                "UPDATE haus_zuordnungen SET status = ?1 WHERE id = ?2",
+                params![status, zuordnung],
+            )?;
+        }
+        VorschlagInhalt::FundstelleAendern { fundstelle, neu } => {
+            speichern_in(s, Some(*fundstelle), neu, None)?;
+            aufraeumen(s)?;
+        }
+        VorschlagInhalt::FundstelleLoeschen { fundstelle } => {
+            loeschen_in(s, *fundstelle)?;
+            aufraeumen(s)?;
+            lesbar_ab_setzen(s)?;
+        }
+        VorschlagInhalt::QuelleAendern { quelle, neu } => quelle_aendern_in(&s.tx, *quelle, neu)?,
+    }
+    Ok(())
+}
+
+/// Geht es um dasselbe? Beim Zusammenführen genügt ein gemeinsames Paar.
+fn gleich(a: &VorschlagInhalt, b: &VorschlagInhalt) -> bool {
+    match (a, b) {
+        (
+            VorschlagInhalt::Zusammenfuehren { personen: a },
+            VorschlagInhalt::Zusammenfuehren { personen: b },
+        ) => a.iter().filter(|k| b.contains(k)).count() > 1,
+        _ => a == b,
+    }
+}
+
+fn nennungen_text(e: &Erfassung) -> String {
+    let zeile = |n: &crate::ErfassteNennung| {
+        let mut t = format!("{} {}", n.vorname.trim(), n.nachname.trim())
+            .trim()
+            .to_string();
+        for x in [&n.zusatz, &n.beruf] {
+            if !x.trim().is_empty() {
+                t.push_str(&format!(", {}", x.trim()));
+            }
+        }
+        if let Some(j) = n.jahr {
+            t.push_str(&format!(", {j}"));
+        }
+        let folge = match n.folge {
+            Some(crate::Folge::Gemeinsam) => ", gemeinsam mit voriger",
+            Some(crate::Folge::Nachfolger) => ", Nachfolger",
+            None => "",
+        };
+        format!("{}: {t}{folge}", n.rolle.trim())
+    };
+    e.nennungen.iter().map(zeile).collect::<Vec<_>>().join("\n")
+}
+
+impl Projekt {
+    /// Legt einen Vorschlag an und gibt seine Nummer zurück. Er wird probeweise ausgeführt:
+    /// Was sich nicht annehmen ließe, wird gar nicht erst vorgeschlagen.
+    pub fn vorschlagen(
+        &mut self,
+        durchgang: i64,
+        inhalt: &VorschlagInhalt,
+        grund: &str,
+    ) -> Result<i64> {
+        let ungueltig = |t: &str| Err(Fehler::Ungueltig(t.into()));
+        let grund = grund.trim();
+        if grund.is_empty() {
+            return ungueltig("Ein Vorschlag braucht eine Begründung.");
+        }
+        durchgang_offen(&self.conn, durchgang)?;
+        let Some(vorher) = stand(&self.conn, inhalt)? else {
+            return ungueltig("Das, worum es geht, gibt es nicht.");
+        };
+        if let Some(h) = hindernis(&self.conn, inhalt, &vorher)? {
+            return ungueltig(&h);
+        }
+        match inhalt {
+            VorschlagInhalt::FundstelleAendern { fundstelle, neu } => {
+                let da = self.erfassung_von(*fundstelle)?.unwrap_or_default();
+                let fremd = neu.nennungen.iter().any(|n| {
+                    n.ereignis.is_some() && !da.nennungen.iter().any(|d| d.ereignis == n.ereignis)
+                });
+                if fremd {
+                    return ungueltig("Eine der Nennungen gehört nicht zu dieser Fundstelle.");
+                }
+                // Neu angelegt verlöre eine bestehende Nennung still ihr Datum und ihre Notizen
+                let dazu = neu.nennungen.iter().any(|n| n.ereignis.is_none());
+                let weg: Vec<String> = da
+                    .nennungen
+                    .iter()
+                    .filter(|d| !neu.nennungen.iter().any(|n| n.ereignis == d.ereignis))
+                    .map(|d| {
+                        let nr = d.ereignis.map(|e| e.to_string()).unwrap_or_default();
+                        format!("{nr} ({} {})", d.vorname, d.nachname)
+                    })
+                    .collect();
+                if dazu && !weg.is_empty() {
+                    return ungueltig(&format!(
+                        "Bei Personen, die schon dastehen, gehört die Nummer ihrer Nennung dazu \
+                         („nennung“). Es fehlt: {}. Soll eine wegfallen und eine andere \
+                         dazukommen, bitte nacheinander vorschlagen.",
+                        weg.join(", ")
+                    ));
+                }
+            }
+            VorschlagInhalt::Zusammenfuehren { personen } => {
+                let mut einzeln = personen.clone();
+                einzeln.sort();
+                einzeln.dedup();
+                if einzeln.len() < 2 || einzeln.len() != personen.len() {
+                    return ungueltig("Zum Zusammenführen braucht es verschiedene Personen.");
+                }
+            }
+            _ => {}
+        }
+        let bisher: Vec<(i64, String, String, String)> = self
+            .conn
+            .prepare(
+                "SELECT id, inhalt, status, vorher FROM vorschlaege \
+                 WHERE status IN ('offen', 'abgelehnt')",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        // offene zum selben Gegenstand, die sich nicht mehr annehmen lassen: Der neue ersetzt sie
+        let mut veraltet = Vec::new();
+        for (id, alt, status, damals) in bisher {
+            let Ok(alt) = serde_json::from_str::<VorschlagInhalt>(&alt) else {
+                continue;
+            };
+            if !gleich(&alt, inhalt) {
+                continue;
+            }
+            if status != "offen" {
+                return ungueltig("Dieser Vorschlag wurde schon abgelehnt.");
+            }
+            if hindernis(&self.conn, &alt, &damals)?.is_none() {
+                return ungueltig("Dieser Vorschlag liegt schon vor.");
+            }
+            veraltet.push(id);
+        }
+        {
+            let probe = Schreiber {
+                tx: self
+                    .conn
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?,
+            };
+            ausfuehren(&probe, inhalt)?;
+            if stand(&probe.tx, inhalt)?.is_some_and(|s| s == vorher) {
+                return ungueltig("Der Vorschlag ändert nichts.");
+            }
+            // ohne `commit` bleibt nichts davon
+        }
+        let json = serde_json::to_string(inhalt)
+            .map_err(|e| Fehler::Ungueltig(format!("Vorschlag nicht speicherbar: {e}")))?;
+        self.transaktion(|s| {
+            durchgang_offen(&s.tx, durchgang)?;
+            for id in veraltet {
+                s.tx.execute("DELETE FROM vorschlaege WHERE id = ?1", [id])?;
+            }
+            s.tx.execute(
+                "INSERT INTO vorschlaege (durchgang_id, inhalt, vorher, grund) VALUES (?1, ?2, ?3, ?4)",
+                params![durchgang, json, vorher, grund],
+            )?;
+            Ok(s.tx.last_insert_rowid())
+        })
+    }
+
+    /// Die offenen Vorschläge, der älteste zuerst.
+    pub fn vorschlaege(&self) -> Result<Vec<Vorschlag>> {
+        let roh: Vec<(i64, i64, String, String, String, String)> = self
+            .conn
+            .prepare(
+                "SELECT v.id, v.durchgang_id, d.programm, v.inhalt, v.vorher, v.grund \
+                 FROM vorschlaege v JOIN durchgaenge d ON d.id = v.durchgang_id \
+                 WHERE v.status = 'offen' ORDER BY v.id",
+            )?
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut aus = Vec::new();
+        for (id, durchgang, programm, inhalt, vorher, grund) in roh {
+            // aus einer neueren Fassung: hier nicht zu verstehen
+            let Ok(inhalt) = serde_json::from_str::<VorschlagInhalt>(&inhalt) else {
+                continue;
+            };
+            let (titel, zeilen) = self.beschreiben(&inhalt)?;
+            aus.push(Vorschlag {
+                id,
+                durchgang,
+                programm,
+                hindernis: hindernis(&self.conn, &inhalt, &vorher)?,
+                inhalt,
+                grund,
+                titel,
+                zeilen,
+            });
+        }
+        Ok(aus)
+    }
+
+    fn beschreiben(&self, v: &VorschlagInhalt) -> Result<(String, Vec<Zeile>)> {
+        let wo = |id: i64| -> Result<String> {
+            Ok(match self.fundstelle(id)? {
+                Some(f) => {
+                    let haus = f.haus.map(|h| format!(", Haus {h}")).unwrap_or_default();
+                    format!("{}, {}{haus}", f.quelle_titel, f.angabe)
+                }
+                None => "gelöschte Fundstelle".into(),
+            })
+        };
+        let anders = |paare: Vec<(&str, String, String)>| {
+            paare
+                .into_iter()
+                .map(|(f, a, b)| (f.to_string(), a.trim().to_string(), b.trim().to_string()))
+                .filter(|(_, a, b)| a != b)
+                .collect()
+        };
+        Ok(match v {
+            VorschlagInhalt::Zusammenfuehren { personen } => {
+                let mut namen = Vec::new();
+                let mut zeilen = Vec::new();
+                for k in personen {
+                    let Some(id) = person_id(&self.conn, k)? else {
+                        namen.push("eine Person, die es nicht mehr gibt".into());
+                        continue;
+                    };
+                    let name = person_text(&self.conn, id)?;
+                    let nennungen: Vec<String> = self
+                        .person_ansicht(id)?
+                        .into_iter()
+                        .flat_map(|a| a.haeuser)
+                        .flat_map(|h| h.nennungen)
+                        .map(|n| {
+                            let jahr = n.jahr.map(|j| format!(" {j}")).unwrap_or_default();
+                            let ki = if n.ki_offen { " (KI, zu prüfen)" } else { "" };
+                            format!("{}, {}: {}{jahr}{ki}", n.quelle, n.angabe, n.rolle)
+                        })
+                        .collect();
+                    let mut text = nennungen
+                        .iter()
+                        .take(BELEGE)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if nennungen.len() > BELEGE {
+                        text.push_str(&format!("\nund {} weitere", nennungen.len() - BELEGE));
+                    }
+                    zeilen.push((name.clone(), String::new(), text));
+                    namen.push(name);
+                }
+                (format!("Zusammenführen: {}", namen.join(" und ")), zeilen)
+            }
+            VorschlagInhalt::Zuordnung {
+                zuordnung,
+                bestaetigen,
+            } => {
+                let haeuser: Option<String> = self
+                    .conn
+                    .query_row(
+                        "SELECT 'Nr. ' || a.hausnummer || ' (' || za.name || ') und Nr. ' || \
+                         b.hausnummer || ' (' || zb.name || ')' FROM haus_zuordnungen z \
+                         JOIN houses a ON a.id = z.haus_id JOIN zaehlungen za ON za.id = a.zaehlung_id \
+                         JOIN houses b ON b.id = z.ziel_id JOIN zaehlungen zb ON zb.id = b.zaehlung_id \
+                         WHERE z.id = ?1",
+                        [zuordnung],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let haeuser = haeuser.unwrap_or_else(|| "gelöschte Zuordnung".into());
+                let titel = if *bestaetigen {
+                    format!("Dasselbe Haus: {haeuser}")
+                } else {
+                    format!("Nicht dasselbe Haus: {haeuser}")
+                };
+                (titel, Vec::new())
+            }
+            VorschlagInhalt::FundstelleLoeschen { fundstelle } => (
+                format!("Fundstelle löschen: {}", wo(*fundstelle)?),
+                Vec::new(),
+            ),
+            VorschlagInhalt::FundstelleAendern { fundstelle, neu } => {
+                let a = self.erfassung_von(*fundstelle)?.unwrap_or_default();
+                let titel_von = |id: i64| -> Result<String> {
+                    Ok(self
+                        .quellen_info()?
+                        .into_iter()
+                        .find(|q| q.id == id)
+                        .map(|q| q.titel)
+                        .unwrap_or_default())
+                };
+                (
+                    format!("Fundstelle ändern: {}", wo(*fundstelle)?),
+                    anders(vec![
+                        ("Quelle", titel_von(a.quelle)?, titel_von(neu.quelle)?),
+                        ("Angabe", a.angabe.clone(), neu.angabe.clone()),
+                        ("Haus", a.haus.clone(), neu.haus.clone()),
+                        ("Wortlaut", a.originaltext.clone(), neu.originaltext.clone()),
+                        ("Bemerkung", a.bemerkung.clone(), neu.bemerkung.clone()),
+                        ("Personen", nennungen_text(&a), nennungen_text(neu)),
+                    ]),
+                )
+            }
+            VorschlagInhalt::QuelleAendern { quelle, neu } => {
+                let q = self.quellen_info()?.into_iter().find(|q| q.id == *quelle);
+                let Some(q) = q else {
+                    return Ok(("Quelle ändern: gelöschte Quelle".into(), Vec::new()));
+                };
+                let t = |x: &Option<String>| x.clone().unwrap_or_default();
+                let j = |x: Option<i32>| x.map(|j| j.to_string()).unwrap_or_default();
+                (
+                    format!("Quelle ändern: {}", q.titel),
+                    anders(vec![
+                        ("Titel", q.titel.clone(), neu.titel.clone()),
+                        ("Art", t(&q.typ), t(&neu.typ)),
+                        ("Signatur", t(&q.signatur), t(&neu.signatur)),
+                        ("Archiv", t(&q.archiv), t(&neu.archiv)),
+                        ("Von", j(q.von), j(neu.von)),
+                        ("Bis", j(q.bis), j(neu.bis)),
+                        ("Bearbeitung", t(&q.bearbeitung), t(&neu.bearbeitung)),
+                    ]),
+                )
+            }
+        })
+    }
+
+    /// Führt den Vorschlag aus, wenn er noch zum heutigen Stand passt.
+    pub fn vorschlag_annehmen(&mut self, id: i64) -> Result<()> {
+        self.transaktion(|s| {
+            let da: Option<(String, String)> =
+                s.tx.query_row(
+                    "SELECT inhalt, vorher FROM vorschlaege WHERE id = ?1 AND status = 'offen'",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let Some((inhalt, vorher)) = da else {
+                return Err(Fehler::Ungueltig(
+                    "Dieser Vorschlag ist nicht mehr offen.".into(),
+                ));
+            };
+            let inhalt: VorschlagInhalt = serde_json::from_str(&inhalt)
+                .map_err(|e| Fehler::Ungueltig(format!("Vorschlag nicht lesbar: {e}")))?;
+            if let Some(h) = hindernis(&s.tx, &inhalt, &vorher)? {
+                return Err(Fehler::Ungueltig(h));
+            }
+            ausfuehren(s, &inhalt)?;
+            s.tx.execute(
+                "UPDATE vorschlaege SET status = 'angenommen' WHERE id = ?1",
+                [id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Lehnt den Vorschlag ab; dasselbe kann nicht noch einmal vorgeschlagen werden. Einer, der
+    /// sich ohnehin nicht mehr annehmen lässt, wird nur entfernt: Das ist kein Nein in der Sache.
+    pub fn vorschlag_ablehnen(&mut self, id: i64) -> Result<()> {
+        self.transaktion(|s| {
+            let da: Option<(String, String)> =
+                s.tx.query_row(
+                    "SELECT inhalt, vorher FROM vorschlaege WHERE id = ?1 AND status = 'offen'",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let Some((inhalt, vorher)) = da else {
+                return Ok(());
+            };
+            let veraltet = match serde_json::from_str::<VorschlagInhalt>(&inhalt) {
+                Ok(v) => hindernis(&s.tx, &v, &vorher)?.is_some(),
+                Err(_) => false,
+            };
+            s.tx.execute(
+                if veraltet {
+                    "DELETE FROM vorschlaege WHERE id = ?1"
+                } else {
+                    "UPDATE vorschlaege SET status = 'abgelehnt' WHERE id = ?1"
+                },
+                [id],
+            )?;
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ansicht::tests::{Beispiel, beispiel};
+    use crate::durchgang::tests::fund;
+
+    fn mit_durchgang() -> (Beispiel, i64) {
+        let mut b = beispiel();
+        let d = b.projekt.durchgang_beginnen("Claude", "x").unwrap();
+        (b, d)
+    }
+
+    /// Zwei Personen mit Kennung aus Haus 102 und einem neuen Haus.
+    fn paar(b: &mut Beispiel) -> (i64, i64, VorschlagInhalt) {
+        let e = fund(b.b1.0, "S. 9", "88", "Georg", "Weber").erfassung;
+        let f = b.projekt.fundstelle_speichern(None, &e).unwrap();
+        let zweite = b.projekt.fundstelle(f).unwrap().unwrap().nennungen[0].person_id;
+        let erste = b.projekt.haus_ansicht("102").unwrap().unwrap().quellen[0].fundstellen[0]
+            .nennungen[0]
+            .person_id;
+        let k = |id| b.projekt.kennung_der_person(id).unwrap().unwrap();
+        let v = VorschlagInhalt::Zusammenfuehren {
+            personen: vec![k(erste), k(zweite)],
+        };
+        (erste, zweite, v)
+    }
+
+    #[test]
+    fn zusammenfuehren_annehmen() {
+        let (mut b, d) = mit_durchgang();
+        let (erste, zweite, v) = paar(&mut b);
+        assert!(
+            b.projekt.vorschlagen(d, &v, " ").is_err(),
+            "ohne Begründung"
+        );
+        let id = b.projekt.vorschlagen(d, &v, "Umzug").unwrap();
+        assert!(
+            b.projekt.person_ansicht(zweite).unwrap().is_some(),
+            "nur vorgeschlagen"
+        );
+        assert!(b.projekt.vorschlagen(d, &v, "Umzug").is_err(), "doppelt");
+        let l = b.projekt.vorschlaege().unwrap();
+        assert_eq!(l.len(), 1);
+        assert_eq!(
+            l[0].titel,
+            "Zusammenführen: Georg Weber (Haus 102) und Georg Weber (Haus 88)"
+        );
+        assert_eq!(l[0].hindernis, None);
+        b.projekt.vorschlag_annehmen(id).unwrap();
+        assert!(b.projekt.person_ansicht(zweite).unwrap().is_none());
+        assert!(b.projekt.person_ansicht(erste).unwrap().is_some());
+        assert!(b.projekt.vorschlaege().unwrap().is_empty());
+        assert!(b.projekt.vorschlag_annehmen(id).is_err());
+    }
+
+    #[test]
+    fn abgelehntes_und_verschiedenes_kommt_nicht_wieder() {
+        let (mut b, d) = mit_durchgang();
+        let (erste, zweite, v) = paar(&mut b);
+        let id = b.projekt.vorschlagen(d, &v, "Umzug").unwrap();
+        b.projekt.vorschlag_ablehnen(id).unwrap();
+        let VorschlagInhalt::Zusammenfuehren { personen } = &v else {
+            unreachable!()
+        };
+        let umgekehrt = VorschlagInhalt::Zusammenfuehren {
+            personen: personen.iter().rev().cloned().collect(),
+        };
+        let f = b.projekt.vorschlagen(d, &umgekehrt, "doch").unwrap_err();
+        assert!(f.to_string().contains("abgelehnt"), "{f}");
+
+        let (mut b, d) = mit_durchgang();
+        let (a, z, v) = paar(&mut b);
+        assert_eq!((a, z), (erste, zweite));
+        let id = b.projekt.vorschlagen(d, &v, "Umzug").unwrap();
+        b.projekt.als_verschieden(&[a, z]).unwrap();
+        assert!(b.projekt.vorschlaege().unwrap()[0].hindernis.is_some());
+        assert!(b.projekt.vorschlag_annehmen(id).is_err());
+        assert!(b.projekt.vorschlagen(d, &v, "Umzug").is_err());
+    }
+
+    #[test]
+    fn veraltetes_laesst_sich_nicht_annehmen() {
+        // Person inzwischen in einer anderen aufgegangen
+        let (mut b, d) = mit_durchgang();
+        let (erste, zweite, v) = paar(&mut b);
+        let id = b.projekt.vorschlagen(d, &v, "Umzug").unwrap();
+        b.projekt
+            .personen_zusammenfuehren(erste, &[zweite])
+            .unwrap();
+        let f = b.projekt.vorschlag_annehmen(id).unwrap_err();
+        assert!(f.to_string().contains("nicht mehr"), "{f}");
+
+        // Fundstelle geändert, dann gelöscht
+        let fs = b.projekt.pruef_ids(None).unwrap()[0];
+        let mut neu = b.projekt.erfassung_von(fs).unwrap().unwrap();
+        let alt = neu.clone();
+        neu.bemerkung = "Vorschlag".into();
+        let v = VorschlagInhalt::FundstelleAendern {
+            fundstelle: fs,
+            neu: Box::new(neu),
+        };
+        let id = b.projekt.vorschlagen(d, &v, "steht so da").unwrap();
+        assert_eq!(
+            b.projekt.erfassung_von(fs).unwrap().unwrap(),
+            alt,
+            "die Probe hinterlässt nichts"
+        );
+        let mut mensch = alt.clone();
+        mensch.bemerkung = "Mensch".into();
+        b.projekt.fundstelle_speichern(Some(fs), &mensch).unwrap();
+        assert!(b.projekt.vorschlag_annehmen(id).is_err());
+        assert_eq!(b.projekt.erfassung_von(fs).unwrap().unwrap(), mensch);
+        b.projekt.fundstelle_loeschen(fs).unwrap();
+        assert!(b.projekt.vorschlag_annehmen(id).is_err());
+        assert!(b.projekt.vorschlaege().unwrap()[1].hindernis.is_some());
+    }
+
+    #[test]
+    fn fundstelle_und_quelle_aendern() {
+        let (mut b, d) = mit_durchgang();
+        let fs = b.projekt.pruef_ids(None).unwrap()[0];
+        let vorher = b.projekt.fundstelle(fs).unwrap().unwrap();
+        let mut neu = b.projekt.erfassung_von(fs).unwrap().unwrap();
+        let gleich = VorschlagInhalt::FundstelleAendern {
+            fundstelle: fs,
+            neu: Box::new(neu.clone()),
+        };
+        assert!(
+            b.projekt.vorschlagen(d, &gleich, "x").is_err(),
+            "ändert nichts"
+        );
+        neu.nennungen[0].beruf = "Müller".into();
+        let v = VorschlagInhalt::FundstelleAendern {
+            fundstelle: fs,
+            neu: Box::new(neu.clone()),
+        };
+        let id = b.projekt.vorschlagen(d, &v, "steht da").unwrap();
+        let l = b.projekt.vorschlaege().unwrap();
+        assert_eq!(l[0].zeilen.len(), 1);
+        assert_eq!(l[0].zeilen[0].0, "Personen");
+        assert!(l[0].zeilen[0].2.contains("Müller"));
+        b.projekt.vorschlag_annehmen(id).unwrap();
+        let f = b.projekt.fundstelle(fs).unwrap().unwrap();
+        assert_eq!(f.nennungen[0].beruf.as_deref(), Some("Müller"));
+        assert_eq!(f.nennungen[0].person_id, vorher.nennungen[0].person_id);
+        assert_eq!(f.gebaeude, vorher.gebaeude);
+
+        neu.nennungen[0].ereignis = Some(9999);
+        let v = VorschlagInhalt::FundstelleAendern {
+            fundstelle: fs,
+            neu: Box::new(neu),
+        };
+        assert!(b.projekt.vorschlagen(d, &v, "x").is_err(), "fremde Nennung");
+
+        let v = VorschlagInhalt::QuelleAendern {
+            quelle: b.b1.0,
+            neu: NeueQuelle {
+                titel: "Neuer Titel".into(),
+                ..Default::default()
+            },
+        };
+        let id = b.projekt.vorschlagen(d, &v, "Titelblatt").unwrap();
+        b.projekt.vorschlag_annehmen(id).unwrap();
+        assert!(
+            b.projekt
+                .quellen_info()
+                .unwrap()
+                .iter()
+                .any(|q| q.titel == "Neuer Titel")
+        );
+
+        let v = VorschlagInhalt::FundstelleLoeschen { fundstelle: fs };
+        b.projekt.vorschlagen(d, &v, "doppelt").unwrap();
+        b.projekt.durchgang_zuruecknehmen(d, false).unwrap();
+        assert!(b.projekt.vorschlaege().unwrap().is_empty());
+        assert!(b.projekt.fundstelle(fs).unwrap().is_some());
+        assert!(b.projekt.vorschlagen(d, &v, "doppelt").is_err());
+    }
+
+    #[test]
+    fn bestehende_nennungen_brauchen_ihre_nummer() {
+        let (mut b, d) = mit_durchgang();
+        let fs = b.projekt.pruef_ids(None).unwrap()[0];
+        let mut neu = b.projekt.erfassung_von(fs).unwrap().unwrap();
+        let v = |e: &Erfassung| VorschlagInhalt::FundstelleAendern {
+            fundstelle: fs,
+            neu: Box::new(e.clone()),
+        };
+        // ohne Nummer entstünde sie neu: Datum und Notizen wären weg
+        let alt = neu.nennungen[0].clone();
+        neu.nennungen[0].ereignis = None;
+        neu.nennungen[0].beruf = "Müller".into();
+        let f = b.projekt.vorschlagen(d, &v(&neu), "x").unwrap_err();
+        let nr = alt.ereignis.unwrap().to_string();
+        assert!(f.to_string().contains(&nr), "{f}");
+        // dazu kommen darf jemand
+        neu.nennungen[0] = alt;
+        neu.nennungen.push(crate::ErfassteNennung {
+            nachname: "Neu".into(),
+            ..Default::default()
+        });
+        b.projekt.vorschlagen(d, &v(&neu), "x").unwrap();
+    }
+
+    #[test]
+    fn veraltetes_sperrt_keinen_neuen_vorschlag() {
+        let (mut b, d) = mit_durchgang();
+        let fs = b.projekt.pruef_ids(None).unwrap()[0];
+        let v = VorschlagInhalt::FundstelleLoeschen { fundstelle: fs };
+        let aendern = |b: &mut Beispiel, text: &str| {
+            let mut e = b.projekt.erfassung_von(fs).unwrap().unwrap();
+            e.bemerkung = text.into();
+            b.projekt.fundstelle_speichern(Some(fs), &e).unwrap();
+        };
+        b.projekt.vorschlagen(d, &v, "doppelt").unwrap();
+        aendern(&mut b, "eins");
+        // ersetzt den veralteten
+        let id = b.projekt.vorschlagen(d, &v, "doppelt").unwrap();
+        assert_eq!(b.projekt.vorschlaege().unwrap().len(), 1);
+        // einen veralteten wegzuräumen ist keine Entscheidung in der Sache
+        aendern(&mut b, "zwei");
+        b.projekt.vorschlag_ablehnen(id).unwrap();
+        assert!(b.projekt.vorschlaege().unwrap().is_empty());
+        let id = b.projekt.vorschlagen(d, &v, "doppelt").unwrap();
+        // ein Nein zum heutigen Stand gilt
+        b.projekt.vorschlag_ablehnen(id).unwrap();
+        aendern(&mut b, "drei");
+        assert!(b.projekt.vorschlagen(d, &v, "doppelt").is_err());
+    }
+}

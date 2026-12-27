@@ -357,6 +357,13 @@ fn offene_eingabe_haelt_den_neustart_auf() {
     assert!(sichtbar(&app, "Neue Fassung"), "der Knopf bleibt");
     let _ = app.update(Message::TabWaehlen(1));
     app.projekt_mut().unwrap().quelle_entwurf = None;
+    // auch kleine Formulare zählen
+    app.projekt_mut().unwrap().regel_entwurf.muster = "modo".into();
+    assert_eq!(app.offene_eingabe(), Some(("eine Zuordnungsregel", "Dorf")));
+    app.projekt_mut().unwrap().regel_entwurf = Default::default();
+    app.projekt_mut().unwrap().zaehlung_name = "Neu 1900".into();
+    assert!(app.offene_eingabe().is_some());
+    app.projekt_mut().unwrap().zaehlung_name.clear();
     an(&mut app, N::Zeigen);
     let t = app.update(Message::Aktualisierung(N::Jetzt));
     assert!(beendet(&mut app, t));

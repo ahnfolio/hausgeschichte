@@ -7,7 +7,10 @@
 use std::collections::HashSet;
 
 use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 
+use crate::durchgang::lesbar_ab_setzen;
+use crate::kennung::{Uebergang, kennung_weitergeben};
 use crate::schreiben::{
     FundstelleId, HausId, NeueFundstelle, NeuePerson, NeuesEreignis, PersonId, QuelleId, Schreiber,
 };
@@ -22,7 +25,7 @@ pub const ROLLEN: [&str; 8] = [
 ];
 
 /// Inhalt der Fundstellen-Maske.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Erfassung {
     pub quelle: i64,
     /// Stelle in der Quelle, etwa „S. 34“ oder „Nr. 102“. Pflicht.
@@ -37,7 +40,7 @@ pub struct Erfassung {
 }
 
 /// Eine Person, wie sie an der Fundstelle genannt ist.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ErfassteNennung {
     /// Bestehende Nennung (beim Bearbeiten), sonst `None`.
     pub ereignis: Option<i64>,
@@ -107,85 +110,105 @@ impl Projekt {
     /// Legt eine Fundstelle an (`id` = `None`) oder ersetzt den Inhalt einer bestehenden.
     /// Gibt die Kennung der Fundstelle zurück. Bei einem Fehler bleibt nichts geschrieben.
     pub fn fundstelle_speichern(&mut self, id: Option<i64>, e: &Erfassung) -> Result<i64> {
-        let angabe = text(&e.angabe).ok_or_else(|| {
-            Fehler::Ungueltig("Bitte die Stelle in der Quelle angeben, etwa „S. 34“.".into())
-        })?;
-        let nennungen: Vec<&ErfassteNennung> =
-            e.nennungen.iter().filter(|n| !n.ist_leer()).collect();
-        for (i, n) in e.nennungen.iter().enumerate() {
-            if !n.ist_leer() && n.nachname.trim().is_empty() {
-                return Err(Fehler::Ungueltig(format!(
-                    "In Zeile {} fehlt der Nachname.",
-                    i + 1
-                )));
-            }
-        }
         self.transaktion(|s| {
-            let quelle_da: Option<i64> =
-                s.tx.query_row("SELECT id FROM sources WHERE id = ?1", [e.quelle], |r| {
-                    r.get(0)
-                })
-                .optional()?;
-            if quelle_da.is_none() {
-                return Err(Fehler::Ungueltig("Bitte eine Quelle wählen.".into()));
-            }
-            let zaehlung = s.quelle_zaehlung(QuelleId(e.quelle))?;
-            let haus = match text(&e.haus) {
-                Some(nr) => Some(s.haus_in(zaehlung, &nr)?),
-                None => None,
-            };
-            let original = text(&e.originaltext);
-            let bemerkung = text(&e.bemerkung);
-            let fid = match id {
-                None => s.fundstelle_anlegen(&NeueFundstelle {
-                    quelle: QuelleId(e.quelle),
-                    haus,
-                    angabe: angabe.clone(),
-                    originaltext: original,
-                    zeilen: None,
-                    pruefgruende: Vec::new(),
-                    lage: None,
-                    bemerkung,
-                })?,
-                Some(id) => {
-                    let n = s.tx.execute(
-                        "UPDATE citations SET source_id = ?1, haus_id = ?2, angabe = ?3, \
-                         originaltext = ?4, bemerkung = ?5 WHERE id = ?6",
-                        params![e.quelle, haus.map(|h| h.0), angabe, original, bemerkung, id],
-                    )?;
-                    if n == 0 {
-                        return Err(Fehler::Ungueltig(
-                            "Diese Fundstelle gibt es nicht mehr.".into(),
-                        ));
-                    }
-                    s.tx.execute(
-                        "UPDATE buildings SET haus_id = ?1 WHERE citation_id = ?2",
-                        params![haus.map(|h| h.0), id],
-                    )?;
-                    FundstelleId(id)
-                }
-            };
-            nennungen_schreiben(s, fid, haus, &nennungen)?;
-            s.gebaeude_erfassen(fid, haus, &e.gebaeude)?;
+            let fid = speichern_in(s, id, e, None)?;
             aufraeumen(s)?;
-            Ok(fid.0)
+            Ok(fid)
         })
     }
 
     /// Löscht eine Fundstelle mit ihren Nennungen und Gebäuden.
     pub fn fundstelle_loeschen(&mut self, id: i64) -> Result<()> {
         self.transaktion(|s| {
-            s.tx.execute(
-                "DELETE FROM events WHERE id IN (SELECT event_id FROM event_citations WHERE citation_id = ?1) \
-                 AND id NOT IN (SELECT event_id FROM event_citations WHERE citation_id != ?1)",
-                [id],
-            )?;
-            if s.tx.execute("DELETE FROM citations WHERE id = ?1", [id])? == 0 {
-                return Err(Fehler::Ungueltig("Diese Fundstelle gibt es nicht mehr.".into()));
-            }
-            aufraeumen(s)
+            loeschen_in(s, id)?;
+            aufraeumen(s)?;
+            lesbar_ab_setzen(s)
         })
     }
+}
+
+/// Schreibt die Fundstelle, ohne danach aufzuräumen. Mit `unklar` wird bei gleichnamigen Personen
+/// im Haus nicht geraten ([`Schreiber::person_im_haus_eindeutig`]); die Namen stehen danach darin.
+pub(crate) fn speichern_in(
+    s: &Schreiber,
+    id: Option<i64>,
+    e: &Erfassung,
+    unklar: Option<&mut Vec<String>>,
+) -> Result<i64> {
+    let angabe = text(&e.angabe).ok_or_else(|| {
+        Fehler::Ungueltig("Bitte die Stelle in der Quelle angeben, etwa „S. 34“.".into())
+    })?;
+    let nennungen: Vec<&ErfassteNennung> = e.nennungen.iter().filter(|n| !n.ist_leer()).collect();
+    for (i, n) in e.nennungen.iter().enumerate() {
+        if !n.ist_leer() && n.nachname.trim().is_empty() {
+            return Err(Fehler::Ungueltig(format!(
+                "In Zeile {} fehlt der Nachname.",
+                i + 1
+            )));
+        }
+    }
+    let quelle_da: Option<i64> =
+        s.tx.query_row("SELECT id FROM sources WHERE id = ?1", [e.quelle], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if quelle_da.is_none() {
+        return Err(Fehler::Ungueltig("Bitte eine Quelle wählen.".into()));
+    }
+    let zaehlung = s.quelle_zaehlung(QuelleId(e.quelle))?;
+    let haus = match text(&e.haus) {
+        Some(nr) => Some(s.haus_in(zaehlung, &nr)?),
+        None => None,
+    };
+    let original = text(&e.originaltext);
+    let bemerkung = text(&e.bemerkung);
+    let fid = match id {
+        None => s.fundstelle_anlegen(&NeueFundstelle {
+            quelle: QuelleId(e.quelle),
+            haus,
+            angabe: angabe.clone(),
+            originaltext: original,
+            zeilen: None,
+            pruefgruende: Vec::new(),
+            lage: None,
+            bemerkung,
+        })?,
+        Some(id) => {
+            let n = s.tx.execute(
+                "UPDATE citations SET source_id = ?1, haus_id = ?2, angabe = ?3, \
+                 originaltext = ?4, bemerkung = ?5 WHERE id = ?6",
+                params![e.quelle, haus.map(|h| h.0), angabe, original, bemerkung, id],
+            )?;
+            if n == 0 {
+                return Err(Fehler::Ungueltig(
+                    "Diese Fundstelle gibt es nicht mehr.".into(),
+                ));
+            }
+            s.tx.execute(
+                "UPDATE buildings SET haus_id = ?1 WHERE citation_id = ?2",
+                params![haus.map(|h| h.0), id],
+            )?;
+            FundstelleId(id)
+        }
+    };
+    nennungen_schreiben(s, fid, haus, &nennungen, unklar)?;
+    s.gebaeude_erfassen(fid, haus, &e.gebaeude)?;
+    Ok(fid.0)
+}
+
+/// Löscht eine Fundstelle mit ihren Nennungen und Gebäuden, ohne danach aufzuräumen.
+pub(crate) fn loeschen_in(s: &Schreiber, id: i64) -> Result<()> {
+    s.tx.execute(
+        "DELETE FROM events WHERE id IN (SELECT event_id FROM event_citations WHERE citation_id = ?1) \
+         AND id NOT IN (SELECT event_id FROM event_citations WHERE citation_id != ?1)",
+        [id],
+    )?;
+    if s.tx.execute("DELETE FROM citations WHERE id = ?1", [id])? == 0 {
+        return Err(Fehler::Ungueltig(
+            "Diese Fundstelle gibt es nicht mehr.".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn nennungen_schreiben(
@@ -193,6 +216,7 @@ fn nennungen_schreiben(
     fid: FundstelleId,
     haus: Option<HausId>,
     nennungen: &[&ErfassteNennung],
+    mut unklar: Option<&mut Vec<String>>,
 ) -> Result<()> {
     let mut stmt = s.tx.prepare(
         "SELECT e.id, e.person_id, p.vorname, p.nachname, e.haus_id FROM event_citations ec \
@@ -206,21 +230,30 @@ fn nennungen_schreiben(
         })?
         .collect::<rusqlite::Result<_>>()?;
     let mut behalten = HashSet::new();
+    // (bisherige, neue) Person der Nennungen, die an eine andere gehen
+    let mut wechsel: Vec<(i64, i64)> = Vec::new();
     for (i, n) in nennungen.iter().enumerate() {
         let vorname = n.vorname.trim();
         let nachname = n.nachname.trim();
         let rolle = text(&n.rolle).unwrap_or_else(|| ROLLE_STANDARD.into());
         let alt = n.ereignis.and_then(|id| bisher.iter().find(|b| b.0 == id));
-        let person = |s: &Schreiber| -> Result<PersonId> {
+        let mut person = |s: &Schreiber| -> Result<PersonId> {
             let p = NeuePerson {
                 vorname: vorname.into(),
                 nachname: nachname.into(),
                 zusatz: text(&n.zusatz),
                 ..Default::default()
             };
-            match haus {
-                Some(h) => s.person_im_haus(h, &p),
-                None => s.person_anlegen(&p),
+            match (haus, unklar.as_deref_mut()) {
+                (Some(h), Some(unklar)) => {
+                    let (id, mehrdeutig) = s.person_im_haus_eindeutig(h, &p)?;
+                    if mehrdeutig {
+                        unklar.push(format!("{vorname} {nachname}").trim().to_string());
+                    }
+                    Ok(id)
+                }
+                (Some(h), None) => s.person_im_haus(h, &p),
+                (None, _) => s.person_anlegen(&p),
             }
         };
         match alt {
@@ -232,6 +265,9 @@ fn nennungen_schreiben(
                 } else {
                     person(s)?.0
                 };
+                if person_id != *pid {
+                    wechsel.push((*pid, person_id));
+                }
                 s.tx.execute(
                     "UPDATE events SET person_id = ?1, haus_id = ?2, typ = ?3, jahr = ?4, beruf = ?5, \
                      zusatz = ?6, reihenfolge = ?7, \
@@ -279,6 +315,24 @@ fn nennungen_schreiben(
     for (eid, ..) in &bisher {
         if !behalten.contains(eid) {
             s.tx.execute("DELETE FROM events WHERE id = ?1", [eid])?;
+        }
+    }
+    // Hat die bisherige Person keine Nennung mehr, führt ihre Kennung zur neuen. Steht sie noch
+    // als Vater oder Mutter da, bleibt sie bestehen, und die Kennung ist nicht mehr eindeutig.
+    for (alt, neu) in wechsel {
+        let (genannt, elternteil): (bool, bool) = s.tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE person_id = ?1), \
+             EXISTS (SELECT 1 FROM persons WHERE vater_id = ?1 OR mutter_id = ?1)",
+            [alt],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if !genannt {
+            let art = if elternteil {
+                Uebergang::Abgeteilt
+            } else {
+                Uebergang::Zusammen
+            };
+            kennung_weitergeben(s, alt, neu, art)?;
         }
     }
     Ok(())

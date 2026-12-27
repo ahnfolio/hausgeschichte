@@ -14,6 +14,8 @@ pub fn update(app: &mut App, m: Message) {
     let gruppe = p.namens_gruppen.get(p.namens_pos).cloned();
     match m {
         Message::PruefArtWaehlen(art) => {
+            // „Fundstellen“ zeigt wieder alle, nicht nur einen Durchgang
+            p.pruef_durchgang = None;
             p.pruef_art = art;
             p.erfassung = None;
         }
@@ -109,7 +111,14 @@ pub fn umschalter(p: &ProjektTab) -> Element<'_, Message> {
         knopf("Nach Art".into(), PruefArt::Arten),
         knopf(namen, PruefArt::Namen),
         knopf(personen, PruefArt::Personen),
-        knopf("Regeln".into(), PruefArt::Regeln)
+        knopf("Regeln".into(), PruefArt::Regeln),
+        knopf(
+            match crate::ki::offen(p) {
+                0 => "Von KI".to_string(),
+                n => format!("Von KI {n}"),
+            },
+            PruefArt::Ki
+        )
     ]
     .spacing(4)
     .wrap()

@@ -8,7 +8,7 @@ use kern::{FundstelleZeile, HausAnsicht, HausKurz, Projekt, QuelleInfo};
 
 use crate::aktualisierung::{self, AktualisierungNachricht};
 use crate::{
-    datei, erfassen, karte, menueleiste, namen, personen, pruefarten, pruefen, quellen, regeln,
+    datei, erfassen, karte, ki, menueleiste, namen, personen, pruefarten, pruefen, quellen, regeln,
     shell, start, stil, tabelle, ui, zaehlungen, zuletzt,
 };
 
@@ -70,6 +70,8 @@ pub enum PruefArt {
     Personen,
     /// Die Zuordnungsregeln des Projekts (Muster → Bedeutung).
     Regeln,
+    /// Durchgänge und Vorschläge einer KI.
+    Ki,
 }
 
 pub use crate::personen::PaarFilter;
@@ -117,6 +119,19 @@ pub enum Message {
     /// Diese Person gehört nicht zur Gruppe.
     NamenNichtDazu(i64),
     NamenWeiter,
+    // Prüfen › Von KI
+    KiFreigeben(bool),
+    /// Die offenen Fundstellen dieses Durchgangs der Reihe nach prüfen.
+    KiDurchgangPruefen(i64),
+    /// Vor dem Zurücknehmen fragen; `None` bricht ab.
+    KiZuruecknehmenFragen(Option<i64>),
+    KiZuruecknehmen {
+        durchgang: i64,
+        /// Auch geprüfte und geänderte Fundstellen.
+        alles: bool,
+    },
+    VorschlagAnnehmen(i64),
+    VorschlagAblehnen(i64),
     // Prüfen › Personen
     PersonenGehe(usize),
     PersonenFilter(PaarFilter),
@@ -211,6 +226,8 @@ pub enum Message {
     // Tabs und Menüs
     /// Das Fenster ist offen (dann lässt sich die macOS-Menüleiste einrichten).
     FensterOffen,
+    /// Nachsehen, ob ein anderes Programm eine offene Projektdatei geändert hat.
+    FremdPruefen,
     AktivenTabSchliessen,
     Rueckgaengig,
     Wiederholen,
@@ -400,6 +417,8 @@ pub struct ErfassungsEntwurf {
     pub aus_pruefen: bool,
     /// Prüfgründe der Fundstelle, oben in der Maske angezeigt.
     pub pruefgruende: Vec<String>,
+    /// Die bestehende Fundstelle, wie sie beim Öffnen der Maske war.
+    pub vorher: Option<kern::Erfassung>,
 }
 
 /// Schritte des Tabellen-Imports nach der Wahl der Datei.
@@ -436,6 +455,8 @@ pub struct QuelleEntwurf {
     pub bearbeitung: String,
     /// Diese Quelle ist eine Abschrift jener Quelle.
     pub abschrift_von: Option<i64>,
+    /// Ein anderes Programm hat die Quelle seitdem geändert oder gelöscht.
+    pub veraltet: bool,
 }
 
 /// Ein offenes Projekt.
@@ -460,6 +481,13 @@ pub struct ProjektTab {
     pub quelle_entwurf: Option<QuelleEntwurf>,
     /// Prüfen: Filter auf eine Quelle, Warteschlange, Position, aktueller Prüfgrund.
     pub pruef_quelle: Option<i64>,
+    /// Nur die offenen Fundstellen dieses Durchgangs einer KI.
+    pub pruef_durchgang: Option<i64>,
+    /// Prüfen › Von KI: Durchgänge, offene Vorschläge, ob eingetragen werden darf, Rückfrage.
+    pub durchgaenge: Vec<kern::Durchgang>,
+    pub vorschlaege: Vec<kern::Vorschlag>,
+    pub ki_frei: bool,
+    pub ki_zuruecknehmen: Option<i64>,
     pub pruef_liste: Vec<PruefKurz>,
     pub pruef_pos: usize,
     pub grund_pos: usize,
@@ -525,6 +553,9 @@ pub struct ProjektTab {
     /// Prüfen › Regeln: die Zuordnungsregeln und die Regel im Formular.
     pub regeln: Vec<kern::Zuordnungsregel>,
     pub regel_entwurf: regeln::RegelEntwurf,
+    /// Eine fremde Änderung ist bemerkt, aber noch nicht geladen; `true`, wenn dabei der Verlauf
+    /// geleert wurde. Bis das Laden gelingt, gilt die Ansicht als veraltet.
+    pub nachzuladen: Option<bool>,
     /// Eingeblendete Originaltexte in den Prüfansichten (Fundstelle → Inhalt).
     pub originale: std::collections::HashMap<i64, kern::FundstelleDetail>,
     /// Quellen: die aus einer Prüfansicht geöffnete Fundstelle, hervorgehoben.
@@ -587,6 +618,11 @@ impl ProjektTab {
             fundstellen_nur_pruefen: false,
             quelle_entwurf: None,
             pruef_quelle: None,
+            pruef_durchgang: None,
+            durchgaenge: Vec::new(),
+            vorschlaege: Vec::new(),
+            ki_frei: false,
+            ki_zuruecknehmen: None,
             pruef_liste: Vec::new(),
             pruef_pos: 0,
             grund_pos: 0,
@@ -633,6 +669,7 @@ impl ProjektTab {
             karten_import: None,
             regeln: Vec::new(),
             regel_entwurf: regeln::RegelEntwurf::default(),
+            nachzuladen: None,
             originale: Default::default(),
             fundstelle_markiert: None,
         };
@@ -640,19 +677,112 @@ impl ProjektTab {
         Ok(tab)
     }
 
+    /// Lädt neu, wenn ein anderes Programm die Datei geändert hat; dann der Hinweis dazu.
+    /// Der Verlauf wird geleert: Seine Stände kennen die fremde Änderung nicht, „Rückgängig“
+    /// würde sie löschen. Offene Masken und die gewählte Prüfstelle bleiben.
+    pub fn fremdes_uebernehmen(&mut self) -> Result<Option<String>, String> {
+        let neu = self.projekt.fremde_aenderung().map_err(|e| e.to_string())?;
+        if !neu && self.nachzuladen.is_none() {
+            return Ok(None);
+        }
+        let verlauf = self.nachzuladen == Some(true)
+            || !self.verlauf_zurueck.is_empty()
+            || !self.verlauf_vor.is_empty();
+        self.nachzuladen = Some(verlauf);
+        self.verlauf_zurueck.clear();
+        self.verlauf_vor.clear();
+        self.plan_bild = None;
+
+        let gewaehlt = |p: &ProjektTab| {
+            p.quelle_gewaehlt
+                .and_then(|id| p.quellen.iter().find(|q| q.id == id))
+                .map(quellen::entwurf_aus)
+        };
+        let quelle = gewaehlt(self).zip(self.quelle_gewaehlt);
+        let stelle = self.pruef_aktuell.as_ref().map(|f| f.id);
+        let (grund, getippt) = (self.grund_pos, self.namen_entwurf.clone());
+        let umgedreht = self.personen_umgedreht;
+        let namen: Option<Vec<i64>> = self
+            .namens_gruppen
+            .get(self.namens_pos)
+            .map(|g| g.personen.iter().map(|p| p.id).collect());
+        let paar = self
+            .personen_sichtbar()
+            .get(self.personen_pos)
+            .map(|x| (x.a.id, x.b.id));
+
+        let geladen = self.neu_laden();
+        // auch wenn das Laden mittendrin scheiterte: Beim nächsten Mal fiele es nicht mehr auf
+        if quelle != gewaehlt(self).zip(self.quelle_gewaehlt)
+            && let Some(e) = self.quelle_entwurf.as_mut().filter(|e| !e.neu)
+        {
+            e.veraltet = true;
+        }
+        geladen.map_err(|e| e.to_string())?;
+        self.nachzuladen = None;
+        if let Some(i) = self.pruef_liste.iter().position(|k| Some(k.id) == stelle) {
+            self.pruef_pos = i;
+            self.pruef_aktuell_laden().map_err(|e| e.to_string())?;
+            let gruende = self.pruef_liste[i].gruende.len();
+            self.grund_pos = grund.min(gruende.saturating_sub(1));
+            self.namen_entwurf = getippt;
+        }
+        if let Some(i) = namen.and_then(|ids| {
+            self.namens_gruppen
+                .iter()
+                .position(|g| g.personen.iter().map(|p| p.id).eq(ids.iter().copied()))
+        }) {
+            self.namens_pos = i;
+        }
+        if let Some(i) = self
+            .personen_sichtbar()
+            .iter()
+            .position(|x| Some((x.a.id, x.b.id)) == paar)
+        {
+            self.personen_pos = i;
+            self.personen_aktuell_laden().map_err(|e| e.to_string())?;
+            self.personen_umgedreht = umgedreht;
+        }
+        let mut text = format!(
+            "Ein anderes Programm hat „{}“ geändert, der neue Stand ist geladen.",
+            self.name
+        );
+        if verlauf {
+            text.push_str(" Frühere Schritte lassen sich nicht mehr zurücknehmen.");
+        }
+        Ok(Some(text))
+    }
+
+    /// Wie `fremdes_uebernehmen`, aber eine fremde Änderung hält den laufenden Klick auf: Er
+    /// galt dem alten Stand.
+    fn ist_aktuell(&mut self) -> Result<(), String> {
+        match self.fremdes_uebernehmen()? {
+            None => Ok(()),
+            Some(text) => Err(format!("{text} Bitte ansehen und noch einmal auslösen.")),
+        }
+    }
+
     /// Führt eine Änderung aus und merkt sich den Stand davor für „Rückgängig“.
-    /// Schlägt sie fehl, bleibt der Verlauf unverändert.
+    /// Schlägt sie fehl, bleibt der Verlauf unverändert. Hat inzwischen ein anderes Programm
+    /// die Datei geändert, geschieht nichts, und der neue Stand wird geladen.
     pub fn aendern<T, E: std::fmt::Display>(
         &mut self,
         was: &str,
         f: impl FnOnce(&mut Projekt) -> Result<T, E>,
     ) -> Result<T, String> {
+        self.ist_aktuell()?;
         let vorher = self.projekt.stand_sichern().map_err(|e| e.to_string())?;
         let ergebnis = f(&mut self.projekt).map_err(|e| e.to_string())?;
         self.verlauf_zurueck.push((was.to_string(), vorher));
         let groessen: Vec<usize> = self.verlauf_zurueck.iter().map(|v| v.1.groesse()).collect();
         self.verlauf_zurueck.drain(..zu_viele_staende(&groessen));
         self.verlauf_vor.clear();
+        // Die eigene Änderung ist schon gespeichert: Lässt sich gerade nicht nachsehen, ist sie
+        // trotzdem gelungen, und der Verlauf gilt vorsichtshalber nicht mehr.
+        if self.projekt.fremde_aenderung().unwrap_or(true) {
+            // genau dazwischen: Der Stand davor kennt die fremde Änderung nicht
+            self.verlauf_zurueck.clear();
+        }
         Ok(ergebnis)
     }
 
@@ -666,6 +796,9 @@ impl ProjektTab {
 
     /// Geht einen Schritt zurück (`zurueck`) oder wieder vor. Gibt den Namen des Schritts zurück.
     pub fn schritt(&mut self, zurueck: bool) -> Option<Result<String, String>> {
+        if let Err(e) = self.ist_aktuell() {
+            return Some(Err(e));
+        }
         let (von, nach) = if zurueck {
             (&mut self.verlauf_zurueck, &mut self.verlauf_vor)
         } else {
@@ -775,10 +908,17 @@ impl ProjektTab {
                 .fundstellen_der_quelle(id, self.fundstellen_nur_pruefen)?,
             None => Vec::new(),
         };
+        self.durchgaenge = self.projekt.durchgaenge()?;
+        self.vorschlaege = self.projekt.vorschlaege()?;
+        let nur: Option<Vec<i64>> = match self.pruef_durchgang {
+            Some(d) => Some(self.projekt.durchgang_offene(d)?),
+            None => None,
+        };
         self.pruef_liste = self
             .projekt
             .pruef_ids(self.pruef_quelle)?
             .into_iter()
+            .filter(|id| nur.as_ref().is_none_or(|n| n.contains(id)))
             .filter_map(|id| self.projekt.fundstelle(id).ok().flatten())
             .map(|f| PruefKurz {
                 id: f.id,
@@ -968,6 +1108,24 @@ impl App {
         });
     }
 
+    /// Übernimmt fremde Änderungen in allen Tabs.
+    fn fremd_pruefen(&mut self) {
+        let texte: Vec<_> = self
+            .tabs
+            .iter_mut()
+            .filter_map(|t| match t {
+                Tab::Projekt(p) => p.fremdes_uebernehmen().transpose(),
+                Tab::Start => None,
+            })
+            .collect();
+        for t in texte {
+            match t {
+                Ok(text) => self.melden(text, false),
+                Err(e) => self.melden(e, true),
+            }
+        }
+    }
+
     fn tab_waehlen(&mut self, i: usize) {
         if i < self.tabs.len() {
             if matches!(self.tabs[i], Tab::Projekt(_)) {
@@ -999,6 +1157,10 @@ impl App {
                 return self.aktualisierung_nachricht(n);
             }
             Message::Beenden => return self.beenden(),
+            Message::FremdPruefen => {
+                self.fremd_pruefen();
+                return Task::none();
+            }
             m => m,
         };
         if !matches!(m, Message::MenueUmschalten(_)) {
@@ -1070,7 +1232,22 @@ impl App {
                 | Message::NamenWeiter
                 | Message::NamenVaterSohn
         ) {
+            if matches!(m, Message::PruefArtWaehlen(PruefArt::Ki)) {
+                ki::freigabe_laden(self);
+            }
             namen::update(self, m);
+            return Task::none();
+        }
+        if matches!(
+            m,
+            Message::KiFreigeben(_)
+                | Message::KiDurchgangPruefen(_)
+                | Message::KiZuruecknehmenFragen(_)
+                | Message::KiZuruecknehmen { .. }
+                | Message::VorschlagAnnehmen(_)
+                | Message::VorschlagAblehnen(_)
+        ) {
+            ki::update(self, m);
             return Task::none();
         }
         if matches!(
@@ -1380,6 +1557,11 @@ impl App {
             iced::window::open_events().map(|_| Message::FensterOffen),
             iced::window::close_requests().map(|_| Message::Beenden),
             menueleiste::abo(),
+            if self.tabs.iter().any(|t| matches!(t, Tab::Projekt(_))) {
+                Subscription::run(fremd_takt)
+            } else {
+                Subscription::none()
+            },
         ])
     }
 
@@ -1428,6 +1610,24 @@ impl App {
     }
 }
 
+/// Alle zwei Sekunden `FremdPruefen`. Der Faden endet mit dem Abo.
+fn fremd_takt() -> impl iced::futures::Stream<Item = Message> {
+    let (mut tx, rx) = iced::futures::channel::mpsc::channel(1);
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            // voll heißt: die Oberfläche ist beschäftigt, der nächste Takt genügt
+            if tx
+                .try_send(Message::FremdPruefen)
+                .is_err_and(|e| e.is_disconnected())
+            {
+                return;
+            }
+        }
+    });
+    rx
+}
+
 /// Tastenkürzel: Strg/Cmd+1–4 für die Workspaces, +N neues Projekt, +O öffnen, Esc schließt Menüs.
 fn taste(ereignis: Event, _status: event::Status, _fenster: iced::window::Id) -> Option<Message> {
     let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = ereignis else {
@@ -1453,5 +1653,19 @@ fn taste(ereignis: Event, _status: event::Status, _fenster: iced::window::Id) ->
             _ => None,
         },
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::futures::{StreamExt, executor::block_on};
+
+    #[test]
+    fn takt_kommt_wieder() {
+        let mut takt = Box::pin(fremd_takt());
+        for _ in 0..2 {
+            assert!(matches!(block_on(takt.next()), Some(Message::FremdPruefen)));
+        }
     }
 }

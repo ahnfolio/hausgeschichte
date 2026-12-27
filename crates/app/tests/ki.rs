@@ -1,0 +1,160 @@
+//! Prüfen › Von KI: Freigabe, Durchgänge, Vorschläge.
+
+mod gemeinsam;
+
+use gemeinsam::haselbronn;
+use hausgeschichte_app::app::{App, Message, ProjektTab, PruefArt, Workspace};
+use hausgeschichte_app::freigabe;
+use iced_test::simulator;
+use kern::{ErfassteNennung, Erfassung, KiFundstelle, VorschlagInhalt};
+
+fn tab(app: &App) -> &ProjektTab {
+    app.projekt().unwrap()
+}
+
+/// Ein anderes Programm trägt drei Fundstellen ein und schlägt eine Löschung vor.
+fn eingetragen(app: &mut App) -> (i64, Vec<i64>) {
+    let mut p = kern::Projekt::oeffnen(&tab(app).pfad).unwrap();
+    let d = p
+        .durchgang_beginnen("Claude Desktop", "Bürgerbuch, S. 12")
+        .unwrap();
+    let quelle = tab(app).quellen[0].id;
+    let liste: Vec<KiFundstelle> = ["S. 1", "S. 2", "S. 3"]
+        .into_iter()
+        .map(|a| KiFundstelle {
+            erfassung: Erfassung {
+                quelle,
+                angabe: a.into(),
+                haus: "102".into(),
+                originaltext: "Eva Neu".into(),
+                nennungen: vec![ErfassteNennung {
+                    rolle: "Besitzer".into(),
+                    vorname: "Eva".into(),
+                    nachname: "Neu".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            unsicher: vec![],
+        })
+        .collect();
+    let ids = p
+        .ki_fundstellen_eintragen(d, &liste)
+        .unwrap()
+        .iter()
+        .map(|e| e.fundstelle)
+        .collect();
+    let weg = tab(app).fundstellen[0].id;
+    p.vorschlagen(
+        d,
+        &VorschlagInhalt::FundstelleLoeschen { fundstelle: weg },
+        "doppelt",
+    )
+    .unwrap();
+    let _ = app.update(Message::FremdPruefen);
+    let _ = app.update(Message::MeldungSchliessen);
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+    let _ = app.update(Message::PruefArtWaehlen(PruefArt::Ki));
+    (d, ids)
+}
+
+#[test]
+fn freigabe_ist_aus_und_laesst_sich_schalten() {
+    let (d, mut app) = haselbronn();
+    let zuletzt = d.path().join("zuletzt.json");
+    let pfad = tab(&app).pfad.clone();
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+    let _ = app.update(Message::PruefArtWaehlen(PruefArt::Ki));
+    assert!(!tab(&app).ki_frei);
+    let klicken = |app: &mut App| {
+        let mut ui = simulator(app.view());
+        ui.click("KI darf hier eintragen").unwrap();
+        for m in ui.into_messages().collect::<Vec<_>>() {
+            let _ = app.update(m);
+        }
+    };
+    klicken(&mut app);
+    assert!(tab(&app).ki_frei && freigabe::erlaubt(Some(&zuletzt), &pfad));
+    klicken(&mut app);
+    assert!(!tab(&app).ki_frei && !freigabe::erlaubt(Some(&zuletzt), &pfad));
+}
+
+#[test]
+fn durchgang_der_reihe_nach_pruefen() {
+    let (_d, mut app) = haselbronn();
+    let (nr, ids) = eingetragen(&mut app);
+    simulator(app.view()).find("Von KI 4").unwrap();
+    let _ = app.update(Message::KiDurchgangPruefen(nr));
+    let liste: Vec<i64> = tab(&app).pruef_liste.iter().map(|k| k.id).collect();
+    assert_eq!(liste, ids, "nur dieser Durchgang");
+    simulator(app.view()).find("KI, zu prüfen").unwrap();
+    for _ in &ids {
+        let _ = app.update(Message::AlsGeprueft);
+    }
+    assert!(tab(&app).pruef_liste.is_empty());
+    assert_eq!(tab(&app).durchgaenge[0].offen, 0);
+    let _ = app.update(Message::PruefArtWaehlen(PruefArt::Fundstellen));
+    assert!(!tab(&app).pruef_liste.is_empty(), "wieder alle");
+}
+
+#[test]
+fn zuruecknehmen_fragt_und_laesst_sich_rueckgaengig_machen() {
+    let (_d, mut app) = haselbronn();
+    let (nr, ids) = eingetragen(&mut app);
+    let _ = app.update(Message::KiDurchgangPruefen(nr));
+    let _ = app.update(Message::AlsGeprueft);
+    let _ = app.update(Message::PruefArtWaehlen(PruefArt::Ki));
+    let da = |app: &App| {
+        ids.iter()
+            .filter(|id| tab(app).projekt.fundstelle(**id).unwrap().is_some())
+            .count()
+    };
+    let klick = |app: &mut App, name: &str| {
+        let mut ui = simulator(app.view());
+        ui.click(name).unwrap();
+        for m in ui.into_messages().collect::<Vec<_>>() {
+            let _ = app.update(m);
+        }
+    };
+    klick(&mut app, "Durchgang zurücknehmen …");
+    assert_eq!(da(&app), 3, "erst fragen");
+    klick(&mut app, "Zurücknehmen");
+    assert_eq!(da(&app), 1, "die geprüfte bleibt");
+    assert!(tab(&app).vorschlaege.is_empty());
+    let _ = app.update(Message::Rueckgaengig);
+    assert_eq!(da(&app), 3);
+    assert_eq!(tab(&app).vorschlaege.len(), 1);
+    let _ = app.update(Message::KiZuruecknehmen {
+        durchgang: nr,
+        alles: true,
+    });
+    assert_eq!(da(&app), 0);
+}
+
+#[test]
+fn vorschlag_annehmen_ablehnen_und_veraltet() {
+    let (_d, mut app) = haselbronn();
+    eingetragen(&mut app);
+    let v = tab(&app).vorschlaege[0].clone();
+    let VorschlagInhalt::FundstelleLoeschen { fundstelle } = v.inhalt else {
+        unreachable!()
+    };
+    let da = |app: &App| tab(app).projekt.fundstelle(fundstelle).unwrap().is_some();
+    let _ = app.update(Message::VorschlagAnnehmen(v.id));
+    assert!(!da(&app) && tab(&app).vorschlaege.is_empty());
+    let _ = app.update(Message::Rueckgaengig);
+    assert!(da(&app));
+    let _ = app.update(Message::VorschlagAblehnen(v.id));
+    assert!(da(&app) && tab(&app).vorschlaege.is_empty());
+    let _ = app.update(Message::Rueckgaengig);
+    // inzwischen von Hand geändert
+    let _ = app.update(Message::FundstelleBearbeiten(fundstelle));
+    let _ = app.update(Message::ErfFeld(
+        hausgeschichte_app::app::ErfFeld::Bemerkung,
+        "anders".into(),
+    ));
+    let _ = app.update(Message::ErfSpeichern);
+    let _ = app.update(Message::VorschlagAnnehmen(v.id));
+    assert!(da(&app));
+    assert!(app.meldung.clone().unwrap().fehler);
+}

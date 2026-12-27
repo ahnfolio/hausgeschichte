@@ -682,6 +682,9 @@ fn karte<'a>(
             if let Some(j) = jahr_text(n) {
                 zeile = zeile.push(j);
             }
+            if n.ki_offen {
+                zeile = zeile.push(crate::ki::marke(true));
+            }
             let mut c = column![zeile].spacing(3);
             if let Some(o) = &n.name_original {
                 let mut s = format!("geschrieben: {o}");

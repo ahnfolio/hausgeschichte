@@ -1,6 +1,6 @@
 //! Änderungen aus der App: prüfen, umbenennen, Beruf, Angaben einer Quelle.
 
-use rusqlite::params;
+use rusqlite::{Connection, params};
 
 use crate::{Fehler, NeueQuelle, Projekt, Result};
 
@@ -8,6 +8,28 @@ fn leer_zu_none(text: Option<&str>) -> Option<String> {
     text.map(str::trim)
         .filter(|t| !t.is_empty())
         .map(str::to_string)
+}
+
+pub(crate) fn quelle_aendern_in(conn: &Connection, id: i64, q: &NeueQuelle) -> Result<()> {
+    let titel = q.titel.trim();
+    if titel.is_empty() {
+        return Err(Fehler::Ungueltig("Der Titel darf nicht leer sein.".into()));
+    }
+    conn.execute(
+        "UPDATE sources SET titel = ?1, typ = ?2, signatur = ?3, archiv = ?4, von = ?5, bis = ?6, \
+         bearbeitung = ?7 WHERE id = ?8",
+        params![
+            titel,
+            leer_zu_none(q.typ.as_deref()),
+            leer_zu_none(q.signatur.as_deref()),
+            leer_zu_none(q.archiv.as_deref()),
+            q.von,
+            q.bis,
+            leer_zu_none(q.bearbeitung.as_deref()),
+            id
+        ],
+    )?;
+    Ok(())
 }
 
 impl Projekt {
@@ -46,25 +68,7 @@ impl Projekt {
 
     /// Ersetzt die Angaben einer Quelle.
     pub fn quelle_aendern(&mut self, id: i64, q: &NeueQuelle) -> Result<()> {
-        let titel = q.titel.trim();
-        if titel.is_empty() {
-            return Err(Fehler::Ungueltig("Der Titel darf nicht leer sein.".into()));
-        }
-        self.conn.execute(
-            "UPDATE sources SET titel = ?1, typ = ?2, signatur = ?3, archiv = ?4, von = ?5, bis = ?6, \
-             bearbeitung = ?7 WHERE id = ?8",
-            params![
-                titel,
-                leer_zu_none(q.typ.as_deref()),
-                leer_zu_none(q.signatur.as_deref()),
-                leer_zu_none(q.archiv.as_deref()),
-                q.von,
-                q.bis,
-                leer_zu_none(q.bearbeitung.as_deref()),
-                id
-            ],
-        )?;
-        Ok(())
+        quelle_aendern_in(&self.conn, id, q)
     }
 }
 

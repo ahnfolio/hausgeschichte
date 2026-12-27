@@ -93,6 +93,7 @@ fn entwurf_von(p: &ProjektTab, id: i64) -> Result<Option<ErfassungsEntwurf>, Str
     let Some(e) = p.projekt.erfassung_von(id).map_err(|e| e.to_string())? else {
         return Ok(None);
     };
+    let vorher = Some(e.clone());
     let mut zeilen: Vec<ZeilenEntwurf> = e
         .nennungen
         .into_iter()
@@ -120,6 +121,7 @@ fn entwurf_von(p: &ProjektTab, id: i64) -> Result<Option<ErfassungsEntwurf>, Str
     Ok(Some(ErfassungsEntwurf {
         aus_pruefen: false,
         pruefgruende,
+        vorher,
         id: Some(id),
         quelle: Some(e.quelle),
         angabe: e.angabe,
@@ -130,6 +132,16 @@ fn entwurf_von(p: &ProjektTab, id: i64) -> Result<Option<ErfassungsEntwurf>, Str
         gebaeude: e.gebaeude,
         gebaeude_arten: gebaeude_arten(p),
     }))
+}
+
+/// Fehler, wenn ein anderes Programm die offene Fundstelle geändert oder gelöscht hat.
+fn unveraendert(p: &ProjektTab) -> Result<(), String> {
+    let Some(e) = &p.erfassung else { return Ok(()) };
+    let Some(id) = e.id else { return Ok(()) };
+    if p.projekt.erfassung_von(id).map_err(|e| e.to_string())? == e.vorher {
+        return Ok(());
+    }
+    Err("Ein anderes Programm hat diese Fundstelle inzwischen geändert. Damit nichts verloren geht, bitte abbrechen und sie neu öffnen.".into())
 }
 
 /// Verarbeitet die Nachrichten der Fundstellen-Maske.
@@ -166,6 +178,7 @@ pub fn update(app: &mut App, m: Message) {
                     gebaeude_arten: gebaeude_arten(p),
                     aus_pruefen: false,
                     pruefgruende: Vec::new(),
+                    vorher: None,
                 });
             }
         }
@@ -285,7 +298,9 @@ pub fn update(app: &mut App, m: Message) {
         Message::FundstelleLoeschen => {
             if let Some(id) = p.erfassung.as_ref().and_then(|e| e.id) {
                 meldung = Some(
-                    match p.aendern("Fundstelle löschen", |pr| pr.fundstelle_loeschen(id)) {
+                    match unveraendert(p).and_then(|()| {
+                        p.aendern("Fundstelle löschen", |pr| pr.fundstelle_loeschen(id))
+                    }) {
                         Ok(()) => {
                             p.erfassung = None;
                             match p.neu_laden() {
@@ -322,6 +337,7 @@ fn speichern(
         (false, true) => "Fundstelle ändern",
         (false, false) => "Fundstelle anlegen",
     };
+    unveraendert(p)?;
     let fid = p.aendern(was, |pr| {
         let fid = pr.fundstelle_speichern(id, &e)?;
         if geprueft {

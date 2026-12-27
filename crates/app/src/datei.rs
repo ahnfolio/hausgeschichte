@@ -206,7 +206,7 @@ fn dialog_tabelle() -> Task<Message> {
     )
 }
 
-fn gleiche_datei(a: &Path, b: &Path) -> bool {
+pub(crate) fn gleiche_datei(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(x), Ok(y)) => x == y,
         _ => a == b,
@@ -225,7 +225,13 @@ fn oeffnen(app: &mut App, pfad: &Path) {
         return;
     }
     match ProjektTab::oeffnen(pfad) {
-        Ok(tab) => tab_hinzufuegen(app, tab),
+        Ok(tab) => {
+            let umgestellt = tab.projekt.umstellung_meldung();
+            tab_hinzufuegen(app, tab);
+            if let Some(text) = umgestellt {
+                app.melden(text, false);
+            }
+        }
         Err(e) => app.melden(e.to_string(), true),
     }
 }

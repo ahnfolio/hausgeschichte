@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rusqlite::params;
 
+use crate::kennung::{Uebergang, kennung_weitergeben};
 use crate::ueber_haeuser::Zeitraum;
 use crate::zaehlungen::{schluessel, vereinfachen};
 use crate::zusatz::{Generation, alt_und_jung, generationen};
@@ -160,7 +161,39 @@ pub(crate) fn zusammenfuehren_in(s: &Schreiber, behalten: i64, o: i64) -> Result
         "UPDATE persons SET mutter_id = ?1 WHERE mutter_id = ?2",
         params![behalten, o],
     )?;
+    kennung_weitergeben(s, o, behalten, Uebergang::Zusammen)?;
     s.tx.execute("DELETE FROM persons WHERE id = ?1", [o])?;
+    Ok(())
+}
+
+/// Führt Personen zu `behalten` zusammen, außer Vater und Sohn.
+pub(crate) fn personen_zusammenfuehren_in(
+    s: &Schreiber,
+    behalten: i64,
+    andere: &[i64],
+) -> Result<()> {
+    if andere.is_empty() || andere.contains(&behalten) {
+        return Err(Fehler::Ungueltig(
+            "Zum Zusammenführen braucht es eine Person und mindestens eine andere.".into(),
+        ));
+    }
+    // Vater und Sohn sind zwei Personen; erst die Verknüpfung lösen
+    let liste = serde_json::to_string(andere).unwrap_or_else(|_| "[]".into());
+    let verknuepft: i64 = s.tx.query_row(
+        "SELECT count(*) FROM persons WHERE \
+         (id = ?1 AND vater_id IN (SELECT value FROM json_each(?2))) \
+         OR (vater_id = ?1 AND id IN (SELECT value FROM json_each(?2)))",
+        params![behalten, liste],
+        |r| r.get(0),
+    )?;
+    if verknuepft > 0 {
+        return Err(Fehler::Ungueltig(
+            "Vater und Sohn lassen sich nicht zusammenführen.".into(),
+        ));
+    }
+    for o in andere {
+        zusammenfuehren_in(s, behalten, *o)?;
+    }
     Ok(())
 }
 
@@ -337,31 +370,7 @@ impl Projekt {
 
     /// Führt Personen zu `behalten` zusammen; die anderen verschwinden, ihre Nennungen bleiben.
     pub fn personen_zusammenfuehren(&mut self, behalten: i64, andere: &[i64]) -> Result<()> {
-        if andere.is_empty() || andere.contains(&behalten) {
-            return Err(Fehler::Ungueltig(
-                "Zum Zusammenführen braucht es eine Person und mindestens eine andere.".into(),
-            ));
-        }
-        self.transaktion(|s| {
-            // Vater und Sohn sind zwei Personen; erst die Verknüpfung lösen
-            let liste = serde_json::to_string(andere).unwrap_or_else(|_| "[]".into());
-            let verknuepft: i64 = s.tx.query_row(
-                "SELECT count(*) FROM persons WHERE \
-                 (id = ?1 AND vater_id IN (SELECT value FROM json_each(?2))) \
-                 OR (vater_id = ?1 AND id IN (SELECT value FROM json_each(?2)))",
-                params![behalten, liste],
-                |r| r.get(0),
-            )?;
-            if verknuepft > 0 {
-                return Err(Fehler::Ungueltig(
-                    "Vater und Sohn lassen sich nicht zusammenführen.".into(),
-                ));
-            }
-            for o in andere {
-                zusammenfuehren_in(s, behalten, *o)?;
-            }
-            Ok(())
-        })
+        self.transaktion(|s| personen_zusammenfuehren_in(s, behalten, andere))
     }
 
     /// Markiert die Personen paarweise als verschieden; sie erscheinen nicht mehr als Gruppe.

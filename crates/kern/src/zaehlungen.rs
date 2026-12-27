@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::{OptionalExtension, params};
 
+use crate::kennung::{Uebergang, kennung_weitergeben};
 use crate::{Fehler, Projekt, Result, Schreiber};
 
 /// Eine Zählung mit Umfang.
@@ -652,14 +653,15 @@ fn verschieden_uebernehmen(s: &Schreiber, von: i64, nach: i64) -> Result<()> {
     Ok(())
 }
 
-/// Die Nennungen von `von` in Häusern der Zählung gehen an `an`.
+/// Die Nennungen von `von` in Häusern der Zählung gehen an `an`; die Kennung von `von` führt
+/// danach zu beiden.
 fn nennungen_uebergeben(s: &Schreiber, von: i64, an: i64, zaehlung: i64) -> Result<()> {
     s.tx.execute(
         "UPDATE events SET person_id = ?2 WHERE person_id = ?1 \
          AND haus_id IN (SELECT id FROM houses WHERE zaehlung_id = ?3)",
         params![von, an, zaehlung],
     )?;
-    Ok(())
+    kennung_weitergeben(s, von, an, Uebergang::Abgeteilt)
 }
 
 /// Ergebnis von `Projekt::reparieren`.
