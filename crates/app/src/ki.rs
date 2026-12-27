@@ -108,7 +108,7 @@ pub fn update(app: &mut App, m: Message) {
 }
 
 /// „2026-12-26T14:12“ → „26.12.2026, 14:12“.
-fn zeit(iso: &str) -> String {
+pub(crate) fn zeit(iso: &str) -> String {
     let Some((tag, uhr)) = iso.split_once('T') else {
         return iso.into();
     };

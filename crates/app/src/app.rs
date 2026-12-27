@@ -72,6 +72,10 @@ pub enum PruefArt {
     Regeln,
     /// Durchgänge und Vorschläge einer KI.
     Ki,
+    /// Ein Familienname in allen Häusern gleich.
+    Familien,
+    /// Übergaben aus dem Lesepult und Fragen dazu.
+    Lesepult,
 }
 
 pub use crate::personen::PaarFilter;
@@ -110,6 +114,10 @@ pub enum Message {
     Aktualisierung(AktualisierungNachricht),
     /// Das Fenster soll zu.
     Beenden,
+    /// Übergabedateien aus dem Lesepult.
+    Lesepult(crate::lesepult::Nachricht),
+    /// Prüfen › Familiennamen.
+    Familien(crate::familien::Nachricht),
     // Prüfen › Ähnliche Namen
     PruefArtWaehlen(PruefArt),
     NamenGehe(usize),
@@ -419,6 +427,8 @@ pub struct ErfassungsEntwurf {
     pub pruefgruende: Vec<String>,
     /// Die bestehende Fundstelle, wie sie beim Öffnen der Maske war.
     pub vorher: Option<kern::Erfassung>,
+    /// Die Fundstelle kommt aus dem Lesepult.
+    pub aus_lesepult: bool,
 }
 
 /// Schritte des Tabellen-Imports nach der Wahl der Datei.
@@ -560,6 +570,8 @@ pub struct ProjektTab {
     pub originale: std::collections::HashMap<i64, kern::FundstelleDetail>,
     /// Quellen: die aus einer Prüfansicht geöffnete Fundstelle, hervorgehoben.
     pub fundstelle_markiert: Option<i64>,
+    pub lesepult: crate::lesepult::Zustand,
+    pub familien: crate::familien::Zustand,
 }
 
 /// Höchstzahl der Schritte, die sich rückgängig machen lassen.
@@ -672,6 +684,8 @@ impl ProjektTab {
             nachzuladen: None,
             originale: Default::default(),
             fundstelle_markiert: None,
+            lesepult: Default::default(),
+            familien: Default::default(),
         };
         tab.neu_laden()?;
         Ok(tab)
@@ -692,7 +706,21 @@ impl ProjektTab {
         self.verlauf_zurueck.clear();
         self.verlauf_vor.clear();
         self.plan_bild = None;
+        self.neu_laden_mit_stellen()?;
+        self.nachzuladen = None;
+        let mut text = format!(
+            "Ein anderes Programm hat „{}“ geändert, der neue Stand ist geladen.",
+            self.name
+        );
+        if verlauf {
+            text.push_str(" Frühere Schritte lassen sich nicht mehr zurücknehmen.");
+        }
+        Ok(Some(text))
+    }
 
+    /// Lädt neu, ohne dass sich unter der Hand verschiebt, was gerade angesehen wird: offene
+    /// Masken, die gewählte Prüfstelle, Gruppe und das Paar bleiben.
+    pub(crate) fn neu_laden_mit_stellen(&mut self) -> Result<(), String> {
         let gewaehlt = |p: &ProjektTab| {
             p.quelle_gewaehlt
                 .and_then(|id| p.quellen.iter().find(|q| q.id == id))
@@ -719,7 +747,6 @@ impl ProjektTab {
             e.veraltet = true;
         }
         geladen.map_err(|e| e.to_string())?;
-        self.nachzuladen = None;
         if let Some(i) = self.pruef_liste.iter().position(|k| Some(k.id) == stelle) {
             self.pruef_pos = i;
             self.pruef_aktuell_laden().map_err(|e| e.to_string())?;
@@ -743,19 +770,12 @@ impl ProjektTab {
             self.personen_aktuell_laden().map_err(|e| e.to_string())?;
             self.personen_umgedreht = umgedreht;
         }
-        let mut text = format!(
-            "Ein anderes Programm hat „{}“ geändert, der neue Stand ist geladen.",
-            self.name
-        );
-        if verlauf {
-            text.push_str(" Frühere Schritte lassen sich nicht mehr zurücknehmen.");
-        }
-        Ok(Some(text))
+        Ok(())
     }
 
     /// Wie `fremdes_uebernehmen`, aber eine fremde Änderung hält den laufenden Klick auf: Er
     /// galt dem alten Stand.
-    fn ist_aktuell(&mut self) -> Result<(), String> {
+    pub(crate) fn ist_aktuell(&mut self) -> Result<(), String> {
         match self.fremdes_uebernehmen()? {
             None => Ok(()),
             Some(text) => Err(format!("{text} Bitte ansehen und noch einmal auslösen.")),
@@ -805,6 +825,7 @@ impl ProjektTab {
             (&mut self.verlauf_vor, &mut self.verlauf_zurueck)
         };
         let (was, stand) = von.pop()?;
+        let uebernommen = self.projekt.lesepult_projekte().unwrap_or_default();
         let ergebnis = self
             .projekt
             .stand_sichern()
@@ -834,6 +855,17 @@ impl ProjektTab {
                             nr.clone_from(eine);
                         }
                         was
+                    })
+                    .and_then(|was| {
+                        // sonst käme dieselbe Übergabe gleich wieder von selbst herein
+                        if zurueck && self.lesepult_anhalten(&uebernommen)? {
+                            Ok(format!(
+                                "{was}. Von selbst wird aus dem Lesepult vorerst nichts mehr \
+                                 übernommen; einschalten unter „Prüfen › Aus Lesepult“."
+                            ))
+                        } else {
+                            Ok(was)
+                        }
                     })
                     .map_err(|e| e.to_string())
             }
@@ -874,6 +906,10 @@ impl ProjektTab {
         if self.pruef_art == PruefArt::Arten {
             self.arten_laden()?;
         }
+        if self.pruef_art == PruefArt::Familien {
+            self.familien_laden()?;
+        }
+        self.lesepult_laden()?;
         // Paare über Häuser sind teuer (≈ 0,25 s): nur rechnen, wo sie zu sehen sind
         self.personen_geladen = false;
         if self.pruef_art == PruefArt::Personen && self.workspace == Workspace::Pruefen {
@@ -1109,7 +1145,7 @@ impl App {
     }
 
     /// Übernimmt fremde Änderungen in allen Tabs.
-    fn fremd_pruefen(&mut self) {
+    fn fremd_pruefen(&mut self) -> Task<Message> {
         let texte: Vec<_> = self
             .tabs
             .iter_mut()
@@ -1124,6 +1160,7 @@ impl App {
                 Err(e) => self.melden(e, true),
             }
         }
+        crate::lesepult::nachsehen(self)
     }
 
     fn tab_waehlen(&mut self, i: usize) {
@@ -1158,7 +1195,17 @@ impl App {
             }
             Message::Beenden => return self.beenden(),
             Message::FremdPruefen => {
-                self.fremd_pruefen();
+                return self.fremd_pruefen();
+            }
+            Message::Lesepult(n) => {
+                if !n.hintergrund() {
+                    self.menue = None;
+                }
+                return crate::lesepult::update(self, n);
+            }
+            Message::Familien(n) => {
+                self.menue = None;
+                crate::familien::update(self, n);
                 return Task::none();
             }
             m => m,

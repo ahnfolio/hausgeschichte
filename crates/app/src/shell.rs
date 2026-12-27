@@ -294,6 +294,9 @@ pub fn workspace(p: &ProjektTab) -> Element<'_, Message> {
     if let Some(imp) = &p.tabellen_import {
         return crate::tabelle::ansicht(p, imp);
     }
+    if let Some(v) = &p.lesepult.vorschau {
+        return crate::lesepult::vorschau(p, v);
+    }
     if let Some(imp) = &p.karten_import {
         return crate::karte::import_ansicht(p, imp);
     }

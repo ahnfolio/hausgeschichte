@@ -38,6 +38,18 @@ impl Projekt {
             if !da(quelle)? || original.is_some_and(|o| !da(o).unwrap_or(false)) {
                 return Err(Fehler::Ungueltig("Diese Quelle gibt es nicht.".into()));
             }
+            let aus_lesepult: bool = s.tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM lesepult_baende WHERE source_id = ?1 OR source_id = ?2)",
+                params![quelle, original],
+                |r| r.get(0),
+            )?;
+            if original.is_some() && aus_lesepult {
+                return Err(Fehler::Ungueltig(
+                    "Bei Quellen aus dem Lesepult geht das nicht: Personen würden ohne Nachfrage \
+                     zusammengeführt."
+                        .into(),
+                ));
+            }
             // kein Kreis: die Vorlage darf nicht selbst (mittelbar) Abschrift dieser Quelle sein
             let mut weiter = original;
             let mut schritte = 0;

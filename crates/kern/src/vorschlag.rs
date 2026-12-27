@@ -110,6 +110,25 @@ fn stand(conn: &Connection, v: &VorschlagInhalt) -> Result<Option<String>> {
 }
 
 fn hindernis(conn: &Connection, v: &VorschlagInhalt, vorher: &str) -> Result<Option<String>> {
+    let aus_lesepult: bool = match v {
+        VorschlagInhalt::FundstelleAendern { fundstelle, .. }
+        | VorschlagInhalt::FundstelleLoeschen { fundstelle } => conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM lesepult_fundstellen WHERE id = ?1)",
+            [fundstelle],
+            |r| r.get(0),
+        )?,
+        VorschlagInhalt::QuelleAendern { quelle, .. } => conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM lesepult_baende WHERE source_id = ?1)",
+            [quelle],
+            |r| r.get(0),
+        )?,
+        _ => false,
+    };
+    if aus_lesepult {
+        return Ok(Some(
+            "Das kommt aus dem Lesepult und wird dort berichtigt.".into(),
+        ));
+    }
     match stand(conn, v)? {
         None => return Ok(Some("Das gibt es inzwischen nicht mehr.".into())),
         Some(s) if s != vorher => {

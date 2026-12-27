@@ -218,6 +218,32 @@ fn seite_oeffnen(seite: &str) -> Result<(), String> {
     }
 }
 
+impl crate::app::ProjektTab {
+    /// Eine Eingabemaske dieses Projekts, deren Inhalt verloren ginge.
+    pub fn offene_eingabe(&self) -> Option<&'static str> {
+        [
+            (self.erfassung.is_some(), "eine Fundstelle"),
+            (self.quelle_entwurf.is_some(), "die Angaben einer Quelle"),
+            (self.tabellen_import.is_some(), "ein Tabellen-Import"),
+            (self.karten_import.is_some(), "ein Karten-Import"),
+            (
+                !self.namen_entwurf.is_empty(),
+                "ein geänderter Name unter „Prüfen“",
+            ),
+            (
+                self.regel_entwurf != Default::default(),
+                "eine Zuordnungsregel",
+            ),
+            (
+                !self.zaehlung_name.trim().is_empty(),
+                "der Name einer neuen Zählung",
+            ),
+        ]
+        .into_iter()
+        .find_map(|(offen, was)| offen.then_some(was))
+    }
+}
+
 impl App {
     /// Nur in der echten App, nie in einem Test: Hinweis nach einem Neustart und die Suche.
     pub(crate) fn aktualisierung_beim_start(&mut self) -> Task<Message> {
@@ -248,24 +274,7 @@ impl App {
     pub fn offene_eingabe(&self) -> Option<(&'static str, &str)> {
         self.tabs.iter().find_map(|tab| {
             let Tab::Projekt(p) = tab else { return None };
-            let was = if p.erfassung.is_some() {
-                "eine Fundstelle"
-            } else if p.quelle_entwurf.is_some() {
-                "die Angaben einer Quelle"
-            } else if p.tabellen_import.is_some() {
-                "ein Tabellen-Import"
-            } else if p.karten_import.is_some() {
-                "ein Karten-Import"
-            } else if !p.namen_entwurf.is_empty() {
-                "ein geänderter Name unter „Prüfen“"
-            } else if p.regel_entwurf != Default::default() {
-                "eine Zuordnungsregel"
-            } else if !p.zaehlung_name.trim().is_empty() {
-                "der Name einer neuen Zählung"
-            } else {
-                return None;
-            };
-            Some((was, p.name.as_str()))
+            Some((p.offene_eingabe()?, p.name.as_str()))
         })
     }
 

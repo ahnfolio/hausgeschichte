@@ -236,7 +236,8 @@ impl Projekt {
             "SELECT c.id, s.titel, c.angabe, h.hausnummer, c.zeilen_von, c.zeilen_bis, \
              coalesce(c.pruefgrund, ''), c.originaltext FROM citations c \
              JOIN sources s ON s.id = c.source_id LEFT JOIN houses h ON h.id = c.haus_id \
-             WHERE c.status = 'pruefen' AND (?1 IS NULL OR c.source_id = ?1) \
+             WHERE c.status = 'pruefen' AND c.id NOT IN (SELECT id FROM lesepult_fundstellen) \
+             AND (?1 IS NULL OR c.source_id = ?1) \
              ORDER BY {QUELLEN_REIHENFOLGE}, c.zeilen_von, c.id"
         ))?;
         let liste = stmt

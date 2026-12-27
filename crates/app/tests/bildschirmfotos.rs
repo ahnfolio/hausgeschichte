@@ -599,3 +599,101 @@ fn von_ki() {
     let _ = app.update(Message::HausOeffnen("102".into()));
     foto(&app, "20f-haus");
 }
+
+/// `cargo test -p hausgeschichte-app --test bildschirmfotos aus_dem_lesepult -- --ignored`
+#[test]
+#[ignore]
+fn aus_dem_lesepult() {
+    use hausgeschichte_app::app::{Message, PruefArt, Workspace};
+    use hausgeschichte_app::lesepult::{self, Nachricht};
+    use serde_json::{Value, json};
+    let k = |n: u32| format!("{n:032x}");
+    let (_d, mut app) = gemeinsam::haselbronn();
+    let (ziel, pfad) = {
+        let p = app.projekt().unwrap();
+        (p.projekt.projekt_kennung().unwrap(), p.pfad.clone())
+    };
+    let person = |n: u32, rolle: &str, vorname: &str, name: &str, beruf: Option<&str>| {
+        json!({
+            "kennung": k(n), "rolle": rolle, "rolle_art": rolle, "vorname": vorname, "name": name,
+            "geschrieben": format!("{vorname} {name}"), "beruf": beruf, "stand": null,
+            "herkunftsort": null, "wohnt": "ja", "vater": null, "mutter": null,
+            "erschlossen": [], "namenshilfe": false, "pruefen": [],
+        })
+    };
+    let mut kind = person(1, "hauptperson", "Eva", "Beispiel", None);
+    kind["vater"] = json!(k(2));
+    kind["mutter"] = json!(k(3));
+    let personen = vec![
+        kind,
+        person(2, "vater", "Michael", "Beispiel", Some("Müller")),
+        person(3, "mutter", "Anna", "Beispiel", None),
+    ];
+    let mut inhalt = json!({
+        "herkunft": k(77), "ziel": ziel, "titel": "Haselbronn, Kirchenbücher", "umfang": null,
+        "nicht_gelesen": [], "zaehlungen": [{ "name": "Hausnummern", "von": null, "bis": null }],
+        "baende": [{ "band": "V", "von": 1808, "bis": 1811 }],
+        "eintraege": [{
+            "kennung": k(1001), "band": "V", "seite": "SAM_9001", "zeilen": [4, 5],
+            "art": "Taufe", "datum": "1808-03-01",
+            "haus": { "nummer": "102", "vermutet": true, "grund": "Michael Beispiel wohnt 1808 dort",
+                      "zaehlung": "Hausnummern", "zaehlung_vermutet": false },
+            "pruefen": [], "ungeklaert": [], "personen": personen,
+        }],
+        "ehepaare": [[k(2), k(3)]], "menschen": [], "verschieden": [],
+    });
+    let schreiben = |nummer: u32, inhalt: &Value| {
+        let datei = pfad.with_file_name(format!(
+            "{}.{}.aufbereitung.json",
+            pfad.file_stem().unwrap().to_string_lossy(),
+            &k(77)[..8]
+        ));
+        let text = json!({
+            "format": "lesepult-aufbereitung/1", "nummer": nummer,
+            "erzeugt": "2027-01-10T14:05:00",
+            "pruefsumme": kern::lesepult::pruefsumme(inhalt), "inhalt": inhalt,
+        });
+        std::fs::write(datei, format!("{text}{}", " ".repeat(nummer as usize))).unwrap();
+    };
+    let takt = |app: &mut App| {
+        for (projekt, datei) in lesepult::auftraege(app) {
+            let _ = app.update(lesepult::gelesen(projekt, datei, false));
+        }
+        let _ = app.update(Message::FremdPruefen);
+    };
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+    let _ = app.update(Message::PruefArtWaehlen(PruefArt::Lesepult));
+    foto(&app, "21a-lesepult-leer");
+    schreiben(1, &inhalt);
+    takt(&mut app);
+    let _ = app.update(Message::MeldungSchliessen);
+    foto(&app, "21b-lesepult-bereit");
+    let summe = app.projekt().unwrap().lesepult.angebote[0]
+        .uebergabe
+        .pruefsumme
+        .clone();
+    let _ = app.update(Message::Lesepult(Nachricht::Ansehen(summe)));
+    foto(&app, "21c-lesepult-vorschau");
+    let _ = app.update(Message::Lesepult(Nachricht::Einlesen));
+    foto(&app, "21d-lesepult-eingelesen");
+    // hier und dort anders geändert: eine Frage
+    let p = app.projekt_mut().unwrap();
+    let q = p.quellen.iter().find(|q| q.aus_lesepult).unwrap().id;
+    let f = p.projekt.fundstellen_der_quelle(q, false).unwrap()[0].id;
+    let mut e = p.projekt.erfassung_von(f).unwrap().unwrap();
+    e.nennungen[1].beruf = "Bäcker".into();
+    p.aendern("Beruf ändern", |pr| pr.fundstelle_speichern(Some(f), &e))
+        .unwrap();
+    inhalt["eintraege"][0]["personen"][1]["beruf"] = json!("Metzger");
+    schreiben(2, &inhalt);
+    takt(&mut app);
+    let _ = app.update(Message::MeldungSchliessen);
+    foto(&app, "21e-lesepult-frage");
+    foto_in(&app, "21f-lesepult-frage-klein", (900.0, 600.0));
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Haeuser));
+    let _ = app.update(Message::HausOeffnen("102".into()));
+    foto(&app, "21g-lesepult-haus");
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+    let _ = app.update(Message::PruefArtWaehlen(PruefArt::Familien));
+    foto(&app, "21h-familiennamen");
+}

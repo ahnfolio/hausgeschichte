@@ -81,3 +81,25 @@ pub mod pfad {
     pub const ORDNER: &str = r#"<path d="M3 7h6l2 2h10v10H3z"/>"#;
     pub const EXPORT: &str = r#"<path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 14v6h14v-6"/>"#;
 }
+
+/// Woran man bei einer Nennung aus dem Lesepult zweifeln darf.
+pub fn lesepult_hinweise(
+    haus_vermutet: bool,
+    namenshilfe: bool,
+    nach_regel: bool,
+) -> Vec<&'static str> {
+    [
+        (
+            haus_vermutet,
+            "Hausnummer im Lesepult erschlossen, nicht im Eintrag",
+        ),
+        (
+            namenshilfe,
+            "Name mit Hilfe dieser Projektdatei gelesen, kein eigener Beleg",
+        ),
+        (nach_regel, "im Lesepult nur nach Regel zugeordnet"),
+    ]
+    .into_iter()
+    .filter_map(|(gilt, text)| gilt.then_some(text))
+    .collect()
+}

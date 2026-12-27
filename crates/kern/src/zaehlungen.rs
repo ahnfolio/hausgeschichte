@@ -235,6 +235,18 @@ impl Projekt {
             if da.is_none() {
                 return Err(Fehler::Ungueltig("Diese Zählung gibt es nicht.".into()));
             }
+            let aus_lesepult: bool = s.tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM lesepult_baende WHERE source_id = ?1)",
+                [quelle],
+                |r| r.get(0),
+            )?;
+            if aus_lesepult {
+                return Err(Fehler::Ungueltig(
+                    "Diese Quelle kommt aus dem Lesepult. Dort steht bei jedem Eintrag, zu welcher \
+                     Zählung sein Haus gehört."
+                        .into(),
+                ));
+            }
             let vorher = s.quelle_zaehlung(crate::QuelleId(quelle))?;
             // Personen dieser Quelle, die nur in einem Haus stehen: so legt sie der Import an
             let mut stmt = s.tx.prepare(
@@ -298,7 +310,7 @@ impl Projekt {
         self.transaktion(|s| {
             let mut stmt = s.tx.prepare(
                 "SELECT e.person_id FROM events e JOIN houses h ON h.id = e.haus_id \
-                 GROUP BY e.person_id \
+                 WHERE e.id NOT IN (SELECT id FROM lesepult_ereignisse) GROUP BY e.person_id \
                  HAVING count(DISTINCT h.zaehlung_id) > 1 AND count(DISTINCT h.hausnummer) = 1",
             )?;
             let personen: Vec<i64> = stmt
@@ -406,8 +418,10 @@ impl Projekt {
     fn folge(&self, zaehlung: i64) -> Result<Vec<Glied>> {
         let mut stmt = self.conn.prepare(
             "SELECT h.id, h.hausnummer, p.vorname, p.nachname FROM houses h \
-             LEFT JOIN events e ON e.haus_id = h.id LEFT JOIN persons p ON p.id = e.person_id \
-             WHERE h.zaehlung_id = ?1 AND EXISTS (SELECT 1 FROM citations c WHERE c.haus_id = h.id) \
+             LEFT JOIN events e ON e.haus_id = h.id \
+             AND e.id NOT IN (SELECT id FROM lesepult_ereignisse) LEFT JOIN persons p ON p.id = e.person_id \
+             WHERE h.zaehlung_id = ?1 AND EXISTS (SELECT 1 FROM citations c WHERE c.haus_id = h.id \
+             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen)) \
              ORDER BY h.sortierung, h.hausnummer, h.id",
         )?;
         let mut folge: Vec<Glied> = Vec::new();
@@ -609,6 +623,7 @@ fn zwilling_im_haus(s: &Schreiber, p: i64, haus: i64) -> Result<Option<i64>> {
         "SELECT DISTINCT q.id, q.vorname, q.nachname, coalesce(q.stand, ''), q.vater_id \
          FROM persons q JOIN events e ON e.person_id = q.id \
          WHERE e.haus_id = ?1 AND q.id != ?2 \
+         AND e.id NOT IN (SELECT id FROM lesepult_ereignisse) \
          AND NOT EXISTS (SELECT 1 FROM personen_verschieden v \
                          WHERE v.a = min(q.id, ?2) AND v.b = max(q.id, ?2)) \
          ORDER BY q.id",

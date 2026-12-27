@@ -7,6 +7,7 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::abfragen::QUELLEN_REIHENFOLGE;
 use crate::personen::Vergleichsname;
+use crate::umfeld::{Umfeld, umfelder};
 use crate::zaehlungen::{ZuordnungsStatus, schluessel};
 use crate::zusatz::{Generation, alt_und_jung, generationen};
 use crate::{Fehler, Projekt, Result};
@@ -39,6 +40,7 @@ pub struct KandidatPerson {
     /// Signaturen (sonst Titel) der Quellen, in Quellenreihenfolge.
     pub quellen: Vec<String>,
     pub zeitraum: Option<Zeitraum>,
+    pub umfeld: Umfeld,
 }
 
 /// Hinweis zu einem Paar; keine Entscheidung.
@@ -64,6 +66,12 @@ pub enum Einschaetzung {
     AltJung {
         /// Die Person mit „alt“ (der Vater).
         alt: i64,
+    },
+    /// Ehepartner, Kind, Eltern oder Beruf stimmen überein.
+    Gemeinsam {
+        was: Vec<String>,
+        /// Nicht nur der Beruf: Bauern gab es viele.
+        familie: bool,
     },
 }
 
@@ -108,6 +116,13 @@ pub struct PersonNennung {
     pub beruf: Option<String>,
     /// Von einer KI eingetragen und noch von keinem Menschen bestätigt.
     pub ki_offen: bool,
+    pub ehepartner: Option<String>,
+    /// Hausnummer vom Lesepult erschlossen, nicht im Eintrag.
+    pub haus_vermutet: bool,
+    /// Name mit Hilfe dieser Projektdatei gelesen: kein eigener Beleg.
+    pub namenshilfe: bool,
+    /// Nur Regeln im Lesepult haben sie dieser Person zugeordnet.
+    pub nach_regel: bool,
 }
 
 /// Die Nennungen einer Person in einem Haus (oder ohne Haus).
@@ -124,7 +139,9 @@ pub struct PersonAnsicht {
     pub name: String,
     pub berufe: Vec<String>,
     pub vater: Option<PersonVerweis>,
-    pub soehne: Vec<PersonVerweis>,
+    pub mutter: Option<PersonVerweis>,
+    pub ehepartner: Vec<PersonVerweis>,
+    pub kinder: Vec<PersonVerweis>,
     pub haeuser: Vec<NennungenImHaus>,
 }
 
@@ -208,6 +225,7 @@ impl Einschaetzung {
             Einschaetzung::AltJung { .. } => {
                 "„alt“ und „jung“: zwei Personen, Vater → Sohn?".into()
             }
+            Einschaetzung::Gemeinsam { was, .. } => was.join(", "),
         }
     }
 
@@ -220,6 +238,7 @@ impl Einschaetzung {
             Einschaetzung::Generation { .. } => "Generation?",
             Einschaetzung::GleicheQuelle { .. } => "derselben Quelle",
             Einschaetzung::AltJung { .. } => "alt → jung",
+            Einschaetzung::Gemeinsam { .. } => "Beruf oder Familie gleich",
         }
     }
 
@@ -231,8 +250,9 @@ impl Einschaetzung {
                 ..
             } => 0,
             Einschaetzung::GleichesHaus { .. } => 1,
-            Einschaetzung::BuergerBesitzer { .. } => 2,
-            Einschaetzung::Umzug => 3,
+            Einschaetzung::BuergerBesitzer { .. }
+            | Einschaetzung::Gemeinsam { familie: true, .. } => 2,
+            Einschaetzung::Umzug | Einschaetzung::Gemeinsam { .. } => 3,
             Einschaetzung::Generation { .. } | Einschaetzung::AltJung { .. } => 4,
             Einschaetzung::GleicheQuelle { .. } => 5,
         }
@@ -262,7 +282,7 @@ impl Hinweis {
     /// Wie wahrscheinlich dasselbe Paar dieselbe Person ist, kleiner = eher:
     /// 0 gleiches Haus (sicher), 1 gleiches Haus (Vorschlag), 2 gleiches Haus mit mehr als
     /// einer Generation dazwischen (eher Vater und Sohn im selben Haus), 3 Bürgerbuch ↔
-    /// Brandkataster, 4 Umzug?, 5 Generation? (auch Bürgerbuch ↔ Brandkataster mit großem
+    /// Brandkataster oder gleiche Familie, 4 Umzug? oder gleicher Beruf, 5 Generation? (auch Bürgerbuch ↔ Brandkataster mit großem
     /// Abstand), 6 dieselbe Quelle, 7 ohne Hinweis.
     pub fn staerke(&self) -> u8 {
         let beste = self
@@ -327,8 +347,15 @@ struct Roh {
     haeuser: Vec<HausKennung>,
     /// Rolle mit dem Haus der Nennung.
     rollen: Vec<(String, HausKennung)>,
-    quellen: Vec<(i64, String)>,
+    /// Nummer, Kurzname, aus dem Lesepult.
+    quellen: Vec<(i64, String, bool)>,
     zeitraum: Option<Zeitraum>,
+    umfeld: Umfeld,
+    /// Häuser, die mindestens eine Quelle nennt; die übrigen hat das Lesepult erschlossen, oft
+    /// gerade aus dem Namen.
+    belegt: HashSet<i64>,
+    /// Nur aus dem Lesepult bekannt.
+    nur_lesepult: bool,
 }
 
 impl Roh {
@@ -364,6 +391,7 @@ impl Roh {
             rollen,
             quellen: self.quellen.iter().map(|q| q.1.clone()).collect(),
             zeitraum: self.zeitraum,
+            umfeld: self.umfeld.clone(),
         }
     }
 }
@@ -406,8 +434,13 @@ fn einschaetzen(
     }
     // dasselbe Haus über eine Zuordnung zwischen zwei Zählungen
     let mut gleich: Option<Einschaetzung> = None;
-    for ha in &a.haeuser {
-        for hb in &b.haeuser {
+    let belegt = |p: &Roh| -> Vec<HausKennung> {
+        let da = p.haeuser.iter().filter(|h| p.belegt.contains(&h.haus_id));
+        da.cloned().collect()
+    };
+    let (haeuser_a, haeuser_b) = (belegt(a), belegt(b));
+    for ha in &haeuser_a {
+        for hb in &haeuser_b {
             let (frueher, spaeter, status) =
                 if let Some(s) = zuordnungen.get(&(ha.haus_id, hb.haus_id)) {
                     (ha, hb, *s)
@@ -440,10 +473,16 @@ fn einschaetzen(
             besitzer: besitzer.clone(),
         });
     }
+    let was = a.umfeld.gemeinsam(&b.umfeld);
+    if !was.is_empty() {
+        let familie = !a.umfeld.familie_gemeinsam(&b.umfeld).is_empty();
+        aus.push(Einschaetzung::Gemeinsam { was, familie });
+    }
     let gemeinsam = a
         .quellen
         .iter()
-        .find(|q| b.quellen.iter().any(|r| r.0 == q.0));
+        // im selben Kirchenbuch kann eine Person Jahre später in einem anderen Haus stehen
+        .find(|q| !q.2 && b.quellen.iter().any(|r| r.0 == q.0));
     if let (Some(x), Some(y)) = (a.zeitraum, b.zeitraum) {
         // > 0: Lücke zwischen den Zeiträumen; ≤ 0: sie überlappen
         let abstand = x.von.max(y.von) - x.bis.min(y.bis);
@@ -491,28 +530,39 @@ impl Projekt {
         drop(zeilen);
         drop(stmt);
 
-        // Häufigkeit jedes Namens über alle Personen
-        let mut haeufigkeit: HashMap<(String, String), usize> = HashMap::new();
-        let mut stmt = self.conn.prepare("SELECT vorname, nachname FROM persons")?;
+        // Häufigkeit jedes Namens über alle Personen, und ohne die, die nur das Lesepult kennt:
+        // Paare aus anderen Quellen sollen durch das Einlesen nicht verschwinden
+        let mut haeufigkeit: HashMap<(String, String), (usize, usize)> = HashMap::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT vorname, nachname, id IN (SELECT person_id FROM events \
+             WHERE id IN (SELECT id FROM lesepult_ereignisse)) \
+             AND id NOT IN (SELECT person_id FROM events WHERE person_id IS NOT NULL \
+             AND id NOT IN (SELECT id FROM lesepult_ereignisse)) FROM persons",
+        )?;
         let mut zeilen = stmt.query([])?;
         while let Some(z) = zeilen.next()? {
             let k = namens_schluessel(&z.get::<_, String>(0)?, &z.get::<_, String>(1)?);
-            *haeufigkeit.entry(k).or_default() += 1;
+            let h = haeufigkeit.entry(k).or_default();
+            h.0 += 1;
+            h.1 += usize::from(!z.get::<_, bool>(2)?);
         }
         drop(zeilen);
         drop(stmt);
 
         // Personen mit Haus und ihre Nennungen, in Quellenreihenfolge
+        let mut umfeld = umfelder(&self.conn)?;
         let mut personen: Vec<Roh> = Vec::new();
         let mut index: HashMap<i64, usize> = HashMap::new();
         let mut stmt = self.conn.prepare(&format!(
             "SELECT p.id, p.vorname, p.nachname, p.vater_id, h.id, h.zaehlung_id, z.name, \
              h.hausnummer, e.typ, e.jahr, coalesce(s.abschrift_von, s.id), \
-             coalesce(s.signatur, s.titel), s.von, s.bis \
+             coalesce(s.signatur, s.titel), s.von, s.bis, l.kennung IS NOT NULL, \
+             coalesce(l.haus_vermutet, 0) \
              FROM events e JOIN persons p ON p.id = e.person_id \
              JOIN houses h ON h.id = e.haus_id JOIN zaehlungen z ON z.id = h.zaehlung_id \
              JOIN event_citations ec ON ec.event_id = e.id JOIN citations c ON c.id = ec.citation_id \
              JOIN sources s ON s.id = c.source_id \
+             LEFT JOIN lesepult_eintraege l ON l.citation_id = c.id \
              ORDER BY {QUELLEN_REIHENFOLGE}, h.sortierung, c.zeilen_von, e.id"
         ))?;
         let mut zeilen = stmt.query([])?;
@@ -529,6 +579,9 @@ impl Projekt {
                         rollen: Vec::new(),
                         quellen: Vec::new(),
                         zeitraum: None,
+                        umfeld: umfeld.remove(&id).unwrap_or_default(),
+                        belegt: HashSet::new(),
+                        nur_lesepult: true,
                     });
                     index.insert(id, personen.len() - 1);
                     personen.len() - 1
@@ -541,6 +594,10 @@ impl Projekt {
                 zaehlung: z.get(6)?,
                 nr: z.get(7)?,
             };
+            p.nur_lesepult &= z.get::<_, bool>(14)?;
+            if !z.get::<_, bool>(15)? {
+                p.belegt.insert(haus.haus_id);
+            }
             if !p.hat_haus(haus.haus_id) {
                 p.haeuser.push(haus.clone());
             }
@@ -548,7 +605,7 @@ impl Projekt {
             if !p.rollen.iter().any(|r| r.0 == rolle && r.1 == haus) {
                 p.rollen.push((rolle, haus));
             }
-            let quelle: (i64, String) = (z.get(10)?, z.get(11)?);
+            let quelle: (i64, String, bool) = (z.get(10)?, z.get(11)?, z.get(14)?);
             if !p.quellen.contains(&quelle) {
                 p.quellen.push(quelle);
             }
@@ -572,8 +629,11 @@ impl Projekt {
         drop(zeilen);
         drop(stmt);
 
-        // Paare nur innerhalb gleicher Vor- oder Nachnamen prüfen: `aehnlich()` verlangt,
-        // dass einer der beiden Teile übereinstimmt.
+        // `aehnlich()` verlangt gleichen Vor- oder Nachnamen. Mit verschiedenem Nachnamen trägt nur
+        // dasselbe Haus in anderer Zählung ein Paar (siehe unten); nur wer in einem zugeordneten Haus
+        // steht, kommt deshalb in den Eimer der Vornamen. Ein großes Kirchenbuch hat Tausende mit
+        // demselben Vornamen, jeden mit jedem zu vergleichen dauerte dort über eine halbe Minute.
+        let zugeordnet: HashSet<i64> = zuordnungen.keys().flat_map(|&(a, b)| [a, b]).collect();
         let namen: Vec<Option<Vergleichsname>> = personen
             .iter()
             .map(|p| Vergleichsname::neu(&p.name.0, &p.name.1))
@@ -582,31 +642,34 @@ impl Projekt {
         for (i, n) in namen.iter().enumerate() {
             // ohne Vornamen (Gemeinde, Kirche) nie
             let Some(n) = n else { continue };
-            eimer.entry((0, n.vor.as_str())).or_default().push(i);
+            let haeuser = &personen[i].haeuser;
+            if haeuser.iter().any(|h| zugeordnet.contains(&h.haus_id)) {
+                eimer.entry((0, n.vor.as_str())).or_default().push(i);
+            }
             eimer.entry((1, n.nach.as_str())).or_default().push(i);
         }
-        let anzahl: Vec<usize> = personen
+        let anzahl: Vec<(usize, usize)> = personen
             .iter()
             .map(|p| {
                 let k = namens_schluessel(&p.name.0, &p.name.1);
-                haeufigkeit.get(&k).copied().unwrap_or(1)
+                haeufigkeit.get(&k).copied().unwrap_or((1, 1))
             })
             .collect();
         let frueh = |p: &Roh| (p.zeitraum.map_or(i32::MAX, |z| z.von), p.id);
         // ähnliche Paare (früher, später) mit ihrer Einschätzung
         let mut kanten: Vec<(usize, usize, Vec<Einschaetzung>)> = Vec::new();
-        let mut gesehen: HashSet<(usize, usize)> = HashSet::new();
-        for glieder in eimer.values() {
+        for ((art, _), glieder) in &eimer {
             for (x, &i) in glieder.iter().enumerate() {
                 for &j in &glieder[x + 1..] {
                     let (i, j) = (i.min(j), i.max(j));
-                    if !gesehen.insert((i, j)) {
-                        continue;
-                    }
                     let (a, b) = (&personen[i], &personen[j]);
                     let (Some(na), Some(nb)) = (&namen[i], &namen[j]) else {
                         continue;
                     };
+                    // gleicher Nachname: kommt im Eimer der Nachnamen dran
+                    if *art == 0 && na.nach == nb.nach {
+                        continue;
+                    }
                     // gemeinsames Haus: Fall für `aehnliche_namen`
                     if a.haeuser.iter().any(|h| b.hat_haus(h.haus_id))
                         || verschieden.contains(&(a.id.min(b.id), a.id.max(b.id)))
@@ -630,8 +693,18 @@ impl Projekt {
                         continue;
                     }
                     // Bei häufigen Namen sagt die Schreibung allein nichts: nur Paare, die
-                    // ein Haus oder das Bürgerbuch verbindet.
-                    if anzahl[i].max(anzahl[j]) >= HAEUFIG && !haus && !buerger {
+                    // ein Haus, das Bürgerbuch oder die Familie verbindet.
+                    let zahl = |k: usize| {
+                        if personen[i].nur_lesepult || personen[j].nur_lesepult {
+                            anzahl[k].0
+                        } else {
+                            anzahl[k].1
+                        }
+                    };
+                    let gemeinsam = e
+                        .iter()
+                        .any(|e| matches!(e, Einschaetzung::Gemeinsam { familie: true, .. }));
+                    if zahl(i).max(zahl(j)) >= HAEUFIG && !haus && !buerger && !gemeinsam {
                         continue;
                     }
                     kanten.push((i, j, e));
@@ -665,7 +738,7 @@ impl Projekt {
                 glieder.sort_by_key(|&i| frueh(&personen[i]));
                 hinweise.sort_by_key(Hinweis::staerke);
                 PersonenKandidat {
-                    haeufigkeit: glieder.iter().map(|&i| anzahl[i]).max().unwrap_or(1),
+                    haeufigkeit: glieder.iter().map(|&i| anzahl[i].0).max().unwrap_or(1),
                     personen: glieder.iter().map(|&i| personen[i].kandidat()).collect(),
                     hinweise,
                 }
@@ -740,15 +813,17 @@ impl Projekt {
     /// Eine Person mit Berufen, Vater und Söhnen und allen Nennungen, nach Haus gruppiert
     /// und zeitlich geordnet (Jahr der Nennung, sonst Beginn der Quelle).
     pub fn person_ansicht(&self, id: i64) -> Result<Option<PersonAnsicht>> {
-        let kopf: Option<(String, Option<String>, Option<i64>)> = self
+        type Kopf = (String, Option<String>, Option<i64>, Option<i64>);
+        let kopf: Option<Kopf> = self
             .conn
             .query_row(
-                "SELECT trim(vorname || ' ' || nachname), beruf, vater_id FROM persons WHERE id = ?1",
+                "SELECT trim(vorname || ' ' || nachname), beruf, vater_id, mutter_id \
+                 FROM persons WHERE id = ?1",
                 [id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
-        let Some((name, beruf, vater_id)) = kopf else {
+        let Some((name, beruf, vater_id, mutter_id)) = kopf else {
             return Ok(None);
         };
         let verweis = |sql: &str, wert: i64| -> Result<Vec<PersonVerweis>> {
@@ -763,17 +838,22 @@ impl Projekt {
                 .collect::<rusqlite::Result<_>>()?;
             Ok(liste)
         };
-        let vater = match vater_id {
-            Some(v) => verweis(
-                "SELECT id, trim(vorname || ' ' || nachname) FROM persons WHERE id = ?1",
-                v,
-            )?
-            .into_iter()
-            .next(),
-            None => None,
+        let elternteil = |id: Option<i64>| -> Result<Option<PersonVerweis>> {
+            let Some(id) = id else { return Ok(None) };
+            let sql = "SELECT id, trim(vorname || ' ' || nachname) FROM persons WHERE id = ?1";
+            Ok(verweis(sql, id)?.into_iter().next())
         };
-        let soehne = verweis(
-            "SELECT id, trim(vorname || ' ' || nachname) FROM persons WHERE vater_id = ?1 ORDER BY id",
+        let vater = elternteil(vater_id)?;
+        let mutter = elternteil(mutter_id)?;
+        let kinder = verweis(
+            "SELECT id, trim(vorname || ' ' || nachname) FROM persons \
+             WHERE vater_id = ?1 OR mutter_id = ?1 ORDER BY id",
+            id,
+        )?;
+        let ehepartner = verweis(
+            "SELECT DISTINCT p.id, trim(p.vorname || ' ' || p.nachname) FROM ehepaare h \
+             JOIN events x ON x.id IN (h.a, h.b) JOIN events y ON y.id IN (h.a, h.b) AND y.id != x.id \
+             JOIN persons p ON p.id = y.person_id WHERE x.person_id = ?1 ORDER BY p.id",
             id,
         )?;
         let mut berufe: Vec<String> = beruf.into_iter().collect();
@@ -781,10 +861,16 @@ impl Projekt {
         let mut stmt = self.conn.prepare(
             "SELECT e.id, c.id, s.id, coalesce(s.signatur, s.titel), c.angabe, e.typ, e.jahr, \
              s.von, s.bis, e.name_original, e.beruf, h.id, h.zaehlung_id, z.name, h.hausnummer, \
-             c.durchgang_id IS NOT NULL AND c.status = 'pruefen' \
+             c.durchgang_id IS NOT NULL AND c.status = 'pruefen', \
+             (SELECT trim(p.vorname || ' ' || p.nachname) FROM ehepaare h \
+              JOIN events y ON y.id IN (h.a, h.b) AND y.id != e.id \
+              JOIN persons p ON p.id = y.person_id WHERE e.id IN (h.a, h.b) LIMIT 1), \
+             coalesce(l.haus_vermutet, 0), coalesce(n.namenshilfe, 0), coalesce(n.nach_regel, 0) \
              FROM events e JOIN event_citations ec ON ec.event_id = e.id \
              JOIN citations c ON c.id = ec.citation_id JOIN sources s ON s.id = c.source_id \
              LEFT JOIN houses h ON h.id = e.haus_id LEFT JOIN zaehlungen z ON z.id = h.zaehlung_id \
+             LEFT JOIN lesepult_eintraege l ON l.citation_id = c.id \
+             LEFT JOIN lesepult_nennungen n ON n.event_id = e.id \
              WHERE e.person_id = ?1 \
              ORDER BY coalesce(e.jahr, s.von, s.bis), s.von, s.signatur, s.id, c.zeilen_von, e.id",
         )?;
@@ -812,6 +898,10 @@ impl Projekt {
                 name_original: z.get(9)?,
                 beruf: z.get(10)?,
                 ki_offen: z.get(15)?,
+                ehepartner: z.get(16)?,
+                haus_vermutet: z.get(17)?,
+                namenshilfe: z.get(18)?,
+                nach_regel: z.get(19)?,
             };
             if let Some(b) = &n.beruf
                 && !berufe.contains(b)
@@ -831,7 +921,9 @@ impl Projekt {
             name,
             berufe,
             vater,
-            soehne,
+            mutter,
+            ehepartner,
+            kinder,
             haeuser,
         }))
     }
@@ -1468,7 +1560,7 @@ pub(crate) mod tests {
         assert_eq!(v.name, "Lorenz Haas");
         assert_eq!(v.vater, None);
         assert_eq!(
-            v.soehne,
+            v.kinder,
             [PersonVerweis {
                 id: haas[1],
                 name: "Lorenz Haas".into()

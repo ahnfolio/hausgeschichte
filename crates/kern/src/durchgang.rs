@@ -153,7 +153,7 @@ pub(crate) fn stand_quelle(conn: &Connection, id: i64) -> Result<Option<String>>
 }
 
 /// Zähler im Kopf einer SQLite-Datei, der mit jeder Änderung steigt (Byte 24 bis 27).
-fn aenderungszaehler(datei: &Path) -> Option<i64> {
+pub(crate) fn aenderungszaehler(datei: &Path) -> Option<i64> {
     let mut kopf = [0; 28];
     std::fs::File::open(datei)
         .ok()?
@@ -216,6 +216,16 @@ fn eintragen_in(
 ) -> Result<Eingetragen> {
     schreibbar(f)?;
     let e = &f.erfassung;
+    let aus_lesepult: bool = s.tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM lesepult_baende WHERE source_id = ?1)",
+        [e.quelle],
+        |r| r.get(0),
+    )?;
+    if aus_lesepult {
+        return Err(Fehler::Ungueltig(
+            "Diese Quelle kommt aus dem Lesepult. Einträge darin bitte dort ergänzen.".into(),
+        ));
+    }
     let mut haus_neu = false;
     // ein unbekanntes Haus ist nur auffällig, wo schon jemand anders Häuser erfasst hat
     let mut haus_auffaellig = false;
@@ -308,13 +318,15 @@ fn eintragen_in(
     })
 }
 
-/// Programme, die Schema 7 nicht kennen, hielten Unbestätigtes für belegt. Sie dürfen die Datei
-/// deshalb nur lesen, solange nichts von einer KI darin steht.
+/// Programme, die Schema 7 nicht kennen, hielten Unbestätigtes für belegt; ohne Schema 8 nähme
+/// das Lesepult eigene Einträge für Belege. Sie dürfen die Datei deshalb nur lesen, solange
+/// nichts von einer KI oder aus dem Lesepult darin steht.
 pub(crate) fn lesbar_ab_setzen(s: &Schreiber) -> Result<()> {
     s.tx.execute(
         "UPDATE projekt_angaben SET lesbar_ab = \
-         CASE WHEN EXISTS (SELECT 1 FROM citations WHERE durchgang_id IS NOT NULL) \
-         THEN 7 ELSE 5 END WHERE lesbar_ab <= 7",
+         CASE WHEN EXISTS (SELECT 1 FROM lesepult_fundstellen) THEN 8 \
+         WHEN EXISTS (SELECT 1 FROM citations WHERE durchgang_id IS NOT NULL) \
+         THEN 7 ELSE 5 END WHERE lesbar_ab <= 8",
         [],
     )?;
     Ok(())

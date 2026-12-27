@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::durchgang::lesbar_ab_setzen;
 use crate::kennung::{Uebergang, kennung_weitergeben};
+use crate::lesepult::haeuser_der_nennungen;
 use crate::schreiben::{
     FundstelleId, HausId, NeueFundstelle, NeuePerson, NeuesEreignis, PersonId, QuelleId, Schreiber,
 };
@@ -138,9 +139,29 @@ pub(crate) fn speichern_in(
     let angabe = text(&e.angabe).ok_or_else(|| {
         Fehler::Ungueltig("Bitte die Stelle in der Quelle angeben, etwa „S. 34“.".into())
     })?;
-    let nennungen: Vec<&ErfassteNennung> = e.nennungen.iter().filter(|n| !n.ist_leer()).collect();
+    // Zählung des bisherigen Hauses, wenn die Fundstelle aus dem Lesepult kommt: Ein Band dort
+    // kann über den Wechsel der Zählung reichen.
+    let aus_lesepult: Option<Option<i64>> = match id {
+        Some(id) => {
+            s.tx.query_row(
+                "SELECT h.zaehlung_id FROM citations c LEFT JOIN houses h ON h.id = c.haus_id \
+                 WHERE c.id = ?1 AND c.id IN (SELECT id FROM lesepult_fundstellen)",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+        }
+        None => None,
+    };
+    // Ein Kind ohne Namen kommt aus dem Lesepult mit leerem Namen
+    let ohne_namen = |n: &ErfassteNennung| aus_lesepult.is_some() && n.ereignis.is_some();
+    let nennungen: Vec<&ErfassteNennung> = e
+        .nennungen
+        .iter()
+        .filter(|n| !n.ist_leer() || ohne_namen(n))
+        .collect();
     for (i, n) in e.nennungen.iter().enumerate() {
-        if !n.ist_leer() && n.nachname.trim().is_empty() {
+        if !ohne_namen(n) && !n.ist_leer() && n.nachname.trim().is_empty() {
             return Err(Fehler::Ungueltig(format!(
                 "In Zeile {} fehlt der Nachname.",
                 i + 1
@@ -155,7 +176,10 @@ pub(crate) fn speichern_in(
     if quelle_da.is_none() {
         return Err(Fehler::Ungueltig("Bitte eine Quelle wählen.".into()));
     }
-    let zaehlung = s.quelle_zaehlung(QuelleId(e.quelle))?;
+    let zaehlung = match aus_lesepult.flatten() {
+        Some(z) => z,
+        None => s.quelle_zaehlung(QuelleId(e.quelle))?,
+    };
     let haus = match text(&e.haus) {
         Some(nr) => Some(s.haus_in(zaehlung, &nr)?),
         None => None,
@@ -191,7 +215,10 @@ pub(crate) fn speichern_in(
             FundstelleId(id)
         }
     };
-    nennungen_schreiben(s, fid, haus, &nennungen, unklar)?;
+    nennungen_schreiben(s, fid, haus, &nennungen, unklar, aus_lesepult.is_some())?;
+    if aus_lesepult.is_some() {
+        haeuser_der_nennungen(s, fid.0)?;
+    }
     s.gebaeude_erfassen(fid, haus, &e.gebaeude)?;
     Ok(fid.0)
 }
@@ -217,6 +244,7 @@ fn nennungen_schreiben(
     haus: Option<HausId>,
     nennungen: &[&ErfassteNennung],
     mut unklar: Option<&mut Vec<String>>,
+    aus_lesepult: bool,
 ) -> Result<()> {
     let mut stmt = s.tx.prepare(
         "SELECT e.id, e.person_id, p.vorname, p.nachname, e.haus_id FROM event_citations ec \
@@ -244,7 +272,8 @@ fn nennungen_schreiben(
                 zusatz: text(&n.zusatz),
                 ..Default::default()
             };
-            match (haus, unklar.as_deref_mut()) {
+            // gleiche Namen im selben Haus sagen dort nichts: verbunden wird erst beim Prüfen
+            match (haus.filter(|_| !aus_lesepult), unklar.as_deref_mut()) {
                 (Some(h), Some(unklar)) => {
                     let (id, mehrdeutig) = s.person_im_haus_eindeutig(h, &p)?;
                     if mehrdeutig {
@@ -260,7 +289,7 @@ fn nennungen_schreiben(
             Some((eid, pid, v, nn, alt_haus)) => {
                 let gleich = gleicher_name((v, nn), (vorname, nachname));
                 // Personen gelten nur innerhalb eines Hauses als dieselbe
-                let person_id = if gleich && *alt_haus == haus.map(|h| h.0) {
+                let person_id = if gleich && (aus_lesepult || *alt_haus == haus.map(|h| h.0)) {
                     *pid
                 } else {
                     person(s)?.0

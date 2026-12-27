@@ -46,13 +46,15 @@ pub enum PaarFilter {
     Generation,
     GleicheQuelle,
     AltJung,
+    Gemeinsam,
 }
 
 impl PaarFilter {
-    pub const ALLE: [PaarFilter; 7] = [
+    pub const ALLE: [PaarFilter; 8] = [
         PaarFilter::Alle,
         PaarFilter::GleichesHaus,
         PaarFilter::BuergerBesitzer,
+        PaarFilter::Gemeinsam,
         PaarFilter::Umzug,
         PaarFilter::Generation,
         PaarFilter::AltJung,
@@ -68,6 +70,7 @@ impl PaarFilter {
             PaarFilter::Generation => "Generation?",
             PaarFilter::GleicheQuelle => "Dieselbe Quelle",
             PaarFilter::AltJung => "Alt → Jung",
+            PaarFilter::Gemeinsam => "Beruf oder Familie gleich",
         }
     }
 
@@ -81,6 +84,7 @@ impl PaarFilter {
             PaarFilter::Generation => matches!(e, Einschaetzung::Generation { .. }),
             PaarFilter::GleicheQuelle => matches!(e, Einschaetzung::GleicheQuelle { .. }),
             PaarFilter::AltJung => matches!(e, Einschaetzung::AltJung { .. }),
+            PaarFilter::Gemeinsam => matches!(e, Einschaetzung::Gemeinsam { .. }),
         };
         self == PaarFilter::Alle || h.einschaetzungen.iter().any(art)
     }
@@ -259,7 +263,16 @@ pub fn hinweis_text(e: &Einschaetzung, paar: &PersonenPaar) -> String {
                 kurz(j)
             )
         }
+        Einschaetzung::Gemeinsam { was, .. } => gross(&was.join(", ")),
     }
+}
+
+/// Erster Buchstabe groß.
+fn gross(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|x| x.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }
 
 /// Kurzer Hinweis für die Arbeitsliste (die Häuser stehen dort schon darüber).
@@ -280,6 +293,7 @@ fn hinweis_kurz(e: &Einschaetzung) -> String {
         Einschaetzung::Generation { abstand } => format!("Generation? {abstand} Jahre Abstand"),
         Einschaetzung::GleicheQuelle { quelle } => format!("Dieselbe Quelle ({quelle})"),
         Einschaetzung::AltJung { .. } => "„alt“ und „jung“: Vater → Sohn?".into(),
+        Einschaetzung::Gemeinsam { was, .. } => gross(&was.join(", ")),
     }
 }
 
@@ -607,7 +621,7 @@ fn jahr_text<'a>(n: &kern::PersonNennung) -> Option<Element<'a, Message>> {
     }
 }
 
-/// Personenkarte: Name, Berufe, Zeitraum, Vater und Söhne; darunter die Nennungen nach
+/// Personenkarte: Name, Berufe, Zeitraum, Familie; darunter die Nennungen nach
 /// Haus mit Zugriff auf das Original.
 fn karte<'a>(
     p: &'a ProjektTab,
@@ -645,19 +659,8 @@ fn karte<'a>(
     };
     let mut angaben = column![angabe("Zeitraum", zeitraum)].spacing(4);
     if let Some(a) = ansicht {
-        if let Some(v) = &a.vater {
-            angaben = angaben.push(angabe("Vater", wert(v.name.clone())));
-        }
-        if !a.soehne.is_empty() {
-            let namen: Vec<&str> = a.soehne.iter().map(|s| s.name.as_str()).collect();
-            angaben = angaben.push(angabe(
-                if a.soehne.len() == 1 {
-                    "Sohn"
-                } else {
-                    "Söhne"
-                },
-                wert(namen.join(", ")),
-            ));
+        for (titel, namen) in crate::haeuser::angehoerige(a) {
+            angaben = angaben.push(angabe(titel, wert(namen.join(", "))));
         }
     }
 
@@ -692,6 +695,9 @@ fn karte<'a>(
                     s.push_str(&format!(" · {b}"));
                 }
                 c = c.push(klein(s));
+            }
+            for h in crate::ui::lesepult_hinweise(n.haus_vermutet, n.namenshilfe, n.nach_regel) {
+                c = c.push(klein(h));
             }
             c = c.push(crate::original::werkzeuge(
                 p,

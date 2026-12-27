@@ -305,7 +305,13 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                     "{} Fundstellen, {} zu prüfen{}",
                     q.fundstellen,
                     q.pruefen,
-                    if q.von_ki { ", von KI angelegt" } else { "" }
+                    if q.aus_lesepult {
+                        ", aus dem Lesepult"
+                    } else if q.von_ki {
+                        ", von KI angelegt"
+                    } else {
+                        ""
+                    }
                 ))
                 .size(14)
                 .font(stil::SANS)
@@ -460,7 +466,12 @@ fn fundstellen_teil<'a>(
             klein("Fundstelle").into(),
             klein("Haus").into(),
             klein("Zeilen").into(),
-            klein("Besitzer in der Reihenfolge der Quelle").into(),
+            klein(if q.aus_lesepult {
+                "Genannte in der Reihenfolge der Quelle"
+            } else {
+                "Besitzer in der Reihenfolge der Quelle"
+            })
+            .into(),
             klein("Status").into()
         )
         .padding([8, 12])
@@ -481,7 +492,9 @@ fn fundstellen_teil<'a>(
             .into(),
             None => klein("–").into(),
         };
-        let status: Element<'static, Message> = if f.von_ki {
+        let status: Element<'static, Message> = if f.aus_lesepult {
+            crate::lesepult::marke(f.pruefen)
+        } else if f.von_ki {
             crate::ki::marke(f.pruefen)
         } else if f.pruefen {
             container(text("prüfen").size(12).font(stil::SANS_HALBFETT))

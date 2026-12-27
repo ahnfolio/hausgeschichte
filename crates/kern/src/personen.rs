@@ -10,6 +10,7 @@ use rusqlite::params;
 
 use crate::kennung::{Uebergang, kennung_weitergeben};
 use crate::ueber_haeuser::Zeitraum;
+use crate::umfeld::{Umfeld, umfelder};
 use crate::zaehlungen::{schluessel, vereinfachen};
 use crate::zusatz::{Generation, alt_und_jung, generationen};
 use crate::{Fehler, Projekt, Result, Schreiber};
@@ -28,6 +29,12 @@ pub struct NennungKurz {
     pub rolle: String,
     pub name_original: Option<String>,
     pub zusatz: Option<String>,
+    pub beruf: Option<String>,
+    /// Die Hausnummer hat das Lesepult erschlossen, oft gerade aus dem Namen: Dass die Person im
+    /// selben Haus steht, belegt dann nichts.
+    pub haus_vermutet: bool,
+    /// Der Name wurde mit Hilfe dieser Projektdatei gelesen: kein eigener Beleg.
+    pub namenshilfe: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -39,6 +46,8 @@ pub struct PersonKurz {
     /// „alt“ oder „jung“, wenn ein Zusatz es sagt.
     pub generation: Option<Generation>,
     pub nennungen: Vec<NennungKurz>,
+    /// Beruf und Familie, aus allen Häusern.
+    pub umfeld: Umfeld,
 }
 
 /// Was die Gruppe vorschlägt.
@@ -60,10 +69,27 @@ pub struct NamensGruppe {
     pub personen: Vec<PersonKurz>,
 }
 
+impl NamensGruppe {
+    /// Was die Personen außer dem Namen verbindet, jede Aussage einmal.
+    pub fn gemeinsam(&self) -> Vec<String> {
+        let mut aus: Vec<String> = Vec::new();
+        for (i, a) in self.personen.iter().enumerate() {
+            for b in &self.personen[i + 1..] {
+                for g in a.umfeld.gemeinsam(&b.umfeld) {
+                    if !aus.contains(&g) {
+                        aus.push(g);
+                    }
+                }
+            }
+        }
+        aus
+    }
+}
+
 /// Personen eines Hauses: Nummer, Zählung, (Person, (Vorname, Nachname)).
 type HausPersonen = (String, String, Vec<(i64, (String, String))>);
 
-fn abstand_hoechstens_eins(a: &str, b: &str) -> bool {
+pub(crate) fn abstand_hoechstens_eins(a: &str, b: &str) -> bool {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     if a.len().abs_diff(b.len()) > 1 {
         return false;
@@ -95,6 +121,9 @@ pub(crate) struct Vergleichsname {
 impl Vergleichsname {
     pub fn neu(vorname: &str, nachname: &str) -> Option<Vergleichsname> {
         let erstes = vorname.split_whitespace().next()?;
+        if nachname.trim().is_empty() {
+            return None;
+        }
         Some(Vergleichsname {
             vor: schluessel(erstes),
             vor_roh: vereinfachen(erstes),
@@ -115,7 +144,7 @@ impl Vergleichsname {
 
 /// Gleiche Person nach Schreibung? Vorname (erstes Wort) und Nachname in vereinfachter
 /// Schreibung gleich; einer von beiden darf bei mindestens 5 Buchstaben um ein Zeichen
-/// abweichen (Tippfehler wie „Micheö“). Ohne Vornamen (Gemeinde, Kirche) nie.
+/// abweichen (Tippfehler wie „Micheö“). Ohne Vor- oder Nachnamen (Gemeinde, Kind) nie.
 pub(crate) fn aehnlich(a: &(String, String), b: &(String, String)) -> bool {
     match (
         Vergleichsname::neu(&a.0, &a.1),
@@ -203,6 +232,7 @@ impl Projekt {
     /// zwei Personen: Das Paar kommt als eigene Gruppe „Vater → Sohn?“ (der Alte ist Vater).
     pub fn aehnliche_namen(&self) -> Result<Vec<NamensGruppe>> {
         let gens = generationen(&self.conn)?;
+        let umfeld = umfelder(&self.conn)?;
         let vaeter: HashMap<i64, i64> = self
             .conn
             .prepare("SELECT id, vater_id FROM persons WHERE vater_id IS NOT NULL")?
@@ -312,6 +342,7 @@ impl Projekt {
                     zeitraum,
                     generation: gens.get(&id).copied(),
                     nennungen,
+                    umfeld: umfeld.get(&id).cloned().unwrap_or_default(),
                 })
             };
             for glieder in nach_wurzel.into_values().filter(|g| g.len() > 1) {
@@ -343,9 +374,12 @@ impl Projekt {
     fn nennungen_im_haus(&self, person: i64, haus: i64) -> Result<Vec<NennungKurz>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT coalesce(s.signatur, s.titel), c.angabe, e.jahr, e.typ, e.name_original, \
-             e.id, c.id, s.id, s.von, s.bis, e.zusatz \
+             e.id, c.id, s.id, s.von, s.bis, e.zusatz, e.beruf, coalesce(l.haus_vermutet, 0), \
+             coalesce(n.namenshilfe, 0) \
              FROM events e JOIN event_citations ec ON ec.event_id = e.id \
              JOIN citations c ON c.id = ec.citation_id JOIN sources s ON s.id = c.source_id \
+             LEFT JOIN lesepult_eintraege l ON l.citation_id = c.id \
+             LEFT JOIN lesepult_nennungen n ON n.event_id = e.id \
              WHERE e.person_id = ?1 AND e.haus_id = ?2 ORDER BY s.von, s.id, c.zeilen_von, e.id",
         )?;
         let liste = stmt
@@ -362,6 +396,9 @@ impl Projekt {
                     rolle: r.get(3)?,
                     name_original: r.get(4)?,
                     zusatz: r.get(10)?,
+                    beruf: r.get(11)?,
+                    haus_vermutet: r.get(12)?,
+                    namenshilfe: r.get(13)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;

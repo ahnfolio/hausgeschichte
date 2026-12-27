@@ -359,7 +359,8 @@ pub(crate) fn person_der_auswahl(h: &HausAnsicht, ereignis: i64) -> Option<&Nenn
 fn namen<'a>(q: &'a QuelleImHaus, gewaehlt: Option<i64>) -> Element<'a, Message> {
     let mut reihe = row![].spacing(6).align_y(Alignment::Center);
     let mut irgendwer = false;
-    for (fi, f) in q.fundstellen.iter().enumerate() {
+    let fundstellen = q.fundstellen.iter().filter(|f| f.lesepult.is_none());
+    for (fi, f) in fundstellen.enumerate() {
         let genannt: Vec<&NennungDetail> = f
             .nennungen
             .iter()
@@ -413,7 +414,8 @@ fn namen<'a>(q: &'a QuelleImHaus, gewaehlt: Option<i64>) -> Element<'a, Message>
     if !irgendwer {
         reihe = reihe.push(klein("keine Besitzer genannt"));
     }
-    if q.fundstellen.iter().any(|f| f.status_pruefen) {
+    let offen = |f: &FundstelleDetail| f.status_pruefen && f.lesepult.is_none();
+    if q.fundstellen.iter().any(offen) {
         reihe = reihe.push(
             container(text("prüfen").size(12).font(stil::SANS_HALBFETT))
                 .padding([2, 8])
@@ -636,36 +638,47 @@ pub fn haus<'a>(p: &'a ProjektTab, h: &'a HausAnsicht) -> Element<'a, Message> {
     .align_y(Alignment::Center);
 
     let (a, b) = achse(h);
-    let mut jahre: Vec<i32> = h
+    // Kirchenbücher aus dem Lesepult stehen in einem eigenen Abschnitt
+    let quellen: Vec<&QuelleImHaus> = h
         .quellen
+        .iter()
+        .filter(|q| q.fundstellen.iter().any(|f| f.lesepult.is_none()))
+        .collect();
+    let mut jahre: Vec<i32> = quellen
         .iter()
         .flat_map(|q| [q.quelle.von, q.quelle.bis])
         .flatten()
         .collect();
     jahre.extend(
-        h.quellen
+        quellen
             .iter()
             .flat_map(|q| &q.fundstellen)
+            .filter(|f| f.lesepult.is_none())
             .flat_map(|f| &f.nennungen)
             .filter_map(|n| n.jahr),
     );
-    let zusammenfassung = format!(
-        "{}Genannt {} in {} {}.",
-        h.lage
-            .as_ref()
-            .map(|l| format!("{}. ", erster_gross(l)))
-            .unwrap_or_default(),
-        match (jahre.iter().min(), jahre.iter().max()) {
-            (Some(x), Some(y)) => format!("von {x} bis {y}"),
-            _ => "ohne Jahr".into(),
-        },
-        h.quellen.len(),
-        if h.quellen.len() == 1 {
-            "Quelle"
-        } else {
-            "Quellen"
-        }
-    );
+    let lage = h
+        .lage
+        .as_ref()
+        .map(|l| format!("{}. ", erster_gross(l)))
+        .unwrap_or_default();
+    let zusammenfassung = if quellen.is_empty() && !h.quellen.is_empty() {
+        format!("{lage}Bisher nur aus Kirchenbüchern bekannt.")
+    } else {
+        format!(
+            "{lage}Genannt {} in {} {}.",
+            match (jahre.iter().min(), jahre.iter().max()) {
+                (Some(x), Some(y)) => format!("von {x} bis {y}"),
+                _ => "ohne Jahr".into(),
+            },
+            quellen.len(),
+            if quellen.len() == 1 {
+                "Quelle"
+            } else {
+                "Quellen"
+            }
+        )
+    };
     let gewaehlt = p
         .auswahl
         .and_then(|e| person_der_auswahl(h, e))
@@ -679,10 +692,11 @@ pub fn haus<'a>(p: &'a ProjektTab, h: &'a HausAnsicht) -> Element<'a, Message> {
         ]
         .spacing(18)
     ];
-    for q in &h.quellen {
+    for q in quellen {
         let punkte: Vec<i32> = q
             .fundstellen
             .iter()
+            .filter(|f| f.lesepult.is_none())
             .flat_map(|f| &f.nennungen)
             .filter_map(|n| n.jahr)
             .collect();
@@ -768,6 +782,7 @@ pub fn haus<'a>(p: &'a ProjektTab, h: &'a HausAnsicht) -> Element<'a, Message> {
             },
             karte
         ]
+        .extend(crate::lesepult::genannt(h, gewaehlt))
         .spacing(20)
         .padding([20, 40]),
     )
@@ -976,7 +991,27 @@ fn jahre_im_haus(h: &kern::NennungenImHaus) -> Option<(String, bool)> {
     Some((format!("Quellen {}", spanne(von, bis)), true))
 }
 
-/// Herkunft-Leiste: die anderen Häuser der Person, Vater und Söhne, ähnliche Personen.
+/// Angehörige einer Person mit Bezeichnung, nur was bekannt ist.
+pub(crate) fn angehoerige(a: &kern::PersonAnsicht) -> Vec<(&'static str, Vec<&str>)> {
+    let mut aus = Vec::new();
+    for (titel, einer) in [("Vater", &a.vater), ("Mutter", &a.mutter)] {
+        if let Some(x) = einer {
+            aus.push((titel, vec![x.name.as_str()]));
+        }
+    }
+    for (eins, viele, liste) in [
+        ("Ehe mit", "Ehen mit", &a.ehepartner),
+        ("Kind", "Kinder", &a.kinder),
+    ] {
+        if !liste.is_empty() {
+            let titel = if liste.len() == 1 { eins } else { viele };
+            aus.push((titel, liste.iter().map(|x| x.name.as_str()).collect()));
+        }
+    }
+    aus
+}
+
+/// Herkunft-Leiste: die anderen Häuser der Person, die Familie, ähnliche Personen.
 fn person_abschnitt<'a>(
     a: &'a kern::PersonAnsicht,
     h: &'a HausAnsicht,
@@ -1029,7 +1064,7 @@ fn person_abschnitt<'a>(
     }
     let verwandt = |titel: &'a str, namen: Vec<&'a str>| {
         row![
-            klein(titel).width(48),
+            klein(titel).width(56),
             text(namen.join(", "))
                 .size(13)
                 .font(stil::SANS)
@@ -1037,20 +1072,9 @@ fn person_abschnitt<'a>(
         ]
         .spacing(8)
     };
-    if let Some(v) = &a.vater {
+    for (titel, namen) in angehoerige(a) {
         leer = false;
-        c = c.push(verwandt("Vater", vec![v.name.as_str()]));
-    }
-    if !a.soehne.is_empty() {
-        leer = false;
-        c = c.push(verwandt(
-            if a.soehne.len() == 1 {
-                "Sohn"
-            } else {
-                "Söhne"
-            },
-            a.soehne.iter().map(|s| s.name.as_str()).collect(),
-        ));
+        c = c.push(verwandt(titel, namen));
     }
     if aehnliche > 0 {
         leer = false;
@@ -1193,7 +1217,9 @@ fn herkunft<'a>(
         .padding([5, 10])
         .style(stil::knopf)
         .on_press(Message::FundstelleBearbeiten(f.id));
-        if f.von_ki {
+        if f.lesepult.is_some() {
+            kopf_f = kopf_f.push(crate::lesepult::marke(f.status_pruefen));
+        } else if f.von_ki {
             kopf_f = kopf_f.push(crate::ki::marke(f.status_pruefen));
         } else if f.status_pruefen {
             kopf_f = kopf_f.push(
@@ -1221,13 +1247,18 @@ fn herkunft<'a>(
             row![
                 klein(match f.zeilen {
                     Some((v, b)) => format!("Zeilen {v}–{b} der Abschrift"),
+                    None if f.lesepult.is_some() => String::new(),
                     None => "ohne Zeilenangabe".into(),
                 })
                 .width(Length::Fill),
                 bearbeiten
             ]
             .align_y(Alignment::Center),
-            originaltext(f, &hell),
+            if f.lesepult.is_some() && f.original.is_empty() {
+                crate::lesepult::angaben(f, gewaehlt.person_id)
+            } else {
+                originaltext(f, &hell)
+            },
         ]
         .spacing(6);
         if !andere.is_empty() {
@@ -1248,10 +1279,14 @@ fn herkunft<'a>(
         }
         if let Some(g) = f.pruefgruende.first().filter(|_| f.status_pruefen) {
             abschnitt = abschnitt.push(
-                text(format!("Zu prüfen: {}", f.pruefgruende.join("; ")))
-                    .size(12)
-                    .font(stil::SANS)
-                    .style(stil::bernstein),
+                text(if f.lesepult.is_some() {
+                    format!("Offen im Lesepult: {}", f.pruefgruende.join("; "))
+                } else {
+                    format!("Zu prüfen: {}", f.pruefgruende.join("; "))
+                })
+                .size(12)
+                .font(stil::SANS)
+                .style(stil::bernstein),
             );
             let _ = g;
         }

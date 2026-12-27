@@ -111,6 +111,7 @@ pub fn umschalter(p: &ProjektTab) -> Element<'_, Message> {
         knopf("Nach Art".into(), PruefArt::Arten),
         knopf(namen, PruefArt::Namen),
         knopf(personen, PruefArt::Personen),
+        knopf("Familiennamen".into(), PruefArt::Familien),
         knopf("Regeln".into(), PruefArt::Regeln),
         knopf(
             match crate::ki::offen(p) {
@@ -118,6 +119,13 @@ pub fn umschalter(p: &ProjektTab) -> Element<'_, Message> {
                 n => format!("Von KI {n}"),
             },
             PruefArt::Ki
+        ),
+        knopf(
+            match p.lesepult.offen() {
+                0 => "Aus Lesepult".to_string(),
+                n => format!("Aus Lesepult {n}"),
+            },
+            PruefArt::Lesepult
         )
     ]
     .spacing(4)
@@ -192,6 +200,9 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
             }
             let mut original =
                 format!("im Original: {}", n.name_original.as_deref().unwrap_or("–"));
+            if let Some(b) = &n.beruf {
+                original.push_str(&format!(" · {b}"));
+            }
             if let Some(zu) = &n.zusatz {
                 original.push_str(&format!(" · Zusatz: {zu}"));
             }
@@ -199,6 +210,11 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                 column![
                     text(z).size(13).font(stil::SANS),
                     klein(original),
+                    column(
+                        ui::lesepult_hinweise(n.haus_vermutet, n.namenshilfe, false)
+                            .into_iter()
+                            .map(|h| klein(h).into())
+                    ),
                     crate::original::werkzeuge(
                         p,
                         n.fundstelle_id,
@@ -265,7 +281,33 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                     "en"
                 }
             )));
-        let mut karte = column![kopf, nennungen].spacing(8);
+        let mut familie = column![].spacing(2);
+        let u = &person.umfeld;
+        for (titel, namen) in [
+            ("Beruf", u.berufe.clone()),
+            ("Ehe mit", u.ehepartner()),
+            ("Kinder", u.kinder()),
+            ("Vater", u.vater().into_iter().collect()),
+            ("Mutter", u.mutter().into_iter().collect()),
+        ] {
+            if !namen.is_empty() {
+                familie = familie.push(
+                    row![
+                        klein(titel).width(64),
+                        text(namen.join(", "))
+                            .size(13)
+                            .font(stil::SANS)
+                            .width(Length::Fill)
+                    ]
+                    .spacing(8),
+                );
+            }
+        }
+        let mut karte = column![kopf].spacing(8);
+        if !u.ist_leer() {
+            karte = karte.push(familie);
+        }
+        karte = karte.push(nennungen);
         if !vater_sohn || g.personen.len() > 2 {
             karte = karte.push(knoepfe);
         }
@@ -333,6 +375,12 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                     .style(stil::text2),
             ]
             .spacing(4),
+            column(g.gemeinsam().into_iter().map(|x| {
+                text(format!("Auch gleich: {x}"))
+                    .size(14)
+                    .font(stil::SANS_HALBFETT)
+                    .into()
+            })),
             personen,
             unten,
         ]

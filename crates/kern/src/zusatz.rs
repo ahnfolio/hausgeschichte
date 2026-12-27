@@ -188,7 +188,8 @@ pub(crate) fn genitiv_nachtragen(tx: &rusqlite::Transaction<'_>) -> crate::Resul
          coalesce(p.zusatz, ''), coalesce(p.stand, '') \
          FROM citations c JOIN event_citations ec ON ec.citation_id = c.id \
          JOIN events e ON e.id = ec.event_id JOIN persons p ON p.id = e.person_id \
-         WHERE e.typ NOT IN ('Eintritt', 'Austritt') AND (c.status = 'pruefen' \
+         WHERE e.typ NOT IN ('Eintritt', 'Austritt') \
+         AND c.id NOT IN (SELECT id FROM lesepult_fundstellen) AND (c.status = 'pruefen' \
            OR (c.pruefgrund IS NULL AND coalesce(c.notizen, '') = '')) \
          AND coalesce(c.pruefgrund, '') NOT LIKE '%Genitiv-s?%' \
          AND coalesce(c.notizen, '') NOT LIKE '%Genitiv-s?%' ORDER BY c.id, e.id",

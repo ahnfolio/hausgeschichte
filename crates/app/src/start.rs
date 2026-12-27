@@ -124,6 +124,12 @@ pub fn datei_ansicht(app: &App) -> Element<'_, Message> {
             false,
         ))
         .push(leisten_knopf(
+            "Aus Lesepult einlesen …",
+            "",
+            projekt_offen.then_some(Message::Lesepult(crate::lesepult::Nachricht::Waehlen)),
+            false,
+        ))
+        .push(leisten_knopf(
             "Karte importieren …",
             "",
             projekt_offen.then_some(Message::KarteImportieren),

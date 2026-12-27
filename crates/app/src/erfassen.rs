@@ -111,15 +111,15 @@ fn entwurf_von(p: &ProjektTab, id: i64) -> Result<Option<ErfassungsEntwurf>, Str
     if zeilen.is_empty() {
         zeilen.push(neue_zeile(None));
     }
-    let pruefgruende = p
-        .projekt
-        .fundstelle(id)
-        .map_err(|e| e.to_string())?
+    let fundstelle = p.projekt.fundstelle(id).map_err(|e| e.to_string())?;
+    let aus_lesepult = fundstelle.as_ref().is_some_and(|f| f.lesepult.is_some());
+    let pruefgruende = fundstelle
         .filter(|f| f.status_pruefen)
         .map(|f| f.pruefgruende)
         .unwrap_or_default();
     Ok(Some(ErfassungsEntwurf {
         aus_pruefen: false,
+        aus_lesepult,
         pruefgruende,
         vorher,
         id: Some(id),
@@ -178,6 +178,7 @@ pub fn update(app: &mut App, m: Message) {
                     gebaeude_arten: gebaeude_arten(p),
                     aus_pruefen: false,
                     pruefgruende: Vec::new(),
+                    aus_lesepult: false,
                     vorher: None,
                 });
             }
@@ -765,7 +766,15 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
 
     let mut spalte = column![kopf].spacing(16).max_width(1180);
     if !e.pruefgruende.is_empty() {
-        let mut gruende = column![halbfett("Zu prüfen", 14)].spacing(4);
+        let mut gruende = column![halbfett(
+            if e.aus_lesepult {
+                "Offen im Lesepult"
+            } else {
+                "Zu prüfen"
+            },
+            14
+        )]
+        .spacing(4);
         for g in &e.pruefgruende {
             gruende = gruende.push(
                 text(g.as_str())
@@ -774,15 +783,22 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
                     .style(stil::bernstein),
             );
         }
-        gruende = gruende.push(klein(
-            "Im Originaltext nachsehen, was gemeint ist, und unten berichtigen. Nichts ergänzen, was dort nicht steht.",
-        ));
+        gruende = gruende.push(klein(if e.aus_lesepult {
+            "Wird im Lesepult am Foto geklärt; der Vermerk verschwindet danach von selbst."
+        } else {
+            "Im Originaltext nachsehen, was gemeint ist, und unten berichtigen. Nichts ergänzen, was dort nicht steht."
+        }));
         spalte = spalte.push(
             container(gruende)
                 .padding([12, 16])
                 .width(Length::Fill)
                 .style(stil::pruefen_marke),
         );
+    }
+    if e.aus_lesepult {
+        spalte = spalte.push(klein(
+            "Aus dem Lesepult. Was du hier änderst, bleibt hier und ändert die Abschrift nicht. Ändert sich dieselbe Angabe später auch im Lesepult, wirst du gefragt.",
+        ).size(13));
     }
     // Die Knöpfe stehen fest unter dem Scrollbereich, damit Speichern auch bei vielen
     // Personen und Gebäuden oder in kleinen Fenstern immer erreichbar ist.

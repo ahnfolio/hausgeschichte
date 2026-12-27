@@ -35,6 +35,18 @@ pub(crate) fn quelle_aendern_in(conn: &Connection, id: i64, q: &NeueQuelle) -> R
 impl Projekt {
     /// Setzt die Fundstelle auf „ok“. Der Prüfgrund bleibt als Vermerk erhalten.
     pub fn als_geprueft(&mut self, fundstelle: i64) -> Result<()> {
+        let aus_lesepult: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM lesepult_fundstellen WHERE id = ?1)",
+            [fundstelle],
+            |r| r.get(0),
+        )?;
+        if aus_lesepult {
+            return Err(Fehler::Ungueltig(
+                "Offenes aus dem Lesepult wird im Lesepult geklärt. Der Vermerk verschwindet dann \
+                 von selbst."
+                    .into(),
+            ));
+        }
         self.conn.execute(
             "UPDATE citations SET status = 'ok' WHERE id = ?1",
             [fundstelle],

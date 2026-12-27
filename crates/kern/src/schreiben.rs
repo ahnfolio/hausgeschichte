@@ -200,7 +200,8 @@ impl Schreiber<'_> {
 
     /// Dieselbe Person im selben Haus (gleicher Vorname, Nachname und Stand) wird wiederverwendet.
     /// Steht beim einen „alt“, beim anderen „jung“ (auch „sen.“, „jun.“ …), sind es zwei
-    /// Personen, meist Vater und Sohn.
+    /// Personen, meist Vater und Sohn. Wer dort nur aus dem Lesepult bekannt ist, zählt nicht:
+    /// Damit verbindet erst ein Mensch beim Prüfen.
     pub fn person_im_haus(&self, haus: HausId, p: &NeuePerson) -> Result<PersonId> {
         use crate::zusatz::{alt_und_jung, generation_aus};
         let gesucht = (
@@ -217,7 +218,8 @@ impl Schreiber<'_> {
             "SELECT DISTINCT p.id, p.vorname, p.nachname, coalesce(p.stand, ''), \
              coalesce(p.zusatz, ''), (SELECT group_concat(coalesce(x.zusatz, ''), ', ') \
              FROM events x WHERE x.person_id = p.id) FROM persons p \
-             JOIN events e ON e.person_id = p.id WHERE e.haus_id = ?1",
+             JOIN events e ON e.person_id = p.id WHERE e.haus_id = ?1 \
+             AND e.id NOT IN (SELECT id FROM lesepult_ereignisse)",
         )?;
         let mut zeilen = stmt.query([haus.0])?;
         while let Some(z) = zeilen.next()? {
@@ -258,7 +260,8 @@ impl Schreiber<'_> {
     ) -> Result<(PersonId, bool)> {
         let mut stmt = self.tx.prepare_cached(
             "SELECT DISTINCT p.id, p.vorname, p.nachname FROM persons p \
-             JOIN events e ON e.person_id = p.id WHERE e.haus_id = ?1",
+             JOIN events e ON e.person_id = p.id WHERE e.haus_id = ?1 \
+             AND e.id NOT IN (SELECT id FROM lesepult_ereignisse)",
         )?;
         let gesucht = (schluessel(&p.vorname), schluessel(&p.nachname));
         let gleiche: Vec<i64> = stmt

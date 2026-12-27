@@ -10,11 +10,12 @@ use crate::aktualisierung::AktualisierungNachricht;
 use crate::app::{Message, Workspace};
 
 /// Kennungen aller eigenen Einträge (die Standardeinträge wie „Beenden“ kommen von macOS).
-pub const IDS: [&str; 16] = [
+pub const IDS: [&str; 17] = [
     "neu",
     "oeffnen",
     "datei-ansicht",
     "tabelle",
+    "lesepult",
     "exportieren",
     "tab-schliessen",
     "rueckgaengig",
@@ -36,6 +37,7 @@ pub fn nachricht(id: &str) -> Option<Message> {
         "oeffnen" => Message::Oeffnen,
         "datei-ansicht" => Message::DateiAnsicht,
         "tabelle" => Message::TabelleImportieren,
+        "lesepult" => Message::Lesepult(crate::lesepult::Nachricht::Waehlen),
         "exportieren" => Message::Exportieren,
         "tab-schliessen" => Message::AktivenTabSchliessen,
         "rueckgaengig" => Message::Rueckgaengig,
@@ -169,6 +171,7 @@ mod macos {
             "Tabelle importieren …",
             Some("CmdOrCtrl+Shift+I"),
         );
+        let lesepult = eintrag("lesepult", "Aus Lesepult einlesen …", None);
         let exportieren = eintrag("exportieren", "Für die Website exportieren …", None);
         let datei = Submenu::with_items(
             "Datei",
@@ -180,6 +183,7 @@ mod macos {
                 &eintrag("datei-ansicht", "Datei-Ansicht", Some("CmdOrCtrl+Shift+D")),
                 &trenner(),
                 &tabelle,
+                &lesepult,
                 &exportieren,
                 &trenner(),
                 &eintrag("tab-schliessen", "Projekt schließen", Some("CmdOrCtrl+W")),
@@ -248,7 +252,7 @@ mod macos {
         hilfe.set_as_help_menu_for_nsapp();
 
         let menue = Menu::with_items(&[&app, &datei, &bearbeiten, &ansicht, &fenster, &hilfe])?;
-        let mut projekt = vec![tabelle, exportieren, fundstelle, quelle];
+        let mut projekt = vec![tabelle, lesepult, exportieren, fundstelle, quelle];
         projekt.extend(ansichten);
         Ok(Griffe {
             _menue: menue,

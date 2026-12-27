@@ -231,7 +231,7 @@ fn herkunft_zeigt_auch_genannt_in() {
 }
 
 #[test]
-fn herkunft_zeigt_vater_und_soehne() {
+fn herkunft_zeigt_vater_und_kinder() {
     let (_d, mut app, person, _) = herkunft_nach_zusammenfuehren();
     // irgendeine andere Person als Sohn verknüpfen
     let sohn = app.projekt().unwrap().personen_paare[0].b.id;
@@ -246,7 +246,7 @@ fn herkunft_zeigt_vater_und_soehne() {
     })
     .unwrap();
     p.neu_laden().unwrap();
-    assert!(sichtbar(&app, "Sohn"), "Abschnitt Sohn");
+    assert!(sichtbar(&app, "Kind"), "Abschnitt Kind");
 }
 
 #[test]

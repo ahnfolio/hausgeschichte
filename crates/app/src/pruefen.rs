@@ -439,6 +439,8 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
         crate::app::PruefArt::Personen => return crate::personen::ansicht(p),
         crate::app::PruefArt::Regeln => return crate::regeln::ansicht(p),
         crate::app::PruefArt::Ki => return crate::ki::ansicht(p),
+        crate::app::PruefArt::Familien => return crate::familien::ansicht(p),
+        crate::app::PruefArt::Lesepult => return crate::lesepult::ansicht(p),
         crate::app::PruefArt::Fundstellen => {}
     }
     let Some(f) = &p.pruef_aktuell else {

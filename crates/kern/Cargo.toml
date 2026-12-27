@@ -14,6 +14,8 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+# Prüfsumme der Übergabedatei: dieselbe Version wie in der App
+sha2 = "0.10.9"
 thiserror = "2.0.21"
 
 [dev-dependencies]

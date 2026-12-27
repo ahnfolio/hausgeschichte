@@ -8,11 +8,13 @@ pub mod datum;
 pub mod durchgang;
 pub mod erfassen;
 pub mod export;
+pub mod familiennamen;
 pub mod folge;
 pub mod gebaeude;
 pub mod hausnummer;
 pub mod karte;
 pub mod kennung;
+pub mod lesepult;
 pub mod personen;
 pub mod projekt;
 pub mod pruefarten;
@@ -20,6 +22,7 @@ pub mod regeln;
 pub mod schreiben;
 pub mod suche;
 pub mod ueber_haeuser;
+pub mod umfeld;
 pub mod verlauf;
 pub mod vorschlag;
 pub mod zaehlungen;
@@ -27,8 +30,8 @@ pub mod zusatz;
 
 pub use abfragen::{PruefEintrag, Zaehler};
 pub use ansicht::{
-    FundstelleDetail, FundstelleZeile, HausAnsicht, HausKurz, NennungDetail, QuelleImHaus,
-    QuelleInfo,
+    FundstelleDetail, FundstelleZeile, HausAnsicht, HausKurz, LesepultFundstelle, LesepultNennung,
+    NennungDetail, QuelleImHaus, QuelleInfo,
 };
 pub use durchgang::{Durchgang, Eingetragen, KiFundstelle, Zuruecknahme};
 pub use erfassen::{ErfassteNennung, Erfassung};
