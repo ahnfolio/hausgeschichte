@@ -12,8 +12,8 @@ use std::time::{Duration, Instant, SystemTime};
 use iced::widget::{Space, button, checkbox, column, container, pick_list, row, scrollable, text};
 use iced::{Alignment, Element, Length, Task};
 use kern::lesepult::{
-    Antwort, Bericht, Entfernt, Frage, Lage, Lesefehler, LesepultProjekt, Uebergabe, Vorschau,
-    Zuordnung, lesen, uebergabedateien,
+    Antwort, Bericht, Entfernt, Frage, Lage, Lesefehler, LesepultProjekt, Rueckgabe, Uebergabe,
+    Vorschau, Zuordnung, lesen, uebergabedateien,
 };
 use kern::{FundstelleDetail, HausAnsicht, NennungDetail};
 
@@ -72,6 +72,8 @@ pub struct Zustand {
     pub vorschau: Option<Einlesen>,
     /// Rückfrage vor dem Entfernen (Kennung des Lesepult-Projekts).
     pub entfernen: Option<(String, Entfernt)>,
+    /// Was die Rückgabe einer ausgeliehenen Quelle ändern würde.
+    pub rueckgabe: Option<(Arc<Uebergabe>, Rueckgabe)>,
     /// Prüfsummen, zu denen schon eine Meldung kam oder deren Übernahme scheiterte.
     gemeldet: BTreeSet<String>,
     gescheitert: BTreeSet<String>,
@@ -110,6 +112,12 @@ pub enum Nachricht {
     Antworten(i64, Antwort),
     EntfernenFragen(Option<String>),
     Entfernen(String),
+    /// Eine Quelle von hier zum Klären ans Lesepult geben: Ziel wählen, dann schreiben.
+    Ausleihen(i64),
+    AusleihenNach(i64, Option<PathBuf>),
+    /// Die angesehene Rückgabe übernehmen oder schließen.
+    Zuruecknehmen,
+    RueckgabeSchliessen,
 }
 
 impl Nachricht {
@@ -134,6 +142,13 @@ impl ProjektTab {
     pub fn lesepult_laden(&mut self) -> kern::Result<()> {
         self.lesepult.projekte = self.projekt.lesepult_projekte()?;
         self.lesepult.fragen = self.projekt.lesepult_fragen()?;
+        // Die offene Vorschau folgt jeder Änderung, auch von einem anderen Programm.
+        if let Some((u, _)) = self.lesepult.rueckgabe.take()
+            && self.projekt.lesepult_lage(&u)? == Lage::Rueckgabe
+        {
+            let r = self.projekt.ausleihe_vorschau(&u)?;
+            self.lesepult.rueckgabe = Some((u, r));
+        }
         self.lesepult_angebote()
     }
 
@@ -145,11 +160,11 @@ impl ProjektTab {
             };
             let lage = self.projekt.lesepult_lage(u)?;
             let wartet = match lage {
-                Lage::Neu { .. } | Lage::NichtNeuer => true,
+                Lage::Neu { .. } | Lage::NichtNeuer | Lage::Rueckgabe => true,
                 Lage::Uebernehmen { automatisch } => {
                     !automatisch || self.lesepult.gescheitert.contains(&u.pruefsumme)
                 }
-                Lage::AnderesZiel | Lage::Unveraendert => false,
+                Lage::AnderesZiel | Lage::Unveraendert | Lage::FremdeAusleihe => false,
             };
             if wartet {
                 angebote.push(Angebot {
@@ -264,6 +279,19 @@ impl ProjektTab {
                         ),
                         false,
                     ));
+                }
+                Lage::Rueckgabe if self.lesepult.gemeldet.insert(u.pruefsumme.clone()) => {
+                    meldungen.push((
+                        format!(
+                            "{}: Aus dem Lesepult kommt „{}“ zurück. Ansehen unter „Prüfen › Aus Lesepult“.",
+                            self.name,
+                            u.titel()
+                        ),
+                        false,
+                    ));
+                }
+                Lage::FremdeAusleihe if self.lesepult.gemeldet.insert(u.pruefsumme.clone()) => {
+                    meldungen.push((format!("{}: {}", self.name, fremde_ausleihe(&u)), true));
                 }
                 _ => {}
             }
@@ -478,7 +506,13 @@ fn von_hand_oeffnen(
             u.titel(),
             p.name
         )),
+        Lage::FremdeAusleihe => Err(fremde_ausleihe(&u)),
         Lage::Unveraendert => Ok(Some(format!("„{}“ ist schon eingelesen.", u.titel()))),
+        Lage::Rueckgabe => {
+            rueckgabe_ansehen(p, u)?;
+            zeigen(p);
+            Ok(None)
+        }
         Lage::Neu { ziel_passt } => {
             vorschau_oeffnen(p, u, ziel_passt)?;
             Ok(None)
@@ -506,6 +540,47 @@ fn von_hand_oeffnen(
             })))
         }
     }
+}
+
+fn fremde_ausleihe(u: &Uebergabe) -> String {
+    format!(
+        "„{}“ ist eine ausgeliehene Quelle, aber dieses Projekt weiß davon nichts. Gehört sie zu einem anderen Dorf, bitte dort öffnen. Ist das Ausleihen rückgängig gemacht worden, bitte neu ausleihen.",
+        u.titel()
+    )
+}
+
+fn rueckgabe_ansehen(p: &mut ProjektTab, u: Arc<Uebergabe>) -> Result<(), String> {
+    let r = p.projekt.ausleihe_vorschau(&u).map_err(|e| e.to_string())?;
+    p.lesepult.rueckgabe = Some((u, r));
+    Ok(())
+}
+
+/// Dateiname für eine ausgeliehene Quelle.
+fn ausleihe_name(titel: &str) -> String {
+    let name: String = titel
+        .chars()
+        .map(|c| {
+            if "<>:\"/\\|?*".contains(c) || c.is_control() {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    format!("{}.lesepult", name.trim())
+}
+
+/// Der Punkt in „B. VII 1“ ist keine Endung: anhängen, nicht ersetzen.
+fn als_lesepult(ziel: PathBuf) -> PathBuf {
+    if ziel
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("lesepult"))
+    {
+        return ziel;
+    }
+    let mut name = ziel.into_os_string();
+    name.push(".lesepult");
+    name.into()
 }
 
 fn zeigen(p: &mut ProjektTab) {
@@ -549,6 +624,27 @@ pub fn update(app: &mut App, n: Nachricht) -> Task<Message> {
             app.melden("Die Übergabedatei wird gelesen …", false);
             return lesen_lassen(projekt, datei, true);
         }
+        Nachricht::Ausleihen(quelle) => {
+            let Some(q) = app
+                .projekt()
+                .and_then(|p| p.quellen.iter().find(|q| q.id == quelle))
+            else {
+                return Task::none();
+            };
+            let vorschlag = ausleihe_name(&q.titel);
+            return Task::perform(
+                async move {
+                    rfd::AsyncFileDialog::new()
+                        .set_title("Quelle für das Lesepult speichern")
+                        .set_file_name(vorschlag)
+                        .add_filter("Lesepult-Projekt", &["lesepult"])
+                        .save_file()
+                        .await
+                        .map(|h| h.path().to_path_buf())
+                },
+                move |z| Message::Lesepult(Nachricht::AusleihenNach(quelle, z)),
+            );
+        }
         Nachricht::Gelesen {
             projekt,
             datei,
@@ -582,6 +678,10 @@ fn klick(p: &mut ProjektTab, n: Nachricht) -> Result<Option<String>, String> {
     match n {
         Nachricht::Ansehen(summe) => {
             if let Some(a) = angebot(p, &summe) {
+                if a.lage == Lage::Rueckgabe {
+                    rueckgabe_ansehen(p, a.uebergabe)?;
+                    return Ok(None);
+                }
                 let ziel_passt = matches!(a.lage, Lage::Neu { ziel_passt: true });
                 vorschau_oeffnen(p, a.uebergabe, ziel_passt)?;
             }
@@ -674,6 +774,39 @@ fn klick(p: &mut ProjektTab, n: Nachricht) -> Result<Option<String>, String> {
             return Ok(Some(format!(
                 "„{titel}“ entfernt: {}. Strg+Z holt es zurück.",
                 anzahl(e.fundstellen, "Fundstelle", "Fundstellen")
+            )));
+        }
+        Nachricht::AusleihenNach(quelle, Some(ziel)) => {
+            let ziel = als_lesepult(ziel);
+            let a = p.aendern("Quelle ans Lesepult ausleihen", |pr| {
+                pr.quelle_ausleihen(quelle, &ziel)
+            })?;
+            p.lesepult_laden().map_err(kern)?;
+            return Ok(Some(format!(
+                "„{}“ mit {} liegt unter {}. Im Lesepult öffnen, Abkürzungen klären und wieder übergeben. Hier bleibt alles, wie es ist.",
+                a.titel,
+                anzahl(a.fundstellen, "Fundstelle", "Fundstellen"),
+                ziel.display()
+            )));
+        }
+        Nachricht::RueckgabeSchliessen => p.lesepult.rueckgabe = None,
+        Nachricht::Zuruecknehmen => {
+            let Some((u, _)) = &p.lesepult.rueckgabe else {
+                return Ok(None);
+            };
+            let u = u.clone();
+            p.projekt
+                .lesepult_sichern(u.herkunft())
+                .map_err(|e| format!("Keine Sicherung möglich, deshalb nichts übernommen: {e}"))?;
+            let r = p.aendern(&format!("Geklärtes übernehmen ({})", u.titel()), |pr| {
+                pr.ausleihe_zuruecknehmen(&u)
+            })?;
+            p.neu_laden_mit_stellen()?;
+            let n: usize = r.aenderungen.iter().map(|a| a.anzahl).sum();
+            return Ok(Some(format!(
+                "„{}“: {} übernommen. Strg+Z nimmt es zurück.",
+                r.titel,
+                anzahl(n, "geklärte Angabe", "geklärte Angaben")
             )));
         }
         _ => {}
@@ -819,6 +952,10 @@ fn angebot_karte<'a>(a: &'a Angebot) -> Element<'a, Message> {
                 ),
             ],
         ),
+        Lage::Rueckgabe => (
+            "Eine Quelle von hier, im Lesepult geklärt. Zurück kommen nur Namen und Berufe.",
+            row![knopf("Ansehen …", true, Nachricht::Ansehen(summe()))],
+        ),
         _ => (
             "Neuer als das Eingelesene.",
             row![knopf("Übernehmen", true, Nachricht::Uebernehmen(summe()))],
@@ -837,6 +974,95 @@ fn angebot_karte<'a>(a: &'a Angebot) -> Element<'a, Message> {
         .spacing(3),
         knoepfe.spacing(8),
     ])
+}
+
+/// Höchstens so viele Zeilen je Liste in der Vorschau einer Rückgabe.
+const ZEILEN_MAX: usize = 200;
+
+/// Vorschau: welche Abkürzung was heißt, und was hier bleibt.
+fn rueckgabe_karte(r: &Rueckgabe) -> Element<'_, Message> {
+    let n: usize = r.aenderungen.iter().map(|a| a.anzahl).sum();
+    let mut c = column![
+        column![
+            klein("Aus dem Lesepult zurück"),
+            halbfett(r.titel.as_str(), 22),
+            absatz(if n == 0 {
+                "Es ist nichts Neues geklärt.".to_string()
+            } else {
+                "Häuser, Fundstellen, Daten und Zusammenführungen bleiben, wie sie sind. Die Schreibweise der Quelle steht weiter an jeder Nennung.".into()
+            }),
+        ]
+        .spacing(3)
+    ];
+    let mut liste = column![].spacing(6);
+    for a in r.aenderungen.iter().take(ZEILEN_MAX) {
+        let bei = if a.feld == "Beruf" {
+            anzahl(a.anzahl, "Nennung", "Nennungen")
+        } else {
+            anzahl(a.anzahl, "Person", "Personen")
+        };
+        liste = liste.push(
+            row![
+                klein(a.feld).size(13).width(110),
+                t(if a.alt.is_empty() {
+                    "(leer)"
+                } else {
+                    a.alt.as_str()
+                })
+                .width(Length::FillPortion(2)),
+                halbfett(a.neu.as_str(), 14).width(Length::FillPortion(2)),
+                klein(bei).size(13).width(Length::FillPortion(1)),
+            ]
+            .spacing(10),
+        );
+    }
+    if r.aenderungen.len() > ZEILEN_MAX {
+        liste = liste.push(klein(format!(
+            "und {} weitere",
+            r.aenderungen.len() - ZEILEN_MAX
+        )));
+    }
+    if n > 0 {
+        c = c.push(liste);
+    }
+    if !r.behalten.is_empty() {
+        let mut b = column![t("Bleibt, wie es hier ist:")].spacing(3);
+        for z in r.behalten.iter().take(ZEILEN_MAX) {
+            b = b.push(klein(z.as_str()));
+        }
+        if r.behalten.len() > ZEILEN_MAX {
+            b = b.push(klein(format!(
+                "und {} weitere",
+                r.behalten.len() - ZEILEN_MAX
+            )));
+        }
+        c = c.push(b);
+    }
+    if r.offen > 0 {
+        c = c.push(klein(format!(
+            "{} im Lesepult noch offen.",
+            anzahl(r.offen, "Angabe ist", "Angaben sind")
+        )));
+    }
+    if r.unbekannt > 0 {
+        c = c.push(klein(format!(
+            "Im Lesepult neu und hier nicht angelegt: {}.",
+            anzahl(r.unbekannt, "Person", "Personen")
+        )));
+    }
+    karte(
+        c.push(
+            row![
+                knopf(
+                    if n == 0 { "Erledigt" } else { "Übernehmen" },
+                    true,
+                    Nachricht::Zuruecknehmen
+                ),
+                knopf("Später", false, Nachricht::RueckgabeSchliessen),
+            ]
+            .spacing(8),
+        ),
+    )
 }
 
 fn frage_karte<'a>(p: &'a ProjektTab, f: &'a Frage) -> Element<'a, Message> {
@@ -923,7 +1149,13 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
             ),
         ));
     }
-    for a in &l.angebote {
+    if let Some((_, r)) = &l.rueckgabe {
+        mitte = mitte.push(rueckgabe_karte(r));
+    }
+    // was gerade angesehen wird, steht schon darüber
+    let offen = l.rueckgabe.as_ref().map(|(u, _)| u.pruefsumme.as_str());
+    let angebote = l.angebote.iter();
+    for a in angebote.filter(|a| Some(a.uebergabe.pruefsumme.as_str()) != offen) {
         mitte = mitte.push(angebot_karte(a));
     }
     if !l.fragen.is_empty() {
@@ -944,7 +1176,7 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                 l.fragen.len() - FRAGEN_MAX
             )));
         }
-    } else if l.angebote.is_empty() && l.entfernen.is_none() {
+    } else if l.angebote.is_empty() && l.entfernen.is_none() && l.rueckgabe.is_none() {
         let (kopf, satz) = if l.projekte.is_empty() {
             (
                 "Noch nichts aus dem Lesepult",

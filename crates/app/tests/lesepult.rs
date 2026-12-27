@@ -426,3 +426,86 @@ fn ki_programme_erkennen_eintraege_aus_dem_lesepult() {
     let von_dort = quellen.iter().filter(|x| x["aus_lesepult"] == true).count();
     assert_eq!(von_dort, 1);
 }
+
+#[test]
+fn quelle_ausleihen_und_geklaert_zuruecknehmen() {
+    let (dir, mut app) = haselbronn();
+    let q = tab(&app)
+        .quellen
+        .iter()
+        .find(|q| q.fundstellen > 0)
+        .unwrap()
+        .clone();
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Quellen));
+    let _ = app.update(Message::QuelleWaehlen(q.id));
+    simulator(app.view()).find("Im Lesepult klären …").unwrap();
+    klick(
+        &mut app,
+        Nachricht::AusleihenNach(q.id, Some(dir.path().join("B. VII 1"))),
+    );
+    let datei = dir.path().join("B. VII 1.lesepult");
+    assert!(datei.exists(), "{}", meldung(&app));
+    // was im Lesepult geklärt wird, trägt die mitgegebene Kennung
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&datei).unwrap()).unwrap();
+    let kennungen: Value = {
+        let f = zip
+            .by_name("Abschrift/_aufbereitung/kennungen.json")
+            .unwrap();
+        serde_json::from_reader(f).unwrap()
+    };
+    // erster Eintrag der ersten Seite, samt seinem Text
+    let (seite, eintraege) = kennungen["seiten"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .next()
+        .unwrap();
+    let blatt: Value = {
+        let f = zip.by_name(&format!("Abschrift/{seite}")).unwrap();
+        serde_json::from_reader(f).unwrap()
+    };
+    let geschrieben = &blatt["eintraege"][0];
+    let e = &eintraege[geschrieben["id"].as_str().unwrap()];
+    let mut person = person(1, "Besitzer", "Geklärt");
+    person["kennung"] = e["nennungen"][0]["kennung"].clone();
+    person["name"] = geschrieben["personen"][0]["name"].clone();
+    person["beruf"] = json!("Marktschiffer");
+    let mut i = inhalt(&ziel(&app));
+    i["herkunft"] = kennungen["herkunft"].clone();
+    i["eintraege"][0]["kennung"] = e["kennung"].clone();
+    i["eintraege"][0]["personen"] = json!([person]);
+    schreiben(&tab(&app).pfad.clone(), 1, &i);
+    let quellen = tab(&app).quellen.len();
+    takt(&mut app);
+    assert!(meldung(&app).contains("zurück"), "{}", meldung(&app));
+    let summe = tab(&app).lesepult.angebote[0].uebergabe.pruefsumme.clone();
+    klick(&mut app, Nachricht::Ansehen(summe));
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+    let _ = app.update(Message::PruefArtWaehlen(PruefArt::Lesepult));
+    {
+        let mut ui = simulator(app.view());
+        ui.find("Geklärt").unwrap();
+        ui.click("Übernehmen").unwrap();
+        for m in ui.into_messages().collect::<Vec<_>>() {
+            let _ = app.update(m);
+        }
+    }
+    assert!(
+        meldung(&app).contains("2 geklärte Angaben"),
+        "{}",
+        meldung(&app)
+    );
+    let geklaert = |app: &App| {
+        let p = tab(app);
+        let alle = p.projekt.fundstellen_der_quelle(q.id, false).unwrap();
+        alle.iter()
+            .flat_map(|f| p.projekt.fundstelle(f.id).unwrap().unwrap().nennungen)
+            .filter(|n| n.vorname == "Geklärt")
+            .count()
+    };
+    assert_eq!(geklaert(&app), 1);
+    assert_eq!(tab(&app).quellen.len(), quellen, "keine neue Quelle");
+    assert_eq!(tab(&app).lesepult.offen(), 0);
+    let _ = app.update(Message::Rueckgaengig);
+    assert_eq!(geklaert(&app), 0);
+}

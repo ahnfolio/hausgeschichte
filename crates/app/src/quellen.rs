@@ -340,17 +340,29 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
             ]
             .spacing(6)
             .width(Length::FillPortion(3)),
-            button(
-                row![
-                    symbol(pfad::STIFT, 14.0, stil::TINTE),
-                    t("Angaben bearbeiten")
-                ]
-                .spacing(7)
-                .align_y(Alignment::Center)
-            )
-            .padding([6, 12])
-            .style(stil::knopf)
-            .on_press(Message::QuelleBearbeiten),
+            column![
+                button(
+                    row![
+                        symbol(pfad::STIFT, 14.0, stil::TINTE),
+                        t("Angaben bearbeiten")
+                    ]
+                    .spacing(7)
+                    .align_y(Alignment::Center)
+                )
+                .padding([6, 12])
+                .style(stil::knopf)
+                .on_press(Message::QuelleBearbeiten),
+            ]
+            .push((!q.aus_lesepult && q.fundstellen > 0).then(|| {
+                button(t("Im Lesepult klären …"))
+                    .padding([6, 12])
+                    .style(stil::knopf)
+                    .on_press(Message::Lesepult(crate::lesepult::Nachricht::Ausleihen(
+                        q.id,
+                    )))
+            }))
+            .spacing(8)
+            .align_x(Alignment::End),
         ]
         .spacing(24)
         .align_y(Alignment::Start)

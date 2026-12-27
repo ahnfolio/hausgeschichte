@@ -475,6 +475,13 @@ impl Projekt {
         u: &Uebergabe,
         zuordnung: Option<&Zuordnung>,
     ) -> Result<Bericht> {
+        if super::ausleihe::ist_ausleihe(u.herkunft()) {
+            return Err(Fehler::Ungueltig(
+                "Diese Quelle ist nur ausgeliehen. Zurück kommen geklärte Namen und Berufe, \
+                 eingelesen wird sie nicht: Sonst stünde alles doppelt da."
+                    .into(),
+            ));
+        }
         self.transaktion(|s| uebernehmen_in(s, u, zuordnung))
     }
 }

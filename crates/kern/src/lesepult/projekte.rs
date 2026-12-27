@@ -8,6 +8,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use super::abgleich::{
     FELDER_EINTRAG, FELDER_NENNUNG, Zuordnung, bekannte, eintrag_hier, nennung_hier,
 };
+use super::ausleihe::ist_ausleihe;
 use super::datei::Uebergabe;
 use super::fragen::{eintrag_loeschen, eltern_loesen};
 use crate::durchgang::{aenderungszaehler, lesbar_ab_setzen};
@@ -48,6 +49,11 @@ pub enum Lage {
     Uebernehmen {
         automatisch: bool,
     },
+    /// Geklärte Namen einer Quelle, die von hier ausgeliehen ist.
+    Rueckgabe,
+    /// Ausgeliehen, aber nicht aus dieser Projektdatei (oder das Ausleihen ist rückgängig
+    /// gemacht). Nie einlesen: Alles stünde doppelt da.
+    FremdeAusleihe,
 }
 
 /// Was in einer Datei steht, vor dem ersten Einlesen.
@@ -131,6 +137,9 @@ impl Projekt {
         let eigene = self.projekt_kennung()?;
         if i.ziel.as_ref().is_some_and(|z| *z != eigene) {
             return Ok(Lage::AnderesZiel);
+        }
+        if ist_ausleihe(&i.herkunft) {
+            return self.ausleihe_lage(u);
         }
         let da: Option<(i64, String, bool)> = self
             .conn

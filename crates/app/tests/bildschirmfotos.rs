@@ -697,3 +697,49 @@ fn aus_dem_lesepult() {
     let _ = app.update(Message::PruefArtWaehlen(PruefArt::Familien));
     foto(&app, "21h-familiennamen");
 }
+
+/// `cargo test -p hausgeschichte-app --test bildschirmfotos quelle_geklaert -- --ignored`
+#[test]
+#[ignore]
+fn quelle_geklaert() {
+    use hausgeschichte_app::app::{Message, PruefArt, Workspace};
+    use kern::lesepult::{Aenderung, Rueckgabe};
+    let (_d, mut app) = gemeinsam::haselbronn();
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Quellen));
+    let q = app.projekt().unwrap().quellen[0].id;
+    let _ = app.update(Message::QuelleWaehlen(q));
+    foto(&app, "22a-quelle-ausleihen");
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+    let _ = app.update(Message::PruefArtWaehlen(PruefArt::Lesepult));
+    let zeile = |feld, alt: &str, neu: &str, anzahl| Aenderung {
+        feld,
+        alt: alt.into(),
+        neu: neu.into(),
+        anzahl,
+    };
+    let uebergabe: kern::lesepult::Uebergabe = serde_json::from_value(serde_json::json!({
+        "nummer": 1, "erzeugt": "2026-12-27T15:00:00Z", "pruefsumme": "",
+        "inhalt": {
+            "herkunft": "", "ziel": null, "titel": "Brandkataster", "umfang": null,
+            "nicht_gelesen": [], "zaehlungen": [], "baende": [], "eintraege": [],
+            "ehepaare": [], "menschen": [], "verschieden": [],
+        },
+    }))
+    .unwrap();
+    app.projekt_mut().unwrap().lesepult.rueckgabe = Some((
+        std::sync::Arc::new(uebergabe),
+        Rueckgabe {
+            titel: "Brandkataster B VII 1".into(),
+            aenderungen: vec![
+                zeile("Vorname", "Gg.", "Georg", 14),
+                zeile("Vorname", "Joh.", "Johann", 9),
+                zeile("Beruf", "Schuhm.", "Schuhmacher", 1),
+            ],
+            behalten: vec!["Beruf von Adam Rein: hier „Müller“, im Lesepult „Bäcker“".into()],
+            offen: 2,
+            unbekannt: 1,
+        },
+    ));
+    foto(&app, "22b-rueckgabe");
+    foto_in(&app, "22c-rueckgabe-klein", (900.0, 600.0));
+}

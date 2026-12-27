@@ -5,6 +5,7 @@
 //! Was hier von Hand geändert wurde, überschreibt keine Übernahme.
 
 mod abgleich;
+mod ausleihe;
 mod datei;
 mod fragen;
 mod projekte;
@@ -13,6 +14,7 @@ pub(crate) mod tests;
 
 pub(crate) use abgleich::haeuser_der_nennungen;
 pub use abgleich::{Bericht, Zuordnung};
+pub use ausleihe::{Aenderung, Ausgeliehen, Rueckgabe};
 pub use datei::{Lesefehler, Uebergabe, gehoert_zu, lesen, pruefsumme, uebergabedateien};
 pub use fragen::{Antwort, Frage, FrageArt};
 pub use projekte::{BandVorschau, Entfernt, Lage, LesepultProjekt, Vorschau, ZaehlungVorschau};

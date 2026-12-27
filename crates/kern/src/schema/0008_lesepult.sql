@@ -82,6 +82,30 @@ CREATE TABLE lesepult_sicherungen (
     stand INTEGER
 );
 
+-- Quellen von hier, die zum Klären von Abkürzungen ans Lesepult gegeben sind. Ihre Fundstellen
+-- bleiben Belege wie vorher und stehen deshalb nicht in `lesepult_eintraege`. `pruefsumme`: der
+-- zuletzt zurückgenommenen Übergabe.
+CREATE TABLE ausleihen (
+    herkunft   TEXT PRIMARY KEY,
+    source_id  INTEGER REFERENCES sources(id) ON DELETE SET NULL,
+    titel      TEXT NOT NULL,
+    ausgegeben TEXT NOT NULL,
+    pruefsumme TEXT
+);
+
+-- `vorname`, `nachname`, `beruf`: wie ausgegeben oder zuletzt zurückgenommen, für den Vergleich.
+CREATE TABLE ausleihe_nennungen (
+    kennung  TEXT PRIMARY KEY,
+    herkunft TEXT NOT NULL REFERENCES ausleihen(herkunft) ON DELETE CASCADE,
+    event_id INTEGER REFERENCES events(id) ON DELETE SET NULL,
+    vorname  TEXT NOT NULL,
+    nachname TEXT NOT NULL,
+    beruf    TEXT NOT NULL
+);
+CREATE INDEX ausleihe_nennungen_event ON ausleihe_nennungen(event_id);
+CREATE INDEX ausleihe_nennungen_herkunft ON ausleihe_nennungen(herkunft);
+CREATE INDEX ausleihen_quelle ON ausleihen(source_id);
+
 -- Ehepaare: zwei Nennungen derselben Fundstelle.
 CREATE TABLE ehepaare (
     a INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
