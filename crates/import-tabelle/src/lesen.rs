@@ -77,13 +77,17 @@ pub fn lesen(pfad: &Path) -> Result<Tabelle, String> {
         "xlsx" | "xlsm" | "xls" => xlsx(pfad)?,
         "csv" | "txt" | "tsv" => csv(&std::fs::read(pfad).map_err(|e| format!("{name}: {e}"))?),
         _ => {
-            return Err(format!(
-                "{name}: Diese Art von Datei kann Hausgeschichte nicht lesen. Bitte als .ods, .xlsx oder .csv speichern."
+            return Err(trf!(
+                "{name}: Diese Art von Datei kann Hausgeschichte nicht lesen. Bitte als .ods, .xlsx oder .csv speichern.",
+                "{name}: Hausgeschichte cannot read this kind of file. Please save it as .ods, .xlsx or .csv."
             ));
         }
     };
     if zeilen.is_empty() {
-        return Err(format!("{name}: Das erste Tabellenblatt ist leer."));
+        return Err(trf!(
+            "{name}: Das erste Tabellenblatt ist leer.",
+            "{name}: the first sheet is empty."
+        ));
     }
     Ok(Tabelle { name, zeilen })
 }
@@ -126,7 +130,12 @@ fn xlsx(pfad: &Path) -> Result<Vec<TabellenZeile>, String> {
     let mut mappe = open_workbook_auto(pfad).map_err(|e| fehler(&e))?;
     let blatt = mappe
         .worksheet_range_at(0)
-        .ok_or_else(|| format!("{name}: Die Datei hat kein Tabellenblatt."))?
+        .ok_or_else(|| {
+            trf!(
+                "{name}: Die Datei hat kein Tabellenblatt.",
+                "{name}: the file has no sheet."
+            )
+        })?
         .map_err(|e| fehler(&e))?;
     let start = blatt.start().map_or(0, |(z, _)| z);
     let spalte0 = blatt.start().map_or(0, |(_, s)| s) as usize;

@@ -127,26 +127,37 @@ impl PruefRegel {
     }
 
     /// Ausführlicher Name, so auch im Vermerk der Fundstelle.
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> sprache::Wort {
         match self {
-            PruefRegel::DeutungBestaetigen => "Deutung bestätigen",
-            PruefRegel::AlsBemerkung => "Zeile als Bemerkung übernehmen",
-            PruefRegel::Tauschen => "Vor- und Nachname tauschen",
-            PruefRegel::Belassen => "Namen belassen",
-            PruefRegel::Zuordnung => "Nach Zuordnungsregel deuten",
-            PruefRegel::GenitivEntfernen => "Genitiv-s entfernen",
+            PruefRegel::DeutungBestaetigen => {
+                sprache::Wort::neu("Deutung bestätigen", "Confirm interpretation")
+            }
+            PruefRegel::AlsBemerkung => {
+                sprache::Wort::neu("Zeile als Bemerkung übernehmen", "Take over line as remark")
+            }
+            PruefRegel::Tauschen => {
+                sprache::Wort::neu("Vor- und Nachname tauschen", "Swap first and last name")
+            }
+            PruefRegel::Belassen => sprache::Wort::neu("Namen belassen", "Leave names"),
+            PruefRegel::Zuordnung => sprache::Wort::neu(
+                "Nach Zuordnungsregel deuten",
+                "Interpret by assignment rule",
+            ),
+            PruefRegel::GenitivEntfernen => {
+                sprache::Wort::neu("Genitiv-s entfernen", "Remove genitive -s")
+            }
         }
     }
 
     /// Kurzer Name für Knöpfe.
     pub fn knopf(self) -> &'static str {
         match self {
-            PruefRegel::DeutungBestaetigen => "Deutung bestätigen",
-            PruefRegel::AlsBemerkung => "Als Bemerkung übernehmen",
-            PruefRegel::Tauschen => "Tauschen",
-            PruefRegel::Belassen => "Belassen",
-            PruefRegel::Zuordnung => "Regel anwenden",
-            PruefRegel::GenitivEntfernen => "-s entfernen",
+            PruefRegel::DeutungBestaetigen => tr!("Deutung bestätigen", "Confirm interpretation"),
+            PruefRegel::AlsBemerkung => tr!("Als Bemerkung übernehmen", "Take over as remark"),
+            PruefRegel::Tauschen => tr!("Tauschen", "Swap"),
+            PruefRegel::Belassen => tr!("Belassen", "Leave"),
+            PruefRegel::Zuordnung => tr!("Regel anwenden", "Apply rule"),
+            PruefRegel::GenitivEntfernen => tr!("-s entfernen", "Remove -s"),
         }
     }
 }
@@ -236,7 +247,8 @@ impl Projekt {
             "SELECT c.id, s.titel, c.angabe, h.hausnummer, c.zeilen_von, c.zeilen_bis, \
              coalesce(c.pruefgrund, ''), c.originaltext FROM citations c \
              JOIN sources s ON s.id = c.source_id LEFT JOIN houses h ON h.id = c.haus_id \
-             WHERE c.status = 'pruefen' AND (?1 IS NULL OR c.source_id = ?1) \
+             WHERE c.status = 'pruefen' AND c.id NOT IN (SELECT id FROM lesepult_fundstellen) \
+             AND (?1 IS NULL OR c.source_id = ?1) \
              ORDER BY {QUELLEN_REIHENFOLGE}, c.zeilen_von, c.id"
         ))?;
         let liste = stmt
@@ -416,8 +428,9 @@ impl Projekt {
         regel: PruefRegel,
     ) -> Result<usize> {
         if !regel.passt_zu(art) {
-            return Err(Fehler::Ungueltig(format!(
+            return Err(Fehler::Ungueltig(trf!(
                 "Die Regel „{}“ passt nicht zu „{art}“.",
+                "The rule “{}” does not fit “{art}”.",
                 regel.name()
             )));
         }
@@ -501,7 +514,7 @@ pub(crate) fn erledigen_in(
     vermerk.extend(
         fertig
             .iter()
-            .map(|g| format!("geprüft nach Regel: {} ({g})", regel.name())),
+            .map(|g| format!("geprüft nach Regel: {} ({g})", regel.name().de)),
     );
     let rest = (!bleiben.is_empty()).then(|| bleiben.join(TRENNER));
     tx.execute(

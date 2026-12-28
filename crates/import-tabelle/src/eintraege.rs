@@ -58,22 +58,22 @@ impl Spalte {
     /// Bezeichnung in der Auswahl über der Spalte.
     pub fn name(self) -> &'static str {
         match self {
-            Spalte::Ohne => "nicht übernehmen",
-            Spalte::Hausnummer => "Hausnummer",
-            Spalte::Stelle => "Stelle (Seite, Nr.)",
-            Spalte::Name => "Vorname Nachname",
-            Spalte::NachnameVorname => "Nachname Vorname",
-            Spalte::Vorname => "Vorname",
-            Spalte::Nachname => "Nachname",
-            Spalte::Beruf => "Beruf",
-            Spalte::Zusatz => "Zusatz (W., alt …)",
-            Spalte::Rolle => "Rolle",
-            Spalte::Jahr => "Jahr",
-            Spalte::Datum => "Datum",
-            Spalte::Bemerkung => "Bemerkung",
-            Spalte::Gebaeude => "Gebäude (Art)",
-            Spalte::Wert => "Wert",
-            Spalte::WertNeu => "Wert neu",
+            Spalte::Ohne => tr!("nicht übernehmen", "do not import"),
+            Spalte::Hausnummer => tr!("Hausnummer", "House number"),
+            Spalte::Stelle => tr!("Stelle (Seite, Nr.)", "Place (page, no.)"),
+            Spalte::Name => tr!("Vorname Nachname", "First name Last name"),
+            Spalte::NachnameVorname => tr!("Nachname Vorname", "Last name First name"),
+            Spalte::Vorname => tr!("Vorname", "First name"),
+            Spalte::Nachname => tr!("Nachname", "Last name"),
+            Spalte::Beruf => tr!("Beruf", "Occupation"),
+            Spalte::Zusatz => tr!("Zusatz (W., alt …)", "Addition (W., alt …)"),
+            Spalte::Rolle => tr!("Rolle", "Role"),
+            Spalte::Jahr => tr!("Jahr", "Year"),
+            Spalte::Datum => tr!("Datum", "Date"),
+            Spalte::Bemerkung => tr!("Bemerkung", "Remark"),
+            Spalte::Gebaeude => tr!("Gebäude (Art)", "Building (kind)"),
+            Spalte::Wert => tr!("Wert", "Value"),
+            Spalte::WertNeu => tr!("Wert neu", "New value"),
         }
     }
 
@@ -565,10 +565,11 @@ pub fn eintraege_mit(
             .map(|(i, _)| buchstabe(i))
             .collect();
         if wo.len() > 1 {
-            return Err(format!(
+            return Err(trf!(
                 "„{}“ ist mehreren Spalten zugeordnet ({}). Bitte nur einer.",
+                "“{}” is assigned to several columns ({}). Please only one.",
                 s.name(),
-                wo.join(" und ")
+                wo.join(tr!(" und ", " and "))
             ));
         }
     }
@@ -577,12 +578,16 @@ pub fn eintraege_mit(
         && spalte(Spalte::Nachname).is_none()
     {
         return Err(
-            "Bitte eine Spalte als „Vorname Nachname“, „Nachname Vorname“ oder „Nachname“ zuordnen, sonst gibt es keine Personen."
+            tr!("Bitte eine Spalte als „Vorname Nachname“, „Nachname Vorname“ oder „Nachname“ zuordnen, sonst gibt es keine Personen.", "Please assign a column as “First name Last name”, “Last name First name” or “Last name”, otherwise there are no persons.")
                 .into(),
         );
     }
     if spalte(Spalte::Name).is_some() && spalte(Spalte::NachnameVorname).is_some() {
-        return Err("Bitte nur eine Spalte mit dem ganzen Namen zuordnen.".into());
+        return Err(tr!(
+            "Bitte nur eine Spalte mit dem ganzen Namen zuordnen.",
+            "Please assign only one column with the full name."
+        )
+        .into());
     }
     let ganzer_name = [Spalte::Name, Spalte::NachnameVorname]
         .into_iter()
@@ -605,10 +610,11 @@ pub fn eintraege_mit(
     let hat_gebaeude = |zeile: &TabellenZeile| hat_gebaeude(z, zeile);
     let gebaeude_folgezeile = |zeile: &TabellenZeile| gebaeude_folgezeile(z, zeile);
     if z.beginn == Beginn::Hausnummer && spalte(Spalte::Hausnummer).is_none() {
-        return Err(
-            "Einträge sollen bei einer Hausnummer beginnen, aber keine Spalte ist „Hausnummer“."
-                .into(),
-        );
+        return Err(tr!(
+            "Einträge sollen bei einer Hausnummer beginnen, aber keine Spalte ist „Hausnummer“.",
+            "Entries are to begin at a house number, but no column is “House number”."
+        )
+        .into());
     }
 
     // Zeilen zu Einträgen bündeln

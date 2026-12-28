@@ -85,13 +85,19 @@ impl Bedeutung {
     /// Für Menschen, etwa in der Regelliste: „Nachfolger (ohne Jahr)“.
     pub fn name(self) -> &'static str {
         match self {
-            Bedeutung::Nachfolger => "Nachfolger (ohne Jahr)",
-            Bedeutung::Gemeinsam => "gemeinsame Besitzer",
-            Bedeutung::NachfolgerNachGebaeude => "Name nach Gebäudezeile = Nachfolger",
-            Bedeutung::Dieselbe => "dieselbe Person wie zuvor",
-            Bedeutung::Erben => "Erben der vorigen Person",
-            Bedeutung::Abgang => "Abgang mit Jahr (Bemerkung)",
-            Bedeutung::Bemerkung => "als Bemerkung übernehmen",
+            Bedeutung::Nachfolger => tr!("Nachfolger (ohne Jahr)", "Successor (no year)"),
+            Bedeutung::Gemeinsam => tr!("gemeinsame Besitzer", "joint owners"),
+            Bedeutung::NachfolgerNachGebaeude => tr!(
+                "Name nach Gebäudezeile = Nachfolger",
+                "Name after building line = successor"
+            ),
+            Bedeutung::Dieselbe => tr!("dieselbe Person wie zuvor", "same person as before"),
+            Bedeutung::Erben => tr!("Erben der vorigen Person", "heirs of the previous person"),
+            Bedeutung::Abgang => tr!(
+                "Abgang mit Jahr (Bemerkung)",
+                "Departure with year (remark)"
+            ),
+            Bedeutung::Bemerkung => tr!("als Bemerkung übernehmen", "take over as remark"),
         }
     }
 
@@ -635,12 +641,17 @@ impl Projekt {
         let muster = muster.split_whitespace().collect::<Vec<_>>().join(" ");
         if muster.is_empty() {
             return Err(Fehler::Ungueltig(
-                "Bitte ein Muster angeben, etwa „nun“ oder „abg. JJJJ“.".into(),
+                tr!(
+                    "Bitte ein Muster angeben, etwa „nun“ oder „abg. JJJJ“.",
+                    "Please enter a pattern, for example “nun” or “abg. JJJJ”."
+                )
+                .into(),
             ));
         }
         if ausdruck(&muster).is_none() {
-            return Err(Fehler::Ungueltig(format!(
-                "„{muster}“ lässt sich nicht als Muster lesen."
+            return Err(Fehler::Ungueltig(trf!(
+                "„{muster}“ lässt sich nicht als Muster lesen.",
+                "“{muster}” cannot be read as a pattern."
             )));
         }
         match id {
@@ -650,7 +661,13 @@ impl Projekt {
                     params![muster, bedeutung.als_text(), id],
                 )?;
                 if n == 0 {
-                    return Err(Fehler::Ungueltig("Diese Regel gibt es nicht mehr.".into()));
+                    return Err(Fehler::Ungueltig(
+                        tr!(
+                            "Diese Regel gibt es nicht mehr.",
+                            "This rule no longer exists."
+                        )
+                        .into(),
+                    ));
                 }
                 Ok(id)
             }

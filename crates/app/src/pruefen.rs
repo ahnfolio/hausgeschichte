@@ -1,9 +1,12 @@
 //! Workspace Prüfen: ein Prüfgrund nach dem anderen, Originaltext mit markierter Zeile.
 
-use iced::widget::{Space, button, column, container, row, scrollable, text, text_input};
+use iced::widget::{
+    Space, button, column, container, responsive, row, scrollable, text, text_input,
+};
 use iced::{Alignment, Element, Length};
 use kern::{FundstelleDetail, NennungDetail};
 
+use crate::anzeige;
 use crate::app::{App, Message, ProjektTab};
 use crate::stil;
 use crate::ui::{self, halbfett, klein, pfad, symbol, t};
@@ -63,7 +66,9 @@ pub fn update(app: &mut App, m: Message) {
         }
         Message::AlsGeprueft => {
             if let Some(id) = p.pruef_aktuell.as_ref().map(|f| f.id)
-                && let Err(e) = p.aendern("Als geprüft markieren", |pr| pr.als_geprueft(id))
+                && let Err(e) = p.aendern(tr!("Als geprüft markieren", "Mark as reviewed"), |pr| {
+                    pr.als_geprueft(id)
+                })
             {
                 fehler = Some(e.to_string());
             }
@@ -78,7 +83,7 @@ pub fn update(app: &mut App, m: Message) {
         }
         Message::NameSpeichern(person) => {
             if let Some((vor, nach)) = p.namen_entwurf.get(&person).cloned() {
-                match p.aendern("Name ändern", |pr| {
+                match p.aendern(tr!("Name ändern", "Change name"), |pr| {
                     pr.person_umbenennen(person, &vor, &nach)
                 }) {
                     Ok(()) => {
@@ -95,9 +100,10 @@ pub fn update(app: &mut App, m: Message) {
                 .and_then(|f| f.nennungen.iter().find(|n| n.person_id == person))
                 .cloned();
             if let Some(n) = n {
-                if let Err(e) = p.aendern("Vor- und Nachname vertauschen", |pr| {
-                    pr.person_umbenennen(person, &n.nachname, &n.vorname)
-                }) {
+                if let Err(e) = p.aendern(
+                    tr!("Vor- und Nachname vertauschen", "Swap first and last name"),
+                    |pr| pr.person_umbenennen(person, &n.nachname, &n.vorname),
+                ) {
                     fehler = Some(e);
                 }
                 p.namen_entwurf.remove(&person);
@@ -120,20 +126,28 @@ pub fn quellen_filter(p: &ProjektTab) -> Element<'_, Message> {
         .pruef_durchgang
         .filter(|_| p.pruef_art == crate::app::PruefArt::Fundstellen);
     let mut filter = row![
-        button(text(format!("Alle {alle}")).size(13).font(stil::SANS))
-            .padding([4, 10])
-            .style(stil::filter(
-                p.pruef_quelle.is_none() && durchgang.is_none()
-            ))
-            .on_press(Message::PruefenQuelle(None))
+        button(
+            text(trf!("Alle {alle}", "All {alle}"))
+                .size(13)
+                .font(stil::SANS)
+        )
+        .padding([4, 10])
+        .style(stil::filter(
+            p.pruef_quelle.is_none() && durchgang.is_none()
+        ))
+        .on_press(Message::PruefenQuelle(None))
     ]
     .spacing(6);
     if let Some(d) = durchgang {
         filter = filter.push(
             button(
-                text(format!("KI, Durchgang {d}: {}", p.pruef_liste.len()))
-                    .size(13)
-                    .font(stil::SANS),
+                text(trf!(
+                    "KI, Durchgang {d}: {}",
+                    "AI, pass {d}: {}",
+                    p.pruef_liste.len()
+                ))
+                .size(13)
+                .font(stil::SANS),
             )
             .padding([4, 10])
             .style(stil::filter(true))
@@ -156,16 +170,24 @@ pub fn quellen_filter(p: &ProjektTab) -> Element<'_, Message> {
     filter.wrap().vertical_spacing(6).into()
 }
 
-fn warteschlange(p: &ProjektTab) -> Element<'_, Message> {
+/// Breite der Liste links, wenn genug Platz ist.
+const SEITE_BREIT: f32 = 300.0;
+
+/// Breite der Liste links in einem Bereich mit `breite` Punkten.
+pub(crate) fn seite_breite(breite: f32) -> f32 {
+    (breite * 0.28).clamp(220.0, SEITE_BREIT)
+}
+
+fn warteschlange(p: &ProjektTab, breite: f32) -> Element<'_, Message> {
     let mut liste = column![];
     for (i, k) in p.pruef_liste.iter().enumerate() {
         let erster = k
             .gruende
             .first()
-            .map(|g| ueberschrift(g).to_string())
+            .map(|g| anzeige::pruefgrund(ueberschrift(g)))
             .unwrap_or_default();
         let weitere = if k.gruende.len() > 1 {
-            format!(" und {} weitere", k.gruende.len() - 1)
+            trf!(" und {} weitere", " and {} more", k.gruende.len() - 1)
         } else {
             String::new()
         };
@@ -194,7 +216,7 @@ fn warteschlange(p: &ProjektTab) -> Element<'_, Message> {
         ui::linie(),
         scrollable(liste).height(Length::Fill)
     ])
-    .width(300)
+    .width(breite)
     .height(Length::Fill)
     .style(stil::grund_hell)
     .into()
@@ -254,7 +276,7 @@ fn name_felder<'a>(p: &'a ProjektTab, n: &'a NennungDetail) -> Element<'a, Messa
     let (v2, n2) = (vor.clone(), nach.clone());
     let geaendert = p.namen_entwurf.contains_key(&person);
     row![
-        text_input("Vorname", &vor)
+        text_input(tr!("Vorname", "First name"), &vor)
             .on_input(move |v| Message::NameFeld {
                 person,
                 vorname: v,
@@ -264,7 +286,7 @@ fn name_felder<'a>(p: &'a ProjektTab, n: &'a NennungDetail) -> Element<'a, Messa
             .size(14)
             .padding([6, 8])
             .style(stil::feld),
-        text_input("Nachname", &nach)
+        text_input(tr!("Nachname", "Last name"), &nach)
             .on_input(move |x| Message::NameFeld {
                 person,
                 vorname: v2.clone(),
@@ -275,7 +297,7 @@ fn name_felder<'a>(p: &'a ProjektTab, n: &'a NennungDetail) -> Element<'a, Messa
             .size(14)
             .padding([6, 8])
             .style(stil::feld),
-        button(t("Speichern"))
+        button(t(tr!("Speichern", "Save")))
             .padding([6, 10])
             .style(stil::knopf)
             .on_press_maybe(geaendert.then_some(Message::NameSpeichern(person))),
@@ -285,7 +307,11 @@ fn name_felder<'a>(p: &'a ProjektTab, n: &'a NennungDetail) -> Element<'a, Messa
     .into()
 }
 
-fn grund_karte<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail) -> Element<'a, Message> {
+fn grund_karte<'a>(
+    p: &'a ProjektTab,
+    f: &'a FundstelleDetail,
+    breite: f32,
+) -> Element<'a, Message> {
     let n = f.pruefgruende.len();
     let grund = f
         .pruefgruende
@@ -294,11 +320,16 @@ fn grund_karte<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail) -> Element<'a, Me
         .unwrap_or("");
     let zeile = pruefgrund_zeile(&f.original, grund);
     let kopf = row![
-        text(format!("Prüfgrund {} von {}", p.grund_pos + 1, n))
-            .size(13)
-            .font(stil::SANS_HALBFETT)
-            .style(stil::bernstein)
-            .width(Length::Fill),
+        text(trf!(
+            "Prüfgrund {} von {}",
+            "Reason {} of {}",
+            p.grund_pos + 1,
+            n
+        ))
+        .size(13)
+        .font(stil::SANS_HALBFETT)
+        .style(stil::bernstein)
+        .width(Length::Fill),
         button(symbol(pfad::ZURUECK, 16.0, stil::TEXT2))
             .padding(6)
             .style(stil::flach)
@@ -310,9 +341,13 @@ fn grund_karte<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail) -> Element<'a, Me
     ]
     .align_y(Alignment::Center);
 
-    let mut inhalt = column![halbfett(ueberschrift(grund), 19)].spacing(12);
+    let mut inhalt = column![halbfett(anzeige::pruefgrund(ueberschrift(grund)), 19)].spacing(12);
     if let Some(i) = zeile {
-        inhalt = inhalt.push(klein(format!("{}. Zeile dieser Fundstelle", i + 1)));
+        inhalt = inhalt.push(klein(trf!(
+            "{}. Zeile dieser Fundstelle",
+            "Line {} of this source entry",
+            i + 1
+        )));
         inhalt = inhalt.push(
             container(ui::mono(f.original[i].trim().replace('\t', "   ")))
                 .padding([10, 12])
@@ -320,10 +355,15 @@ fn grund_karte<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail) -> Element<'a, Me
                 .style(stil::markiert),
         );
     }
-    inhalt = inhalt.push(text(grund).size(13).font(stil::SANS).style(stil::text2));
+    inhalt = inhalt.push(
+        text(anzeige::pruefgrund(grund))
+            .size(13)
+            .font(stil::SANS)
+            .style(stil::text2),
+    );
 
     // „Vertauschen“ bei vermutlich vertauschten Namen
-    if grund.starts_with("Vor- und Nachname vertauscht?")
+    if grund.starts_with(kern::pruefarten::ART_VERTAUSCHT)
         && let Some(nn) = bezug(grund).and_then(|b| {
             f.nennungen
                 .iter()
@@ -333,14 +373,16 @@ fn grund_karte<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail) -> Element<'a, Me
         {
             inhalt = inhalt.push(
                 column![
-                    halbfett("Vorschlag", 14),
-                    text(format!(
+                    halbfett(tr!("Vorschlag", "Suggestion"), 14),
+                    text(trf!(
                         "Vorname „{}“, Nachname „{}“",
-                        nn.nachname, nn.vorname
+                        "First name “{}”, last name “{}”",
+                        nn.nachname,
+                        nn.vorname
                     ))
                     .size(14)
                     .font(stil::SANS),
-                    button(t("Vorschlag übernehmen"))
+                    button(t(tr!("Vorschlag übernehmen", "Accept suggestion")))
                         .padding([7, 14])
                         .style(stil::knopf_primaer)
                         .on_press(Message::Vertauschen(nn.person_id)),
@@ -350,7 +392,11 @@ fn grund_karte<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail) -> Element<'a, Me
         }
     }
 
-    let mut personen = column![halbfett("Personen dieser Fundstelle", 14)].spacing(8);
+    let mut personen = column![halbfett(
+        tr!("Personen dieser Fundstelle", "Persons in this source entry"),
+        14
+    )]
+    .spacing(8);
     let mut gesehen = Vec::new();
     for nn in f
         .nennungen
@@ -370,19 +416,25 @@ fn grund_karte<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail) -> Element<'a, Me
         );
     }
     if gesehen.is_empty() {
-        personen = personen.push(klein("Keine Personen genannt."));
+        personen = personen.push(klein(tr!("Keine Personen genannt.", "No persons named.")));
     }
 
     let fuss = column![
-        button(row![t("Als geprüft markieren und weiter")].align_y(Alignment::Center))
-            .padding([8, 14])
-            .width(Length::Fill)
-            .style(stil::knopf_primaer)
-            .on_press(Message::AlsGeprueft),
+        button(
+            row![t(tr!(
+                "Als geprüft markieren und weiter",
+                "Mark as reviewed and continue"
+            ))]
+            .align_y(Alignment::Center)
+        )
+        .padding([8, 14])
+        .width(Length::Fill)
+        .style(stil::knopf_primaer)
+        .on_press(Message::AlsGeprueft),
         button(
             row![
                 symbol(pfad::STIFT, 14.0, stil::TINTE),
-                t("Fundstelle berichtigen …")
+                t(tr!("Fundstelle berichtigen …", "Correct source entry …"))
             ]
             .spacing(6)
             .align_y(Alignment::Center)
@@ -393,15 +445,18 @@ fn grund_karte<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail) -> Element<'a, Me
         .on_press(Message::PruefenBerichtigen),
         row![
             button(
-                row![symbol(pfad::ZURUECK, 14.0, stil::TINTE), t("Zurück")]
-                    .spacing(6)
-                    .align_y(Alignment::Center)
+                row![
+                    symbol(pfad::ZURUECK, 14.0, stil::TINTE),
+                    t(tr!("Zurück", "Back"))
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center)
             )
             .padding([7, 12])
             .width(Length::Fill)
             .style(stil::knopf)
             .on_press_maybe((p.pruef_pos > 0).then_some(Message::PruefenZurueck)),
-            button(t("Überspringen"))
+            button(t(tr!("Überspringen", "Skip")))
                 .padding([7, 12])
                 .width(Length::Fill)
                 .style(stil::knopf)
@@ -410,7 +465,10 @@ fn grund_karte<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail) -> Element<'a, Me
                 ),
         ]
         .spacing(8),
-        klein("Der Prüfgrund bleibt als Vermerk gespeichert."),
+        klein(tr!(
+            "Der Prüfgrund bleibt als Vermerk gespeichert.",
+            "The reason for review is kept as a note."
+        )),
     ]
     .spacing(8);
 
@@ -426,7 +484,7 @@ fn grund_karte<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail) -> Element<'a, Me
         ui::linie(),
         container(fuss).padding([14, 18]),
     ])
-    .width(420)
+    .width(breite)
     .height(Length::Fill)
     .style(stil::weiss)
     .into()
@@ -439,16 +497,21 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
         crate::app::PruefArt::Personen => return crate::personen::ansicht(p),
         crate::app::PruefArt::Regeln => return crate::regeln::ansicht(p),
         crate::app::PruefArt::Ki => return crate::ki::ansicht(p),
+        crate::app::PruefArt::Familien => return crate::familien::ansicht(p),
+        crate::app::PruefArt::Lesepult => return crate::lesepult::ansicht(p),
         crate::app::PruefArt::Fundstellen => {}
     }
     let Some(f) = &p.pruef_aktuell else {
         return row![
-            warteschlange(p),
+            warteschlange(p, SEITE_BREIT),
             ui::trenner(10000.0),
             container(
                 column![
-                    halbfett("Nichts zu prüfen", 22),
-                    t("Alle Fundstellen dieser Auswahl sind geprüft.")
+                    halbfett(tr!("Nichts zu prüfen", "Nothing to review"), 22),
+                    t(tr!(
+                        "Alle Fundstellen dieser Auswahl sind geprüft.",
+                        "All source entries in this selection have been reviewed."
+                    ))
                 ]
                 .spacing(6)
             )
@@ -456,14 +519,20 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
         ]
         .into();
     };
+    // Schmale Fenster: Die Seiten geben Platz ab, damit die Mitte lesbar bleibt.
+    responsive(move |platz| fundstelle(p, f, platz.width)).into()
+}
+
+fn fundstelle<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail, breite: f32) -> Element<'a, Message> {
     let jetzt = f
         .pruefgruende
         .get(p.grund_pos)
         .and_then(|g| pruefgrund_zeile(&f.original, g));
     let mitte = column![
         column![
-            klein(format!(
+            klein(trf!(
                 "Fundstelle {} von {}",
+                "Source entry {} of {}",
                 p.pruef_pos + 1,
                 p.pruef_liste.len()
             )),
@@ -473,15 +542,19 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
             ]
             .spacing(10)
             .align_y(Alignment::Center),
-            text(format!(
+            text(trf!(
                 "{}{}. Der Punkt am Rand markiert Zeilen mit offenem Prüfgrund.",
+                "{}{}. The dot at the edge marks lines with an open reason for review.",
                 f.haus
                     .as_ref()
-                    .map(|h| format!("Haus {h}, "))
+                    .map(|h| trf!("Haus {h}, ", "House {h}, "))
                     .unwrap_or_default(),
                 f.zeilen
-                    .map(|(a, b)| format!("Zeilen {a}–{b} der Abschrift"))
-                    .unwrap_or_else(|| "ohne Zeilenangabe".into())
+                    .map(|(a, b)| trf!(
+                        "Zeilen {a}–{b} der Abschrift",
+                        "Lines {a}–{b} of the transcript"
+                    ))
+                    .unwrap_or_else(|| tr!("ohne Zeilenangabe", "no line number").into())
             ))
             .size(13)
             .font(stil::SANS)
@@ -494,11 +567,11 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     .padding([20, 24])
     .width(Length::Fill);
     row![
-        warteschlange(p),
+        warteschlange(p, seite_breite(breite)),
         ui::trenner(10000.0),
         mitte,
         ui::trenner(10000.0),
-        grund_karte(p, f)
+        grund_karte(p, f, (breite * 0.4).clamp(320.0, 420.0))
     ]
     .into()
 }

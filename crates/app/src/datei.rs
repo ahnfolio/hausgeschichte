@@ -20,18 +20,6 @@ fn mit_endung(pfad: PathBuf, endung: &str) -> PathBuf {
     }
 }
 
-fn tausender(n: u64) -> String {
-    let s = n.to_string();
-    let mut aus = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            aus.push('.');
-        }
-        aus.push(c);
-    }
-    aus
-}
-
 /// Verarbeitet alle Datei-Nachrichten.
 pub fn update(app: &mut App, m: Message) -> Task<Message> {
     match m {
@@ -50,7 +38,7 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
                     tab_hinzufuegen(app, tab);
                     if std::mem::take(&mut app.tabelle_nach_neu) {
                         app.melden(
-                            "Projekt angelegt. Wähle jetzt die Tabelle (.ods, .xlsx oder .csv), oder alle Brandkataster-Abschriften auf einmal.",
+                            tr!("Projekt angelegt. Wähle jetzt die Tabelle (.ods, .xlsx oder .csv), oder alle Brandkataster-Abschriften auf einmal.", "Project created. Now choose the table (.ods, .xlsx or .csv), or all fire insurance register (Brandkataster) transcripts at once."),
                             false,
                         );
                         return dialog_tabelle();
@@ -63,7 +51,7 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
         Message::Oeffnen => Task::perform(
             async {
                 rfd::AsyncFileDialog::new()
-                    .set_title("Projektdatei öffnen")
+                    .set_title(tr!("Projektdatei öffnen", "Open project file"))
                     .add_filter("Hausgeschichte", &[ENDUNG])
                     .pick_file()
                     .await
@@ -83,7 +71,7 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
             }
             if dateien.len() != 1 {
                 app.melden(
-                    "Bitte eine Tabelle wählen. Mehrere Dateien auf einmal gehen nur bei den Brandkataster-Abschriften.",
+                    tr!("Bitte eine Tabelle wählen. Mehrere Dateien auf einmal gehen nur bei den Brandkataster-Abschriften.", "Please choose one table. Several files at once only work with the fire insurance register (Brandkataster) transcripts."),
                     true,
                 );
                 return Task::none();
@@ -98,9 +86,13 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
             let Some(p) = app.projekt_mut() else {
                 return Task::none();
             };
-            let ergebnis = p.aendern("Brandkataster importieren", |pr| {
-                import_brandkataster::import::importieren(pr, &dateien)
-            });
+            let ergebnis = p.aendern(
+                tr!(
+                    "Brandkataster importieren",
+                    "Import fire insurance register (Brandkataster)"
+                ),
+                |pr| import_brandkataster::import::importieren(pr, &dateien),
+            );
             match ergebnis {
                 Ok(z) => {
                     app.datei_offen = false;
@@ -109,13 +101,14 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
                     };
                     let fundstellen: u64 = z.fundstellen_je_quelle.iter().map(|q| q.1).sum();
                     let pruefen: u64 = z.fundstellen_je_quelle.iter().map(|q| q.2).sum();
-                    let text = format!(
+                    let text = trf!(
                         "Brandkataster erkannt und importiert: {} Fundstellen aus {} Quellen, {} Häuser, {} Personen. {} Fundstellen sind zu prüfen.",
-                        tausender(fundstellen),
+                        "Fire insurance register (Brandkataster) detected and imported: {} entries from {} sources, {} houses, {} persons. {} entries need review.",
+                        crate::anzeige::tausender(fundstellen),
                         z.fundstellen_je_quelle.len(),
-                        tausender(z.haeuser),
-                        tausender(z.personen),
-                        tausender(pruefen)
+                        crate::anzeige::tausender(z.haeuser),
+                        crate::anzeige::tausender(z.personen),
+                        crate::anzeige::tausender(pruefen)
                     );
                     if let Err(e) = p.neu_laden() {
                         app.melden(e.to_string(), true);
@@ -135,7 +128,7 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
             Task::perform(
                 async move {
                     rfd::AsyncFileDialog::new()
-                        .set_title("Für die Website exportieren")
+                        .set_title(tr!("Für die Website exportieren", "Export for the website"))
                         .set_file_name(vorschlag)
                         .add_filter("JSON", &["json"])
                         .save_file()
@@ -164,11 +157,18 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
                 Ok(n) => {
                     app.datei_offen = false;
                     app.melden(
-                        format!("{n} Häuser exportiert nach {}", ziel.display()),
+                        trf!(
+                            "{n} Häuser exportiert nach {}",
+                            "{n} houses exported to {}",
+                            ziel.display()
+                        ),
                         false,
                     )
                 }
-                Err(e) => app.melden(format!("Export nicht möglich: {e}"), true),
+                Err(e) => app.melden(
+                    trf!("Export nicht möglich: {e}", "Export not possible: {e}"),
+                    true,
+                ),
             }
             Task::none()
         }
@@ -181,7 +181,7 @@ fn dialog_neu() -> Task<Message> {
     Task::perform(
         async {
             rfd::AsyncFileDialog::new()
-                .set_title("Neues Projekt anlegen")
+                .set_title(tr!("Neues Projekt anlegen", "Create new project"))
                 .set_file_name("Ort.hausgeschichte")
                 .add_filter("Hausgeschichte", &[ENDUNG])
                 .save_file()
@@ -196,8 +196,11 @@ fn dialog_tabelle() -> Task<Message> {
     Task::perform(
         async {
             rfd::AsyncFileDialog::new()
-                .set_title("Tabelle importieren")
-                .add_filter("Tabellen", &["ods", "xlsx", "xls", "csv", "tsv", "txt"])
+                .set_title(tr!("Tabelle importieren", "Import table"))
+                .add_filter(
+                    tr!("Tabellen", "Tables"),
+                    &["ods", "xlsx", "xls", "csv", "tsv", "txt"],
+                )
                 .pick_files()
                 .await
                 .map(|liste| liste.iter().map(|h| h.path().to_path_buf()).collect())

@@ -10,11 +10,12 @@ use crate::aktualisierung::AktualisierungNachricht;
 use crate::app::{Message, Workspace};
 
 /// Kennungen aller eigenen Einträge (die Standardeinträge wie „Beenden“ kommen von macOS).
-pub const IDS: [&str; 16] = [
+pub const IDS: [&str; 18] = [
     "neu",
     "oeffnen",
     "datei-ansicht",
     "tabelle",
+    "lesepult",
     "exportieren",
     "tab-schliessen",
     "rueckgaengig",
@@ -26,7 +27,8 @@ pub const IDS: [&str; 16] = [
     "ansicht-quellen",
     "ansicht-pruefen",
     "neue-fassung",
-    "beim-start-nachsehen",
+    "einstellungen",
+    "tastenkuerzel",
 ];
 
 /// Nachricht der App zu einem Menüeintrag.
@@ -36,6 +38,7 @@ pub fn nachricht(id: &str) -> Option<Message> {
         "oeffnen" => Message::Oeffnen,
         "datei-ansicht" => Message::DateiAnsicht,
         "tabelle" => Message::TabelleImportieren,
+        "lesepult" => Message::Lesepult(crate::lesepult::Nachricht::Waehlen),
         "exportieren" => Message::Exportieren,
         "tab-schliessen" => Message::AktivenTabSchliessen,
         "rueckgaengig" => Message::Rueckgaengig,
@@ -47,9 +50,8 @@ pub fn nachricht(id: &str) -> Option<Message> {
         "ansicht-quellen" => Message::WorkspaceWaehlen(Workspace::Quellen),
         "ansicht-pruefen" => Message::WorkspaceWaehlen(Workspace::Pruefen),
         "neue-fassung" => Message::Aktualisierung(AktualisierungNachricht::Suchen),
-        "beim-start-nachsehen" => {
-            Message::Aktualisierung(AktualisierungNachricht::BeimStartUmschalten)
-        }
+        "einstellungen" => Message::EinstellungenZeigen,
+        "tastenkuerzel" => Message::TastenkuerzelZeigen,
         _ => return None,
     })
 }
@@ -58,6 +60,12 @@ pub fn nachricht(id: &str) -> Option<Message> {
 pub fn einrichten() {
     #[cfg(target_os = "macos")]
     macos::einrichten();
+}
+
+/// Baut die eingerichtete Leiste in der neuen Sprache auf.
+pub fn sprache_geaendert() {
+    #[cfg(target_os = "macos")]
+    macos::neu_bauen();
 }
 
 /// Steht das Menü in der Systemleiste?
@@ -69,16 +77,11 @@ pub fn aktiv() -> bool {
 }
 
 /// Passt Rückgängig/Wiederholen und die Projekteinträge an den Zustand der App an.
-pub fn zustand(
-    zurueck: Option<&str>,
-    vor: Option<&str>,
-    projekt_offen: bool,
-    sucht_beim_start: bool,
-) {
+pub fn zustand(zurueck: Option<&str>, vor: Option<&str>, projekt_offen: bool) {
     #[cfg(target_os = "macos")]
-    macos::zustand(zurueck, vor, projekt_offen, sucht_beim_start);
+    macos::zustand(zurueck, vor, projekt_offen);
     #[cfg(not(target_os = "macos"))]
-    let _ = (zurueck, vor, projekt_offen, sucht_beim_start);
+    let _ = (zurueck, vor, projekt_offen);
 }
 
 /// Menüereignisse als Nachrichten.
@@ -96,9 +99,7 @@ mod macos {
 
     use iced::futures::{SinkExt, Stream, StreamExt};
     use muda::accelerator::Accelerator;
-    use muda::{
-        AboutMetadata, CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
-    };
+    use muda::{AboutMetadata, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 
     use crate::app::Message;
 
@@ -110,7 +111,6 @@ mod macos {
         vor: MenuItem,
         /// Einträge, die ein offenes Projekt brauchen.
         projekt: Vec<MenuItem>,
-        beim_start: CheckMenuItem,
     }
 
     thread_local! {
@@ -130,6 +130,16 @@ mod macos {
         if aktiv() || std::thread::current().name() != Some("main") {
             return;
         }
+        aufbauen();
+    }
+
+    pub fn neu_bauen() {
+        if aktiv() && std::thread::current().name() == Some("main") {
+            aufbauen();
+        }
+    }
+
+    fn aufbauen() {
         match bauen() {
             Ok(griffe) => {
                 griffe._menue.init_for_nsapp();
@@ -145,69 +155,126 @@ mod macos {
         let ueber = AboutMetadata {
             name: Some("Hausgeschichte".into()),
             version: Some(env!("CARGO_PKG_VERSION").into()),
-            comments: Some("Haus- und Ortsforschung".into()),
+            comments: Some(tr!("Haus- und Ortsforschung", "House and local history").into()),
             ..Default::default()
         };
         let app = Submenu::with_items(
             "Hausgeschichte",
             true,
             &[
-                &PredefinedMenuItem::about(Some("Über Hausgeschichte"), Some(ueber)),
+                &PredefinedMenuItem::about(
+                    Some(tr!("Über Hausgeschichte", "About Hausgeschichte")),
+                    Some(ueber),
+                ),
                 &trenner(),
-                &PredefinedMenuItem::services(Some("Dienste")),
+                &eintrag(
+                    "einstellungen",
+                    tr!("Einstellungen …", "Settings …"),
+                    Some("CmdOrCtrl+,"),
+                ),
                 &trenner(),
-                &PredefinedMenuItem::hide(Some("Hausgeschichte ausblenden")),
-                &PredefinedMenuItem::hide_others(Some("Andere ausblenden")),
-                &PredefinedMenuItem::show_all(Some("Alle einblenden")),
+                &PredefinedMenuItem::services(Some(tr!("Dienste", "Services"))),
                 &trenner(),
-                &PredefinedMenuItem::quit(Some("Hausgeschichte beenden")),
+                &PredefinedMenuItem::hide(Some(tr!(
+                    "Hausgeschichte ausblenden",
+                    "Hide Hausgeschichte"
+                ))),
+                &PredefinedMenuItem::hide_others(Some(tr!("Andere ausblenden", "Hide Others"))),
+                &PredefinedMenuItem::show_all(Some(tr!("Alle einblenden", "Show All"))),
+                &trenner(),
+                &PredefinedMenuItem::quit(Some(tr!(
+                    "Hausgeschichte beenden",
+                    "Quit Hausgeschichte"
+                ))),
             ],
         )?;
 
         let tabelle = eintrag(
             "tabelle",
-            "Tabelle importieren …",
+            tr!("Tabelle importieren …", "Import table …"),
             Some("CmdOrCtrl+Shift+I"),
         );
-        let exportieren = eintrag("exportieren", "Für die Website exportieren …", None);
+        let lesepult = eintrag(
+            "lesepult",
+            tr!("Aus Lesepult einlesen …", "Read in from Lesepult …"),
+            None,
+        );
+        let exportieren = eintrag(
+            "exportieren",
+            tr!("Für die Website exportieren …", "Export for the website …"),
+            None,
+        );
         let datei = Submenu::with_items(
-            "Datei",
+            tr!("Datei", "File"),
             true,
             &[
-                &eintrag("neu", "Neues Projekt …", Some("CmdOrCtrl+N")),
-                &eintrag("oeffnen", "Öffnen …", Some("CmdOrCtrl+O")),
+                &eintrag(
+                    "neu",
+                    tr!("Neues Projekt …", "New project …"),
+                    Some("CmdOrCtrl+N"),
+                ),
+                &eintrag("oeffnen", tr!("Öffnen …", "Open …"), Some("CmdOrCtrl+O")),
                 &trenner(),
-                &eintrag("datei-ansicht", "Datei-Ansicht", Some("CmdOrCtrl+Shift+D")),
+                &eintrag(
+                    "datei-ansicht",
+                    tr!("Datei-Ansicht", "File view"),
+                    Some("CmdOrCtrl+Shift+D"),
+                ),
                 &trenner(),
                 &tabelle,
+                &lesepult,
                 &exportieren,
                 &trenner(),
-                &eintrag("tab-schliessen", "Projekt schließen", Some("CmdOrCtrl+W")),
+                &eintrag(
+                    "tab-schliessen",
+                    tr!("Projekt schließen", "Close project"),
+                    Some("CmdOrCtrl+W"),
+                ),
             ],
         )?;
 
-        let zurueck = eintrag("rueckgaengig", "Rückgängig", Some("CmdOrCtrl+Z"));
-        let vor = eintrag("wiederholen", "Wiederholen", Some("CmdOrCtrl+Shift+Z"));
+        let zurueck = eintrag(
+            "rueckgaengig",
+            tr!("Rückgängig", "Undo"),
+            Some("CmdOrCtrl+Z"),
+        );
+        let vor = eintrag(
+            "wiederholen",
+            tr!("Wiederholen", "Redo"),
+            Some("CmdOrCtrl+Shift+Z"),
+        );
         let fundstelle = eintrag(
             "fundstelle-neu",
-            "Neue Fundstelle",
+            tr!("Neue Fundstelle", "New source entry"),
             Some("CmdOrCtrl+Shift+N"),
         );
-        let quelle = eintrag("quelle-neu", "Neue Quelle", None);
+        let quelle = eintrag("quelle-neu", tr!("Neue Quelle", "New source"), None);
         let bearbeiten = Submenu::with_items(
-            "Bearbeiten",
+            tr!("Bearbeiten", "Edit"),
             true,
             &[&zurueck, &vor, &trenner(), &fundstelle, &quelle],
         )?;
 
         let ansichten = [
-            eintrag("ansicht-haeuser", "Häuser", Some("CmdOrCtrl+1")),
-            eintrag("ansicht-karte", "Karte", Some("CmdOrCtrl+2")),
-            eintrag("ansicht-quellen", "Quellen", Some("CmdOrCtrl+3")),
-            eintrag("ansicht-pruefen", "Prüfen", Some("CmdOrCtrl+4")),
+            eintrag(
+                "ansicht-haeuser",
+                tr!("Häuser", "Houses"),
+                Some("CmdOrCtrl+1"),
+            ),
+            eintrag("ansicht-karte", tr!("Karte", "Map"), Some("CmdOrCtrl+2")),
+            eintrag(
+                "ansicht-quellen",
+                tr!("Quellen", "Sources"),
+                Some("CmdOrCtrl+3"),
+            ),
+            eintrag(
+                "ansicht-pruefen",
+                tr!("Prüfen", "Review"),
+                Some("CmdOrCtrl+4"),
+            ),
         ];
         let ansicht = Submenu::with_items(
-            "Ansicht",
+            tr!("Ansicht", "View"),
             true,
             &[
                 &ansichten[0],
@@ -215,79 +282,71 @@ mod macos {
                 &ansichten[2],
                 &ansichten[3],
                 &trenner(),
-                &PredefinedMenuItem::fullscreen(Some("Vollbild")),
+                &PredefinedMenuItem::fullscreen(Some(tr!("Vollbild", "Full Screen"))),
             ],
         )?;
 
         let fenster = Submenu::with_items(
-            "Fenster",
+            tr!("Fenster", "Window"),
             true,
             &[
-                &PredefinedMenuItem::minimize(Some("Im Dock ablegen")),
-                &PredefinedMenuItem::maximize(Some("Zoomen")),
+                &PredefinedMenuItem::minimize(Some(tr!("Im Dock ablegen", "Minimize"))),
+                &PredefinedMenuItem::maximize(Some(tr!("Zoomen", "Zoom"))),
             ],
         )?;
         fenster.set_as_windows_menu_for_nsapp();
-        let beim_start = CheckMenuItem::with_id(
-            "beim-start-nachsehen",
-            "Beim Start nach neuer Fassung suchen",
-            true,
-            true,
-            None,
-        );
         let hilfe = Submenu::with_items(
-            "Hilfe",
+            tr!("Hilfe", "Help"),
             true,
             &[
-                &eintrag("neue-fassung", "Nach neuer Fassung suchen", None),
-                &beim_start,
+                &eintrag(
+                    "tastenkuerzel",
+                    tr!("Tastenkürzel", "Keyboard shortcuts"),
+                    None,
+                ),
+                &eintrag(
+                    "neue-fassung",
+                    tr!("Nach neuer Fassung suchen", "Check for new version"),
+                    None,
+                ),
                 &trenner(),
-                &PredefinedMenuItem::about(Some("Über Hausgeschichte"), None),
+                &PredefinedMenuItem::about(
+                    Some(tr!("Über Hausgeschichte", "About Hausgeschichte")),
+                    None,
+                ),
             ],
         )?;
         hilfe.set_as_help_menu_for_nsapp();
 
         let menue = Menu::with_items(&[&app, &datei, &bearbeiten, &ansicht, &fenster, &hilfe])?;
-        let mut projekt = vec![tabelle, exportieren, fundstelle, quelle];
+        let mut projekt = vec![tabelle, lesepult, exportieren, fundstelle, quelle];
         projekt.extend(ansichten);
         Ok(Griffe {
             _menue: menue,
             zurueck,
             vor,
             projekt,
-            beim_start,
         })
     }
 
-    pub fn zustand(
-        zurueck: Option<&str>,
-        vor: Option<&str>,
-        projekt_offen: bool,
-        sucht_beim_start: bool,
-    ) {
+    pub fn zustand(zurueck: Option<&str>, vor: Option<&str>, projekt_offen: bool) {
         GRIFFE.with(|g| {
-            let Some(g) = g.borrow().as_ref().map(|g| {
-                (
-                    g.zurueck.clone(),
-                    g.vor.clone(),
-                    g.projekt.clone(),
-                    g.beim_start.clone(),
-                )
-            }) else {
+            let Some((z, v, projekt)) = g
+                .borrow()
+                .as_ref()
+                .map(|g| (g.zurueck.clone(), g.vor.clone(), g.projekt.clone()))
+            else {
                 return;
             };
-            let (z, v, projekt, beim_start) = g;
-            // macOS setzt den Haken beim Klick selbst; hier gilt der Zustand der App.
-            beim_start.set_checked(sucht_beim_start);
             z.set_enabled(zurueck.is_some());
             z.set_text(match zurueck {
-                Some(was) => format!("Rückgängig: {was}"),
-                None => "Rückgängig".into(),
+                Some(was) => trf!("Rückgängig: {was}", "Undo: {was}"),
+                None => tr!("Rückgängig", "Undo").into(),
             });
             v.set_enabled(vor.is_some());
             v.set_text(match vor {
-                Some(was) => format!("Wiederholen: {was}"),
-                None => "Wiederholen".into(),
+                Some(was) => trf!("Wiederholen: {was}", "Redo: {was}"),
+                None => tr!("Wiederholen", "Redo").into(),
             });
             for e in projekt {
                 e.set_enabled(projekt_offen);

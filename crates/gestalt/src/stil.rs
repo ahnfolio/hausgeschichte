@@ -1,9 +1,10 @@
-//! Farben, Schriften und Stile, wie in den Artboards.
+//! Farben, Schriften und Stile, wie in der Hausgeschichte.
 
 use iced::widget::{button, container, text, text_input};
 use iced::{Background, Border, Color, Font, Shadow, Theme, Vector, font};
 
-const fn rgb(hex: u32) -> Color {
+/// Farbe aus einem Hexwert `0xRRGGBB`.
+pub const fn rgb(hex: u32) -> Color {
     Color::from_rgb(
         ((hex >> 16) & 0xff) as f32 / 255.0,
         ((hex >> 8) & 0xff) as f32 / 255.0,
@@ -35,6 +36,12 @@ pub const GRUEN: Color = rgb(0x2D5A3D);
 pub const SCHWEBE: Color = rgb(0xE6EAE5);
 /// Wasser auf der Karte: ein blasses Blau aus der Familie von HELLBLAU
 pub const WASSER: Color = rgb(0xCFDFE6);
+/// Violett für Stellen, die der Prüfer als unsicher kennzeichnet
+pub const VIOLETT: Color = rgb(0x5B4A8A);
+pub const VIOLETT_GRUND: Color = rgb(0xEEEAF6);
+/// Fehlermeldung: Grund und Schrift
+pub const FEHLER_GRUND: Color = rgb(0xFBE3DF);
+pub const FEHLER_TEXT: Color = rgb(0x7A2418);
 
 pub const SANS: Font = Font::with_name("IBM Plex Sans");
 pub const SANS_MITTEL: Font = Font {
@@ -55,8 +62,6 @@ pub const SCHRIFTEN: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf"),
 ];
 
-pub const LOGO: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#A54A3E" stroke-width="1.8" stroke-linejoin="round"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/></svg>"##;
-
 pub fn rand(farbe: Color, breite: f32, radius: f32) -> Border {
     Border {
         color: farbe,
@@ -72,6 +77,15 @@ pub fn grund(_: &Theme) -> container::Style {
         background: Some(GRUND.into()),
         text_color: Some(TINTE),
         ..Default::default()
+    }
+}
+
+/// Fortschrittsbalken in den Farben der App.
+pub fn fortschritt(_: &Theme) -> iced::widget::progress_bar::Style {
+    iced::widget::progress_bar::Style {
+        background: RAND.into(),
+        bar: BLAU.into(),
+        border: iced::border::rounded(3),
     }
 }
 
@@ -159,6 +173,21 @@ pub fn markiert(_: &Theme) -> container::Style {
     }
 }
 
+/// Stelle, die der Prüfer als unsicher kennzeichnet (violett).
+pub fn unsicher_pruefer(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(VIOLETT_GRUND.into()),
+        border: rand(VIOLETT, 1.0, 4.0),
+        text_color: Some(TINTE),
+        ..Default::default()
+    }
+}
+
+/// Tooltip: wie `menue`; den Innenabstand setzt der Aufrufer am Container.
+pub fn tooltip(t: &Theme) -> container::Style {
+    menue(t)
+}
+
 pub fn trenner(_: &Theme) -> container::Style {
     container::Style {
         background: Some(LINIE.into()),
@@ -168,8 +197,8 @@ pub fn trenner(_: &Theme) -> container::Style {
 
 pub fn meldung(fehler: bool) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
-        background: Some(if fehler { rgb(0xFBE3DF) } else { HELLBLAU }.into()),
-        text_color: Some(if fehler { rgb(0x7A2418) } else { BLAU_DUNKEL }),
+        background: Some(if fehler { FEHLER_GRUND } else { HELLBLAU }.into()),
+        text_color: Some(if fehler { FEHLER_TEXT } else { BLAU_DUNKEL }),
         ..Default::default()
     }
 }
@@ -193,6 +222,27 @@ pub fn knopf(_: &Theme, s: button::Status) -> button::Style {
         button::Status::Disabled => knopf_basis(FLAECHE, Color { a: 0.45, ..TINTE }, LINIE, 6.0),
         _ => knopf_basis(FLAECHE, TINTE, RAND, 6.0),
     }
+}
+
+/// Weißer Knopf mit Rand, der an (hellblau) oder aus ist (etwa „Kontrast“).
+pub fn knopf_an(an: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |t, s| {
+        if an {
+            knopf_basis(HELLBLAU, BLAU_DUNKEL, BLAU, 6.0)
+        } else {
+            knopf(t, s)
+        }
+    }
+}
+
+/// Runder weißer Knopf mit Rand (Blättern in der Fußleiste).
+pub fn rund(t: &Theme, s: button::Status) -> button::Style {
+    let mut st = knopf(t, s);
+    st.border.radius = 999.0.into();
+    if !matches!(s, button::Status::Disabled) {
+        st.text_color = BLAU;
+    }
+    st
 }
 
 /// Blauer Hauptknopf.
@@ -306,6 +356,54 @@ pub fn karten_knopf(aktiv: bool) -> impl Fn(&Theme, button::Status) -> button::S
     }
 }
 
+/// Knopf über dem Foto (Ausschnitte der Fundstellen): weiß, fast deckend.
+/// `aktiv` (etwa Kontrast an) blau wie „gekoppelt“ im Entwurf.
+pub fn foto_knopf(aktiv: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, s| match (aktiv, s) {
+        (true, _) => knopf_basis(BLAU, FLAECHE, Color::TRANSPARENT, 6.0),
+        (false, button::Status::Hovered | button::Status::Pressed) => {
+            knopf_basis(FLAECHE, TINTE, Color::TRANSPARENT, 6.0)
+        }
+        (false, button::Status::Disabled) => knopf_basis(
+            Color { a: 0.7, ..FLAECHE },
+            Color { a: 0.45, ..TINTE },
+            Color::TRANSPARENT,
+            6.0,
+        ),
+        _ => knopf_basis(Color { a: 0.92, ..FLAECHE }, TINTE, Color::TRANSPARENT, 6.0),
+    }
+}
+
+/// Anzeige neben Knöpfen mit Rand (Zoomstufe in der Fußleiste).
+pub fn anzeige(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(FLAECHE.into()),
+        border: rand(RAND, 1.0, 6.0),
+        text_color: Some(TINTE),
+        ..Default::default()
+    }
+}
+
+/// Schild über dem Foto (Leiste einer Erkennung): weiß, fast deckend.
+pub fn foto_schild(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Color { a: 0.92, ..FLAECHE }.into()),
+        border: rand(Color::TRANSPARENT, 0.0, 6.0),
+        text_color: Some(TINTE),
+        ..Default::default()
+    }
+}
+
+/// Feld des Fotos: dunkler Grund, runde Ecken (Entwurf „Prüfen“).
+pub fn foto_feld(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(rgb(0x2B2F2D).into()),
+        border: rand(Color::TRANSPARENT, 0.0, 8.0),
+        text_color: Some(FLAECHE),
+        ..Default::default()
+    }
+}
+
 /// Prüfzähler in der Werkzeugleiste.
 pub fn pruef_knopf(_: &Theme, s: button::Status) -> button::Style {
     let hg = if matches!(s, button::Status::Hovered) {
@@ -398,5 +496,36 @@ pub fn text2(_: &Theme) -> text::Style {
 pub fn bernstein(_: &Theme) -> text::Style {
     text::Style {
         color: Some(BERNSTEIN),
+    }
+}
+
+pub fn violett(_: &Theme) -> text::Style {
+    text::Style {
+        color: Some(VIOLETT),
+    }
+}
+
+/// Schalter (Toggler): an `BLAU`, aus `RAND`; gesperrt (nur Anzeige) blasser, an
+/// `BALKEN`.
+pub fn schalter(_: &Theme, s: iced::widget::toggler::Status) -> iced::widget::toggler::Style {
+    use iced::widget::toggler::Status;
+    let (grund, knopf) = match s {
+        Status::Active { is_toggled: true } => (BLAU, FLAECHE),
+        Status::Hovered { is_toggled: true } => (BLAU_DUNKEL, FLAECHE),
+        Status::Active { is_toggled: false } => (RAND, FLAECHE),
+        Status::Hovered { is_toggled: false } => (GEDAEMPFT, FLAECHE),
+        Status::Disabled { is_toggled: true } => (BALKEN, GRUND_HELL),
+        Status::Disabled { is_toggled: false } => (LINIE, GRUND_HELL),
+    };
+    iced::widget::toggler::Style {
+        background: grund.into(),
+        background_border_width: 0.0,
+        background_border_color: Color::TRANSPARENT,
+        foreground: knopf.into(),
+        foreground_border_width: 0.0,
+        foreground_border_color: Color::TRANSPARENT,
+        text_color: None,
+        border_radius: None,
+        padding_ratio: 0.1,
     }
 }

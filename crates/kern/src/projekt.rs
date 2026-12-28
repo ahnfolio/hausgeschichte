@@ -18,6 +18,7 @@ const MIGRATIONEN: &[(i64, &str)] = &[
     (5, include_str!("schema/0005_regeln.sql")),
     (6, include_str!("schema/0006_kennungen.sql")),
     (7, include_str!("schema/0007_durchgaenge.sql")),
+    (8, include_str!("schema/0008_lesepult.sql")),
 ];
 
 /// Ab diesem Schemastand stehen dauerhafte Kennungen in der Datei.
@@ -98,8 +99,8 @@ impl Projekt {
         let conn = Connection::open_with_flags(pfad, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         if schemastand(&conn, pfad)? < hoechster_stand() {
             return Err(Fehler::Ungueltig(
-                "Diese Projektdatei muss erst umgestellt werden. Bitte sie einmal in \
-                 Hausgeschichte öffnen."
+                tr!("Diese Projektdatei muss erst umgestellt werden. Bitte sie einmal in \
+                 Hausgeschichte öffnen.", "This project file has to be converted first. Please open it once in Hausgeschichte.")
                     .into(),
             ));
         }
@@ -146,8 +147,9 @@ impl Projekt {
     /// Hinweis für die Nutzer, wenn dieses Öffnen die Datei umgestellt hat.
     pub fn umstellung_meldung(&self) -> Option<String> {
         let name = self.sicherung()?.file_name()?.to_string_lossy();
-        Some(format!(
-            "Projektdatei umgestellt. Der vorherige Stand liegt daneben als {name}."
+        Some(trf!(
+            "Projektdatei umgestellt. Der vorherige Stand liegt daneben als {name}.",
+            "Project file converted. The previous state is next to it as {name}."
         ))
     }
 
@@ -169,9 +171,10 @@ impl Projekt {
             .query_row("PRAGMA user_version", [], |r| r.get(0))?;
         let hoechste = hoechster_stand();
         if stand > hoechste {
-            return Err(Fehler::Ungueltig(format!(
+            return Err(Fehler::Ungueltig(trf!(
                 "Die Datei stammt aus einer neueren Version des Programms (Schema {stand}, \
-                 dieses Programm kennt bis {hoechste}). Bitte das Programm aktualisieren."
+                 dieses Programm kennt bis {hoechste}). Bitte das Programm aktualisieren.",
+                "The file comes from a newer version of the program (schema {stand}, this program knows up to {hoechste}). Please update the program."
             )));
         }
         // Fremdschlüssel aus, solange Tabellen umgebaut werden (Ablauf nach der SQLite-Doku)
@@ -184,8 +187,9 @@ impl Projekt {
                     r.get(0)
                 })?;
             if fehler > 0 {
-                return Err(Fehler::Ungueltig(format!(
-                    "Umstellung auf Schema {version} ergibt {fehler} ungültige Verweise."
+                return Err(Fehler::Ungueltig(trf!(
+                    "Umstellung auf Schema {version} ergibt {fehler} ungültige Verweise.",
+                    "Converting to schema {version} results in {fehler} invalid references."
                 )));
             }
             tx.pragma_update(None, "user_version", version)?;
@@ -202,7 +206,7 @@ fn hoechster_stand() -> i64 {
 }
 
 /// Legt neben die Datei eine Kopie ihres jetzigen Stands, etwa
-/// „Zellingen.vor-schema-7.hausgeschichte“ (`name` ist „vor-schema-7“). Vorhandene Dateien
+/// „Zellingen.vor-schema-8.hausgeschichte“ (`name` ist „vor-schema-8“). Vorhandene Dateien
 /// bleiben; dann wird gezählt.
 pub(crate) fn sicherung_anlegen(conn: &Connection, pfad: &Path, name: &str) -> Result<PathBuf> {
     let stamm = pfad.file_stem().unwrap_or_default().to_string_lossy();
@@ -211,9 +215,10 @@ pub(crate) fn sicherung_anlegen(conn: &Connection, pfad: &Path, name: &str) -> R
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
     let fehler = |grund: String| {
-        Fehler::Ungueltig(format!(
+        Fehler::Ungueltig(trf!(
             "Vor dieser Änderung braucht es eine Sicherungskopie neben der Projektdatei, aber sie \
-             ließ sich nicht anlegen ({grund}). Die Datei ist unverändert."
+             ließ sich nicht anlegen ({grund}). Die Datei ist unverändert.",
+            "Before this change a backup copy next to the project file is needed, but it could not be created ({grund}). The file is unchanged."
         ))
     };
     let mut nr = 1;
@@ -246,8 +251,9 @@ fn datei_pruefen(pfad: &Path) -> Result<()> {
     if pfad.exists() {
         Ok(())
     } else {
-        Err(Fehler::Ungueltig(format!(
+        Err(Fehler::Ungueltig(trf!(
             "Die Projektdatei {} gibt es nicht.",
+            "The project file {} does not exist.",
             pfad.display()
         )))
     }
@@ -256,8 +262,9 @@ fn datei_pruefen(pfad: &Path) -> Result<()> {
 /// Schemastand der Datei. `neu` setzt ihn sofort; Stand 0 heißt: fremde Datei, nicht anfassen.
 fn schemastand(conn: &Connection, pfad: &Path) -> Result<i64> {
     let fremd = || {
-        Fehler::Ungueltig(format!(
+        Fehler::Ungueltig(trf!(
             "{} ist keine Hausgeschichte-Projektdatei.",
+            "{} is not a Hausgeschichte project file.",
             pfad.display()
         ))
     };
@@ -283,7 +290,7 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 7);
+        assert_eq!(version, 8);
         for tabelle in [
             "sources",
             "houses",
@@ -543,12 +550,12 @@ mod tests {
         drop(lesend);
 
         let p = Projekt::oeffnen(&pfad).unwrap();
-        let kopie = dir.path().join("Zellingen.vor-schema-7.hausgeschichte");
+        let kopie = dir.path().join("Zellingen.vor-schema-8.hausgeschichte");
         assert_eq!(p.sicherung(), Some(kopie.as_path()));
         assert_eq!(
             p.umstellung_meldung().unwrap(),
             "Projektdatei umgestellt. Der vorherige Stand liegt daneben als \
-             Zellingen.vor-schema-7.hausgeschichte."
+             Zellingen.vor-schema-8.hausgeschichte."
         );
         let alt = Connection::open(&kopie).unwrap();
         assert_eq!(schemastand(&alt, &kopie).unwrap(), 5);
@@ -592,12 +599,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pfad = dir.path().join("a.hausgeschichte");
         mit_personen(&pfad, 5);
-        let erste = dir.path().join("a.vor-schema-7.hausgeschichte");
+        let erste = dir.path().join("a.vor-schema-8.hausgeschichte");
         fs::write(&erste, b"wichtig").unwrap();
         let p = Projekt::oeffnen(&pfad).unwrap();
         assert_eq!(
             p.sicherung(),
-            Some(dir.path().join("a.vor-schema-7-2.hausgeschichte").as_path())
+            Some(dir.path().join("a.vor-schema-8-2.hausgeschichte").as_path())
         );
         assert_eq!(fs::read(&erste).unwrap(), b"wichtig");
     }

@@ -1,265 +1,178 @@
-//! Anwendungsleiste, Werkzeugleiste, Menüs und Verteilung auf die Workspaces.
+//! Werkzeugleiste, Menüs und Verteilung auf die Workspaces.
 
-use iced::widget::{Space, button, column, container, row, svg, text, text_input};
+use iced::widget::{Column, button, column, container, responsive, row};
 use iced::{Alignment, Element, Length, Padding};
 
+use gestalt::hinweis;
+use gestalt::menue::eintrag;
+use gestalt::titelzeile::{HALBFETT, HOEHE, wort};
+
 use crate::aktualisierung::AktualisierungNachricht;
-use crate::app::{App, Menue, Message, ProjektTab, Tab, Workspace};
-use crate::stil;
+use crate::app::{App, Menue, Message, ProjektTab, Workspace};
 use crate::ui::{self, klein, pfad, symbol, t};
+use crate::{hilfe, stil};
 
-/// Oberste Leiste: Logo, Menüs, Rückgängig/Wiederholen, Tabs.
-pub fn anwendungsleiste(app: &App) -> Element<'_, Message> {
-    let menue_knopf = |name: &'static str, nachricht: Message, aktiv: bool| {
-        button(t(name))
-            .padding([4, 10])
-            .style(if aktiv {
-                stil::flach_aktiv
-            } else {
-                stil::flach
-            })
-            .on_press(nachricht)
-    };
-    let datei_aktiv = app.datei_ansicht_sichtbar();
-    let mut menues = row![menue_knopf("Datei", Message::DateiAnsicht, datei_aktiv)].spacing(2);
-    // unter macOS stehen die übrigen Menüs in der Systemleiste
-    if !crate::menueleiste::aktiv() {
-        menues = menues.push(
-            row![
-                menue_knopf(
-                    "Bearbeiten",
-                    Message::MenueUmschalten(Menue::Bearbeiten),
-                    app.menue == Some(Menue::Bearbeiten)
-                ),
-                menue_knopf(
-                    "Ansicht",
-                    Message::MenueUmschalten(Menue::Ansicht),
-                    app.menue == Some(Menue::Ansicht)
-                ),
-                menue_knopf(
-                    "Hilfe",
-                    Message::MenueUmschalten(Menue::Hilfe),
-                    app.menue == Some(Menue::Hilfe)
-                ),
-            ]
-            .spacing(2),
-        );
-    }
-    let verlauf_knopf = |p: &'static str, nachricht: Option<Message>| {
-        let farbe = if nachricht.is_some() {
-            stil::TINTE
-        } else {
-            stil::RAND
-        };
-        button(symbol(p, 16.0, farbe))
-            .padding([5, 7])
-            .style(stil::flach)
-            .on_press_maybe(nachricht)
-    };
-    let projekt = app.projekt();
-    let zurueck = projekt
-        .and_then(|p| p.rueckgaengig_text())
-        .map(|_| Message::Rueckgaengig);
-    let vor = projekt
-        .and_then(|p| p.wiederholen_text())
-        .map(|_| Message::Wiederholen);
+/// Höhe der Werkzeugleiste, in jedem Bereich gleich.
+const LEISTE_HOEHE: f32 = 56.0;
+/// Abstand der Teile, Rand der Leiste.
+const ABSTAND: f32 = 4.0;
+const RAND: f32 = 10.0;
 
-    let mut tabs = row![].spacing(2).align_y(Alignment::End);
-    for (i, tab) in app.tabs.iter().enumerate() {
-        let aktiv = i == app.aktiv;
-        let inhalt: Element<'_, Message> = match tab {
-            Tab::Start => t("Start").into(),
-            Tab::Projekt(p) => row![
-                text(p.name.as_str()).size(13).font(if aktiv {
-                    stil::SANS_HALBFETT
-                } else {
-                    stil::SANS
-                }),
-                button(symbol(pfad::KREUZ, 12.0, stil::GEDAEMPFT))
-                    .padding(2)
-                    .style(stil::flach)
-                    .on_press(Message::TabSchliessen(i)),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center)
-            .into(),
-        };
-        tabs = tabs.push(
-            button(inhalt)
-                .padding([7, 12])
-                .style(stil::tab(aktiv))
-                .on_press(Message::TabWaehlen(i)),
-        );
-    }
-
-    let leiste = row![
-        svg(svg::Handle::from_memory(stil::LOGO))
-            .width(20)
-            .height(20),
-        Space::new().width(6),
-        menues,
-        ui::trenner(20.0),
-        verlauf_knopf(pfad::RUECKGAENGIG, zurueck),
-        verlauf_knopf(pfad::WIEDERHOLEN, vor),
-        Space::new().width(10),
-        // Viele Projekte schieben den Knopf „Neue Fassung“ nicht aus dem Fenster.
-        container(tabs).width(Length::Fill).clip(true),
-    ]
-    .push(crate::aktualisierung::leistenknopf(app))
-    .spacing(4)
-    .align_y(Alignment::Center)
-    .padding(Padding {
-        top: 6.0,
-        right: 10.0,
-        bottom: 0.0,
-        left: 10.0,
-    })
-    .height(42);
-    column![
-        container(leiste).style(stil::leiste).width(Length::Fill),
-        ui::linie()
-    ]
-    .into()
+/// Teil der Werkzeugleiste.
+pub(crate) enum Teil<'a> {
+    /// Symbol, Name; ohne Nachricht aus.
+    Knopf(&'static str, &'static str, Option<Message>),
+    Strich,
+    /// Auswahlliste und ihre Breite.
+    Auswahl(Element<'a, Message>, f32),
 }
 
-/// Werkzeugleiste eines Projekts: Workspace-Umschalter, Werkzeuge, Suche, Prüfzähler.
+impl<'a> Teil<'a> {
+    /// Breite mit den Wörtern.
+    fn breite(&self) -> f32 {
+        match self {
+            Teil::Knopf(_, name, _) => wort(name, 14.0) + 16.0 + 6.0 + 20.0,
+            Teil::Strich => 1.0,
+            Teil::Auswahl(_, b) => *b,
+        }
+    }
+
+    /// `kurz`: nur das Symbol, der Name als Tooltip.
+    fn ansicht(self, kurz: bool) -> Element<'a, Message> {
+        match self {
+            Teil::Knopf(p, name, nachricht) if kurz => {
+                let farbe = if nachricht.is_some() {
+                    stil::TEXT2
+                } else {
+                    stil::RAND
+                };
+                hinweis(
+                    button(symbol(p, 18.0, farbe))
+                        .padding([7, 9])
+                        .style(stil::flach)
+                        .on_press_maybe(nachricht),
+                    name,
+                )
+            }
+            Teil::Knopf(p, name, nachricht) => gestalt::werkzeug(p, name, None, nachricht),
+            Teil::Strich => ui::trenner(28.0),
+            Teil::Auswahl(e, _) => e,
+        }
+    }
+}
+
+/// Breite einer Auswahlliste mit diesen Einträgen; lange Namen kürzt die Liste.
+pub(crate) fn auswahl_breite<'a>(namen: impl Iterator<Item = &'a str>) -> f32 {
+    namen.map(|n| wort(n, 13.0)).fold(60.0, f32::max).min(220.0) + 44.0
+}
+
+/// Werkzeugleiste eines Projekts: Bereich und seine Werkzeuge. Reicht die Breite nicht,
+/// stehen die Werkzeuge ohne Wort da.
 pub fn werkzeugleiste(p: &ProjektTab) -> Element<'_, Message> {
     let ws = p.workspace;
-    let umschalter = button(
-        row![
-            symbol(
-                ws.pfad(),
-                18.0,
-                if ws == Workspace::Pruefen {
-                    stil::BERNSTEIN_PUNKT
-                } else {
-                    stil::BLAU
-                }
-            ),
-            ui::halbfett(ws.name(), 14),
-            symbol(pfad::UNTEN, 14.0, stil::TINTE),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-    )
-    .padding([7, 12])
-    .style(stil::knopf)
-    .on_press(Message::MenueUmschalten(Menue::Workspace));
+    let leiste = responsive(move |platz| {
+        let umschalter = button(
+            row![
+                symbol(ws.pfad(), 18.0, stil::TINTE),
+                ui::halbfett(ws.name(), 14),
+                symbol(pfad::UNTEN, 14.0, stil::TINTE),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding([7, 12])
+        .style(stil::knopf)
+        .on_press(Message::MenueUmschalten(Menue::Workspace));
+        let modus = wort(ws.name(), 14.0) * HALBFETT + 18.0 + 14.0 + 16.0 + 24.0;
 
-    let suche = container(
-        row![
-            symbol(pfad::LUPE, 16.0, stil::GEDAEMPFT),
-            text_input("Haus, Person oder Fundstelle suchen", &p.suche)
-                .on_input(Message::Suche)
-                .on_submit(Message::SucheAbschicken)
-                .font(stil::SANS)
-                .size(14)
-                .padding([7, 4])
-                .style(stil::suchfeld),
-        ]
-        .spacing(4)
-        .align_y(Alignment::Center),
-    )
-    .max_width(460);
-
-    let pruefen = button(
-        row![
-            symbol(pfad::PRUEFEN, 14.0, stil::BERNSTEIN),
-            text(format!("{} zu prüfen", p.pruefen))
-                .size(13)
-                .font(stil::SANS_HALBFETT)
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-    )
-    .padding([5, 10])
-    .style(stil::pruef_knopf)
-    .on_press(Message::WorkspaceWaehlen(Workspace::Pruefen));
-
-    let leiste = row![
-        umschalter,
-        ui::trenner(32.0),
-        werkzeuge(p),
-        Space::new().width(Length::Fill),
-        suche,
-        Space::new().width(Length::Fill),
-        pruefen,
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center)
-    .padding([6, 12]);
+        let mut teile = werkzeuge(p);
+        if !teile.is_empty() {
+            teile.insert(0, Teil::Strich);
+        }
+        let breite: f32 = teile.iter().map(|t| t.breite() + ABSTAND).sum();
+        let kurz = 2.0 * RAND + modus + breite > platz.width;
+        row![umschalter]
+            .extend(teile.into_iter().map(|t| t.ansicht(kurz)))
+            .spacing(ABSTAND)
+            .align_y(Alignment::Center)
+            .height(Length::Fill)
+            .padding([0.0, RAND])
+            .into()
+    });
     column![
-        container(leiste).style(stil::weiss).width(Length::Fill),
+        container(leiste)
+            .style(stil::grund_hell)
+            .width(Length::Fill)
+            .height(LEISTE_HOEHE),
         ui::linie()
     ]
     .into()
 }
 
-pub(crate) fn werkzeug<'a>(
-    p: &'static str,
-    name: &'static str,
-    nachricht: Option<Message>,
-) -> Element<'a, Message> {
-    button(
-        column![
-            symbol(p, 20.0, stil::TINTE),
-            text(name).size(12).font(stil::SANS)
-        ]
-        .spacing(2)
-        .align_x(Alignment::Center),
-    )
-    .padding([4, 8])
-    .style(stil::flach)
-    .on_press_maybe(nachricht)
-    .into()
-}
-
-fn werkzeuge(p: &ProjektTab) -> Element<'_, Message> {
+fn werkzeuge(p: &ProjektTab) -> Vec<Teil<'_>> {
     match p.workspace {
         Workspace::Haeuser => {
-            let mut r = row![
-                werkzeug(pfad::RASTER, "Alle Häuser", Some(Message::AlleHaeuser)),
-                werkzeug(pfad::PLUS, "Neue Fundstelle", Some(Message::FundstelleNeu)),
-            ]
-            .align_y(Alignment::Center)
-            .spacing(4);
-            if let Some(a) = crate::zaehlungen::auswahl(p) {
-                r = r.push(ui::trenner(32.0)).push(a);
+            let mut teile = vec![
+                Teil::Knopf(
+                    pfad::RASTER,
+                    tr!("Alle Häuser", "All houses"),
+                    Some(Message::AlleHaeuser),
+                ),
+                Teil::Knopf(
+                    pfad::PLUS,
+                    tr!("Neue Fundstelle", "New source entry"),
+                    Some(Message::FundstelleNeu),
+                ),
+            ];
+            if let Some((a, breite)) = crate::zaehlungen::auswahl(p) {
+                teile.extend([Teil::Strich, Teil::Auswahl(a, breite)]);
             }
-            r.into()
+            teile
         }
-        Workspace::Quellen => row![
-            werkzeug(pfad::QUELLE, "Neue Quelle", Some(Message::QuelleNeu)),
-            werkzeug(
+        Workspace::Quellen => vec![
+            Teil::Knopf(
+                pfad::QUELLE,
+                tr!("Neue Quelle", "New source"),
+                Some(Message::QuelleNeu),
+            ),
+            Teil::Knopf(
                 pfad::TABELLE,
-                "Tabelle importieren",
-                Some(Message::TabelleImportieren)
+                tr!("Tabelle importieren", "Import table"),
+                Some(Message::TabelleImportieren),
             ),
-            werkzeug(pfad::RASTER, "Zählungen", Some(Message::ZaehlungenZeigen)),
-            werkzeug(
+            Teil::Knopf(
+                pfad::RASTER,
+                tr!("Zählungen", "Numberings"),
+                Some(Message::ZaehlungenZeigen),
+            ),
+            Teil::Knopf(
                 pfad::STIFT,
-                "Angaben bearbeiten",
-                p.quelle_gewaehlt.map(|_| Message::QuelleBearbeiten)
+                tr!("Angaben bearbeiten", "Edit details"),
+                p.quelle_gewaehlt.map(|_| Message::QuelleBearbeiten),
             ),
-            werkzeug(pfad::PLUS, "Neue Fundstelle", Some(Message::FundstelleNeu)),
-        ]
-        .into(),
-        Workspace::Pruefen => {
-            // die Knöpfe gelten der Fundstelle der Prüfliste, nur dort sichtbar
-            if p.pruef_art != crate::app::PruefArt::Fundstellen {
-                return Space::new().into();
-            }
+            Teil::Knopf(
+                pfad::PLUS,
+                tr!("Neue Fundstelle", "New source entry"),
+                Some(Message::FundstelleNeu),
+            ),
+        ],
+        // die Knöpfe gelten der Fundstelle der Prüfliste, nur dort sichtbar
+        Workspace::Pruefen if p.pruef_art == crate::app::PruefArt::Fundstellen => {
             let da = p.pruef_aktuell.is_some();
-            row![
-                werkzeug(pfad::HAKEN, "Geprüft", da.then_some(Message::AlsGeprueft)),
-                werkzeug(
+            vec![
+                Teil::Knopf(
+                    pfad::HAKEN,
+                    tr!("Geprüft", "Reviewed"),
+                    da.then_some(Message::AlsGeprueft),
+                ),
+                Teil::Knopf(
                     pfad::PFEIL,
-                    "Überspringen",
-                    da.then_some(Message::PruefenWeiter)
+                    tr!("Überspringen", "Skip"),
+                    da.then_some(Message::PruefenWeiter),
                 ),
             ]
-            .into()
         }
+        Workspace::Pruefen => vec![],
         Workspace::Karte => crate::karte::werkzeuge(p),
     }
 }
@@ -270,7 +183,7 @@ pub fn meldung(m: &crate::app::Meldung) -> Element<'_, Message> {
         row![
             t(m.text.as_str()).width(Length::Fill),
             m.download_seite.then(|| {
-                button(t("Zur Download-Seite"))
+                button(t(tr!("Zur Download-Seite", "To the download page")))
                     .padding([3, 10])
                     .style(stil::knopf)
                     .on_press(Message::Aktualisierung(AktualisierungNachricht::Seite))
@@ -294,6 +207,9 @@ pub fn workspace(p: &ProjektTab) -> Element<'_, Message> {
     if let Some(imp) = &p.tabellen_import {
         return crate::tabelle::ansicht(p, imp);
     }
+    if let Some(v) = &p.lesepult.vorschau {
+        return crate::lesepult::vorschau(p, v);
+    }
     if let Some(imp) = &p.karten_import {
         return crate::karte::import_ansicht(p, imp);
     }
@@ -315,153 +231,108 @@ pub fn workspace(p: &ProjektTab) -> Element<'_, Message> {
 }
 
 /// Aufgeklapptes Menü als Ebene über der Oberfläche.
-pub fn menue_overlay<'a>(app: &'a App, menue: Menue) -> Element<'a, Message> {
-    let eintrag = |titel: &'static str,
-                   beschreibung: &'a str,
-                   kuerzel: &'static str,
-                   nachricht: Option<Message>,
-                   p: Option<&'static str>,
-                   aktiv: bool| {
-        let mut zeile = row![].spacing(10).align_y(Alignment::Center);
-        if let Some(p) = p {
-            zeile = zeile.push(symbol(p, 20.0, stil::BLAU));
-        }
-        zeile = zeile
-            .push(column![ui::halbfett(titel, 14), klein(beschreibung)].width(Length::Fill))
-            .push(
-                text(kuerzel)
-                    .size(11)
-                    .font(stil::MONO)
-                    .style(stil::gedaempft),
-            );
-        button(zeile)
-            .padding([8, 12])
-            .width(Length::Fill)
-            .style(if aktiv {
-                stil::flach_aktiv
-            } else {
-                stil::flach
-            })
-            .on_press_maybe(nachricht)
-    };
-    let (links, inhalt): (f32, Element<'_, Message>) = match menue {
-        Menue::Workspace => {
-            let aktiv = app.projekt().map(|p| p.workspace);
-            let mut liste = column![].spacing(2);
-            for (i, ws) in Workspace::ALLE.into_iter().enumerate() {
-                let kuerzel = ["Strg+1", "Strg+2", "Strg+3", "Strg+4"][i];
-                liste = liste.push(eintrag(
-                    ws.name(),
-                    ws.beschreibung(),
-                    kuerzel,
-                    Some(Message::WorkspaceWaehlen(ws)),
-                    Some(ws.pfad()),
-                    aktiv == Some(ws),
-                ));
+pub fn menue_overlay(app: &App, menue: Menue) -> Element<'_, Message> {
+    if menue == Menue::Tabs {
+        return crate::titel::tabs_menue(app);
+    }
+    responsive(move |platz| {
+        let offen = app.projekt().is_some();
+        let bereiche = |auswahl: bool| {
+            Workspace::ALLE
+                .into_iter()
+                .fold(Column::new().spacing(2), |liste, ws| {
+                    liste.push(eintrag(
+                        ws.name(),
+                        Some(ws.beschreibung()),
+                        ws.kuerzel(),
+                        offen.then_some(Message::WorkspaceWaehlen(ws)),
+                        Some(ws.pfad()),
+                        auswahl && app.projekt().map(|p| p.workspace) == Some(ws),
+                    ))
+                })
+        };
+        let inhalt = match menue {
+            Menue::Workspace => bereiche(true),
+            Menue::Ansicht => bereiche(false),
+            Menue::Bearbeiten => {
+                let zurueck = app.projekt().and_then(|p| p.rueckgaengig_text());
+                let vor = app.projekt().and_then(|p| p.wiederholen_text());
+                column![
+                    eintrag(
+                        hilfe::RUECKGAENGIG.1.t(),
+                        zurueck,
+                        hilfe::RUECKGAENGIG.0.t(),
+                        zurueck.map(|_| Message::Rueckgaengig),
+                        None,
+                        false
+                    ),
+                    eintrag(
+                        hilfe::WIEDERHOLEN.1.t(),
+                        vor,
+                        hilfe::WIEDERHOLEN.0.t(),
+                        vor.map(|_| Message::Wiederholen),
+                        None,
+                        false
+                    ),
+                ]
+                .spacing(2)
             }
-            (12.0, liste.into())
-        }
-        Menue::Bearbeiten => (70.0, {
-            let zurueck = app.projekt().and_then(|p| p.rueckgaengig_text());
-            let vor = app.projekt().and_then(|p| p.wiederholen_text());
-            column![
+            Menue::Hilfe | Menue::Tabs => column![
                 eintrag(
-                    "Rückgängig",
-                    zurueck.unwrap_or("Nichts rückgängig zu machen"),
-                    "Strg+Z",
-                    zurueck.map(|_| Message::Rueckgaengig),
+                    tr!("Tastenkürzel", "Keyboard shortcuts"),
+                    None,
+                    "",
+                    Some(Message::TastenkuerzelZeigen),
                     None,
                     false
                 ),
                 eintrag(
-                    "Wiederholen",
-                    vor.unwrap_or("Nichts zu wiederholen"),
-                    "Strg+Y",
-                    vor.map(|_| Message::Wiederholen),
-                    None,
-                    false
-                ),
-            ]
-            .into()
-        }),
-        Menue::Ansicht => {
-            let mut liste = column![].spacing(2);
-            for (i, ws) in Workspace::ALLE.into_iter().enumerate() {
-                let kuerzel = ["Strg+1", "Strg+2", "Strg+3", "Strg+4"][i];
-                let n = app.projekt().map(|_| Message::WorkspaceWaehlen(ws));
-                liste = liste.push(eintrag(
-                    ws.name(),
-                    ws.beschreibung(),
-                    kuerzel,
-                    n,
-                    Some(ws.pfad()),
-                    false,
-                ));
-            }
-            (150.0, liste.into())
-        }
-        Menue::Hilfe => (
-            214.0,
-            column![
-                eintrag(
-                    "Nach neuer Fassung suchen",
-                    "Fragt bei GitHub nach",
+                    tr!("Nach neuer Fassung suchen", "Check for new version"),
+                    Some(tr!("Auch ohne Klick sieht Hausgeschichte einmal am Tag nach (abschaltbar unter Einstellungen › Allgemein)", "Hausgeschichte also checks once a day by itself (can be turned off under Settings › General)")),
                     "",
                     Some(Message::Aktualisierung(AktualisierungNachricht::Suchen)),
                     None,
                     false
                 ),
                 eintrag(
-                    if app.aktualisierung.sucht_beim_start() {
-                        "Beim Start nachsehen: an"
-                    } else {
-                        "Beim Start nachsehen: aus"
-                    },
-                    "Höchstens einmal am Tag. Klick schaltet um.",
-                    "",
-                    Some(Message::Aktualisierung(
-                        AktualisierungNachricht::BeimStartUmschalten
+                    tr!("Über Hausgeschichte", "About Hausgeschichte"),
+                    Some(tr!(
+                        concat!(
+                            "Haus- und Ortsforschung, Version ",
+                            env!("CARGO_PKG_VERSION")
+                        ),
+                        concat!(
+                            "House and local history, version ",
+                            env!("CARGO_PKG_VERSION")
+                        )
                     )),
-                    None,
-                    false
-                ),
-                eintrag(
-                    "Über Hausgeschichte",
-                    concat!(
-                        "Haus- und Ortsforschung, Version ",
-                        env!("CARGO_PKG_VERSION")
-                    ),
                     "",
                     None,
                     None,
                     false
                 ),
             ]
-            .into(),
-        ),
-    };
-    let oben = if menue == Menue::Workspace {
-        92.0
-    } else {
-        44.0
-    };
-    container(container(inhalt).style(stil::menue).padding(6).width(310))
-        .padding(Padding {
-            top: oben,
-            left: links,
-            right: 0.0,
-            bottom: 0.0,
-        })
-        .into()
+            .spacing(2),
+        };
+        let (links, oben) = if menue == Menue::Workspace {
+            (RAND, HOEHE + 1.0 + 48.0)
+        } else {
+            (crate::titel::menue_x(app, menue, platz.width), HOEHE)
+        };
+        container(container(inhalt).style(stil::menue).padding(6).width(300))
+            .padding(Padding::ZERO.top(oben).left(links))
+            .into()
+    })
+    .into()
 }
 
-/// Trefferliste der Suche, mittig unter der Werkzeugleiste.
+/// Trefferliste der Suche, rechts unter dem Suchfeld.
 pub fn treffer_overlay(p: &ProjektTab) -> Element<'_, Message> {
     let mut liste = column![].spacing(2);
     for tr in &p.treffer {
         let (sym, unter) = match tr.art {
-            kern::TrefferArt::Haus => (pfad::HAUS, "Haus öffnen".to_string()),
-            kern::TrefferArt::Person => (pfad::PERSON, format!("Haus {}", tr.haus)),
+            kern::TrefferArt::Haus => (pfad::HAUS, tr!("Haus öffnen", "Open house").to_string()),
+            kern::TrefferArt::Person => (pfad::PERSON, trf!("Haus {}", "House {}", tr.haus)),
         };
         liste = liste.push(
             button(
@@ -480,10 +351,7 @@ pub fn treffer_overlay(p: &ProjektTab) -> Element<'_, Message> {
         );
     }
     container(container(liste).style(stil::menue).padding(6).width(460))
-        .padding(Padding {
-            top: 92.0,
-            ..Padding::ZERO
-        })
-        .center_x(Length::Fill)
+        .padding(Padding::ZERO.top(HOEHE).right(gestalt::titelzeile::RAND))
+        .align_right(Length::Fill)
         .into()
 }

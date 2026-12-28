@@ -1,6 +1,8 @@
 //! Workspace Quellen: Liste der Quellen, Angaben, Fundstellen.
 
-use iced::widget::{Space, button, column, container, row, scrollable, text, text_input};
+use iced::widget::{
+    Space, button, column, container, responsive, row, scrollable, text, text_input,
+};
 use iced::{Alignment, Element, Length};
 use kern::{NeueQuelle, QuelleInfo};
 
@@ -11,8 +13,8 @@ use crate::ui::{self, halbfett, klein, pfad, symbol, t};
 fn zeitraum(q: &QuelleInfo) -> String {
     match (q.von, q.bis) {
         (Some(a), Some(b)) => format!("{a}–{b}"),
-        (Some(a), None) => format!("ab {a}"),
-        (None, Some(b)) => format!("bis {b}"),
+        (Some(a), None) => trf!("ab {a}", "from {a}"),
+        (None, Some(b)) => trf!("bis {b}", "until {b}"),
         _ => String::new(),
     }
 }
@@ -22,9 +24,12 @@ fn jahr(feld: &str, wert: &str) -> Result<Option<i32>, String> {
     if wert.is_empty() {
         return Ok(None);
     }
-    wert.parse::<i32>()
-        .map(Some)
-        .map_err(|_| format!("„{wert}“ ist kein Jahr ({feld}). Bitte eine Zahl wie 1817 eingeben."))
+    wert.parse::<i32>().map(Some).map_err(|_| {
+        trf!(
+            "„{wert}“ ist kein Jahr ({feld}). Bitte eine Zahl wie 1817 eingeben.",
+            "“{wert}” is not a year ({feld}). Please enter a number such as 1817."
+        )
+    })
 }
 
 /// Die Angaben einer Quelle zum Bearbeiten.
@@ -95,7 +100,10 @@ pub fn update(app: &mut App, m: Message) {
         }
         Message::QuelleSpeichern if p.quelle_entwurf.as_ref().is_some_and(|e| e.neu) => {
             let e = p.quelle_entwurf.clone().unwrap_or_default();
-            match (jahr("von", &e.von), jahr("bis", &e.bis)) {
+            match (
+                jahr(tr!("von", "from"), &e.von),
+                jahr(tr!("bis", "to"), &e.bis),
+            ) {
                 (Ok(von), Ok(bis)) if !e.titel.trim().is_empty() => {
                     let leer = |t: &str| Some(t.trim().to_string()).filter(|t| !t.is_empty());
                     let neu = NeueQuelle {
@@ -107,7 +115,7 @@ pub fn update(app: &mut App, m: Message) {
                         bis,
                         bearbeitung: leer(&e.bearbeitung),
                     };
-                    match p.aendern("Quelle anlegen", |pr| {
+                    match p.aendern(tr!("Quelle anlegen", "Create source"), |pr| {
                         pr.transaktion(|s| s.quelle_anlegen(&neu))
                     }) {
                         Ok(id) => {
@@ -117,12 +125,20 @@ pub fn update(app: &mut App, m: Message) {
                         Err(err) => fehler = Some(err),
                     }
                 }
-                (Ok(_), Ok(_)) => fehler = Some("Der Titel darf nicht leer sein.".into()),
+                (Ok(_), Ok(_)) => {
+                    fehler = Some(
+                        tr!(
+                            "Der Titel darf nicht leer sein.",
+                            "The title must not be empty."
+                        )
+                        .into(),
+                    )
+                }
                 (Err(f), _) | (_, Err(f)) => fehler = Some(f),
             }
         }
         Message::QuelleSpeichern if p.quelle_entwurf.as_ref().is_some_and(|e| e.veraltet) => {
-            fehler = Some("Ein anderes Programm hat diese Quelle inzwischen geändert. Damit nichts verloren geht, bitte abbrechen und sie neu bearbeiten.".into());
+            fehler = Some(tr!("Ein anderes Programm hat diese Quelle inzwischen geändert. Damit nichts verloren geht, bitte abbrechen und sie neu bearbeiten.", "Another program has changed this source in the meantime. So that nothing gets lost, please cancel and edit it again.").into());
         }
         Message::QuelleSpeichern => {
             let (Some(id), Some(e)) = (p.quelle_gewaehlt, p.quelle_entwurf.clone()) else {
@@ -138,7 +154,10 @@ pub fn update(app: &mut App, m: Message) {
                 .iter()
                 .find(|q| q.id == id)
                 .and_then(|q| q.abschrift_von);
-            match (jahr("von", &e.von), jahr("bis", &e.bis)) {
+            match (
+                jahr(tr!("von", "from"), &e.von),
+                jahr(tr!("bis", "to"), &e.bis),
+            ) {
                 (Ok(von), Ok(bis)) => {
                     let neu = NeueQuelle {
                         titel: e.titel.clone(),
@@ -150,18 +169,22 @@ pub fn update(app: &mut App, m: Message) {
                         bearbeitung: Some(e.bearbeitung.clone()),
                     };
                     let abschrift = e.abschrift_von;
-                    match p.aendern("Angaben der Quelle ändern", |pr| {
-                        pr.quelle_aendern(id, &neu)?;
-                        if abschrift != abschrift_bisher {
-                            return pr.abschrift_setzen(id, abschrift).map(Some);
-                        }
-                        Ok::<_, kern::Fehler>(None)
-                    }) {
+                    match p.aendern(
+                        tr!("Angaben der Quelle ändern", "Change details of the source"),
+                        |pr| {
+                            pr.quelle_aendern(id, &neu)?;
+                            if abschrift != abschrift_bisher {
+                                return pr.abschrift_setzen(id, abschrift).map(Some);
+                            }
+                            Ok::<_, kern::Fehler>(None)
+                        },
+                    ) {
                         Ok(zusammen) => {
                             p.quelle_entwurf = None;
                             if let Some(n) = zusammen.filter(|_| abschrift.is_some()) {
-                                meldung = Some(format!(
-                                    "Als Abschrift markiert. {n} Personen, die nur durch die Abschrift doppelt waren, sind mit ihrer Person der Vorlage zusammengeführt. Strg+Z nimmt es zurück."
+                                meldung = Some(trf!(
+                                    "Als Abschrift markiert. {n} Personen, die nur durch die Abschrift doppelt waren, sind mit ihrer Person der Vorlage zusammengeführt. Strg+Z nimmt es zurück.",
+                                    "Marked as a copy. {n} persons who were only duplicated by the copy have been merged with their person in the original source. Ctrl+Z undoes it."
                                 ));
                             }
                         }
@@ -247,8 +270,20 @@ fn angabe<'a>(name: &'a str, wert: String) -> Element<'a, Message> {
     .into()
 }
 
+/// Ab dieser Breite stehen Titel, Angaben und Knöpfe einer Quelle nebeneinander.
+const KOPF_BREIT: f32 = 1000.0;
+
 pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
-    let mut liste = column![halbfett(format!("{} Quellen", p.quellen.len()), 15)].spacing(8);
+    responsive(move |platz| ansicht_breit(p, platz.width)).into()
+}
+
+fn ansicht_breit(p: &ProjektTab, breite: f32) -> Element<'_, Message> {
+    let eng = breite < KOPF_BREIT;
+    let mut liste = column![halbfett(
+        trf!("{} Quellen", "{} sources", p.quellen.len()),
+        15
+    )]
+    .spacing(8);
     for q in &p.quellen {
         let aktiv = Some(q.id) == p.quelle_gewaehlt;
         liste = liste.push(
@@ -259,9 +294,11 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                         klein(zeitraum(q))
                     ]
                     .spacing(8),
-                    text(format!(
+                    text(trf!(
                         "{} Fundstellen, {} zu prüfen",
-                        q.fundstellen, q.pruefen
+                        "{} source entries, {} need review",
+                        q.fundstellen,
+                        q.pruefen
                     ))
                     .size(13)
                     .font(stil::SANS)
@@ -277,7 +314,7 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
         );
     }
     let liste = container(scrollable(liste.padding(14)))
-        .width(300)
+        .width(crate::pruefen::seite_breite(breite))
         .height(Length::Fill)
         .style(stil::grund_hell);
 
@@ -294,68 +331,108 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
         .into();
     }
     let Some(q) = p.quellen.iter().find(|q| Some(q.id) == p.quelle_gewaehlt) else {
-        return row![liste, ui::trenner(10000.0), container(t("Noch keine Quellen. „Neue Quelle“ oben in der Werkzeugleiste legt die erste von Hand an, „Tabelle importieren“ bringt eine ganze Tabelle als Quelle ins Projekt.")).padding(32)].into();
+        return row![liste, ui::trenner(10000.0), container(t(tr!("Noch keine Quellen. „Neue Quelle“ oben in der Werkzeugleiste legt die erste von Hand an, „Tabelle importieren“ bringt eine ganze Tabelle als Quelle ins Projekt.", "No sources yet. “New source” at the top of the toolbar creates the first one by hand, “Import table” brings a whole table into the project as a source."))).padding(32)].into();
     };
 
     let kopf: Element<'_, Message> = match &p.quelle_entwurf {
-        None => row![
-            column![
+        None => {
+            let titel = column![
                 halbfett(q.titel.as_str(), 24),
-                text(format!(
+                text(trf!(
                     "{} Fundstellen, {} zu prüfen{}",
+                    "{} source entries, {} need review{}",
                     q.fundstellen,
                     q.pruefen,
-                    if q.von_ki { ", von KI angelegt" } else { "" }
+                    if q.aus_lesepult {
+                        tr!(", aus dem Lesepult", ", from Lesepult")
+                    } else if q.von_ki {
+                        tr!(", von KI angelegt", ", created by AI")
+                    } else {
+                        ""
+                    }
                 ))
                 .size(14)
                 .font(stil::SANS)
                 .style(stil::text2)
             ]
-            .spacing(2)
-            .width(Length::FillPortion(2)),
-            column![
+            .spacing(2);
+            let angaben = column![
                 row![
-                    angabe("Signatur", q.signatur.clone().unwrap_or_default()),
-                    angabe("Zeitraum", zeitraum(q))
+                    angabe(
+                        tr!("Signatur", "Shelfmark"),
+                        q.signatur.clone().unwrap_or_default()
+                    ),
+                    angabe(tr!("Zeitraum", "Period"), zeitraum(q))
                 ]
                 .spacing(28),
                 row![
-                    angabe("Archiv", q.archiv.clone().unwrap_or_default()),
-                    angabe("Bearbeitung", q.bearbeitung.clone().unwrap_or_default())
+                    angabe(
+                        tr!("Archiv", "Archive"),
+                        q.archiv.clone().unwrap_or_default()
+                    ),
+                    angabe(
+                        tr!("Bearbeitung", "Transcribed by"),
+                        q.bearbeitung.clone().unwrap_or_default()
+                    )
                 ]
                 .spacing(28),
                 angabe(
-                    "Abschrift von",
+                    tr!("Abschrift von", "Copy of"),
                     q.abschrift_von
                         .and_then(|o| p.quellen.iter().find(|x| x.id == o))
                         .map(|o| o.titel.clone())
                         .unwrap_or_default()
                 ),
             ]
-            .spacing(6)
-            .width(Length::FillPortion(3)),
-            button(
+            .spacing(6);
+            let bearbeiten = button(
                 row![
                     symbol(pfad::STIFT, 14.0, stil::TINTE),
-                    t("Angaben bearbeiten")
+                    t(tr!("Angaben bearbeiten", "Edit details"))
                 ]
                 .spacing(7)
-                .align_y(Alignment::Center)
+                .align_y(Alignment::Center),
             )
             .padding([6, 12])
             .style(stil::knopf)
-            .on_press(Message::QuelleBearbeiten),
-        ]
-        .spacing(24)
-        .align_y(Alignment::Start)
-        .into(),
+            .on_press(Message::QuelleBearbeiten);
+            let klaeren = (!q.aus_lesepult && q.fundstellen > 0).then(|| {
+                button(t(tr!("Im Lesepult klären …", "Resolve in Lesepult …")))
+                    .padding([6, 12])
+                    .style(stil::knopf)
+                    .on_press(Message::Lesepult(crate::lesepult::Nachricht::Ausleihen(
+                        q.id,
+                    )))
+            });
+            if eng {
+                column![
+                    titel,
+                    angaben,
+                    row![bearbeiten].push(klaeren).spacing(8).wrap()
+                ]
+                .spacing(14)
+                .into()
+            } else {
+                row![
+                    titel.width(Length::FillPortion(2)),
+                    angaben.width(Length::FillPortion(3)),
+                    column![bearbeiten]
+                        .push(klaeren)
+                        .spacing(8)
+                        .align_x(Alignment::End),
+                ]
+                .spacing(24)
+                .align_y(Alignment::Start)
+                .into()
+            }
+        }
         Some(e) => quelle_formular(e, &p.quellen, Some(q.id)),
     };
     let kopf = container(kopf)
         .padding([16, 18])
         .width(Length::Fill)
         .style(stil::karte);
-    fundstellen_teil(p, q, liste, kopf)
+    fundstellen_teil(p, q, liste, kopf, eng)
 }
 
 fn quelle_formular<'a>(
@@ -365,7 +442,7 @@ fn quelle_formular<'a>(
 ) -> Element<'a, Message> {
     let mut vorlagen = vec![Vorlage {
         id: None,
-        titel: "– keine Abschrift –".into(),
+        titel: tr!("– keine Abschrift –", "– not a copy –").into(),
     }];
     vorlagen.extend(
         quellen
@@ -381,7 +458,10 @@ fn quelle_formular<'a>(
         iced::widget::Space::new().into()
     } else {
         column![
-            klein("Abschrift von (Zweitschrift einer anderen Quelle)"),
+            klein(tr!(
+                "Abschrift von (Zweitschrift einer anderen Quelle)",
+                "Copy of (duplicate of another source)"
+            )),
             iced::widget::pick_list(vorlagen, gewaehlt, |v: Vorlage| {
                 Message::QuelleAbschrift(v.id)
             })
@@ -398,32 +478,40 @@ fn quelle_formular<'a>(
     column![
         halbfett(
             if e.neu {
-                "Neue Quelle"
+                tr!("Neue Quelle", "New source")
             } else {
-                "Angaben bearbeiten"
+                tr!("Angaben bearbeiten", "Edit details")
             },
             18
         ),
         row![
-            feld("Titel", &e.titel, QuellenFeld::Titel),
-            feld("Signatur", &e.signatur, QuellenFeld::Signatur),
-            feld("Archiv", &e.archiv, QuellenFeld::Archiv)
+            feld(tr!("Titel", "Title"), &e.titel, QuellenFeld::Titel),
+            feld(
+                tr!("Signatur", "Shelfmark"),
+                &e.signatur,
+                QuellenFeld::Signatur
+            ),
+            feld(tr!("Archiv", "Archive"), &e.archiv, QuellenFeld::Archiv)
         ]
         .spacing(12),
         row![
-            feld("Von", &e.von, QuellenFeld::Von),
-            feld("Bis", &e.bis, QuellenFeld::Bis),
-            feld("Bearbeitung", &e.bearbeitung, QuellenFeld::Bearbeitung)
+            feld(tr!("Von", "From"), &e.von, QuellenFeld::Von),
+            feld(tr!("Bis", "To"), &e.bis, QuellenFeld::Bis),
+            feld(
+                tr!("Bearbeitung", "Transcribed by"),
+                &e.bearbeitung,
+                QuellenFeld::Bearbeitung
+            )
         ]
         .spacing(12),
         abschrift,
         row![
             Space::new().width(Length::Fill),
-            button(t("Abbrechen"))
+            button(t(tr!("Abbrechen", "Cancel")))
                 .padding([6, 14])
                 .style(stil::knopf)
                 .on_press(Message::QuelleAbbrechen),
-            button(t("Speichern"))
+            button(t(tr!("Speichern", "Save")))
                 .padding([6, 14])
                 .style(stil::knopf_primaer)
                 .on_press(Message::QuelleSpeichern),
@@ -439,6 +527,7 @@ fn fundstellen_teil<'a>(
     q: &'a QuelleInfo,
     liste: iced::widget::Container<'a, Message>,
     kopf: iced::widget::Container<'a, Message>,
+    eng: bool,
 ) -> Element<'a, Message> {
     let spalten = |a: Element<'static, Message>,
                    b: Element<'static, Message>,
@@ -450,18 +539,34 @@ fn fundstellen_teil<'a>(
             container(b).width(Length::FillPortion(1)),
             container(c).width(Length::FillPortion(2)),
             container(d).width(Length::FillPortion(6)),
-            container(e).width(Length::FillPortion(1)),
+            // „sicher“ mit Haken darf nicht umbrechen oder überstehen.
+            container(e).width(if eng {
+                Length::Fixed(76.0)
+            } else {
+                Length::FillPortion(1)
+            }),
         ]
         .spacing(10)
         .align_y(Alignment::Center)
     };
     let mut tabelle = column![
         spalten(
-            klein("Fundstelle").into(),
-            klein("Haus").into(),
-            klein("Zeilen").into(),
-            klein("Besitzer in der Reihenfolge der Quelle").into(),
-            klein("Status").into()
+            klein(tr!("Fundstelle", "Source entry")).into(),
+            klein(tr!("Haus", "House")).into(),
+            klein(tr!("Zeilen", "Lines")).into(),
+            klein(if q.aus_lesepult {
+                tr!(
+                    "Genannte in der Reihenfolge der Quelle",
+                    "Persons named, in the order of the source"
+                )
+            } else {
+                tr!(
+                    "Besitzer in der Reihenfolge der Quelle",
+                    "Owners in the order of the source"
+                )
+            })
+            .into(),
+            klein(tr!("Status", "Status")).into()
         )
         .padding([8, 12])
     ];
@@ -481,17 +586,23 @@ fn fundstellen_teil<'a>(
             .into(),
             None => klein("–").into(),
         };
-        let status: Element<'static, Message> = if f.von_ki {
+        let status: Element<'static, Message> = if f.aus_lesepult {
+            crate::lesepult::marke(f.pruefen)
+        } else if f.von_ki {
             crate::ki::marke(f.pruefen)
         } else if f.pruefen {
-            container(text("prüfen").size(12).font(stil::SANS_HALBFETT))
-                .padding([2, 8])
-                .style(stil::pruefen_marke)
-                .into()
+            container(
+                text(tr!("prüfen", "review"))
+                    .size(12)
+                    .font(stil::SANS_HALBFETT),
+            )
+            .padding([2, 8])
+            .style(stil::pruefen_marke)
+            .into()
         } else {
             row![
                 symbol(pfad::HAKEN, 13.0, stil::GRUEN),
-                text("sicher")
+                text(tr!("sicher", "certain"))
                     .size(12)
                     .font(stil::SANS)
                     .style(|_| text::Style {
@@ -521,7 +632,7 @@ fn fundstellen_teil<'a>(
                     haus,
                     klein(
                         f.zeilen
-                            .map(|(a, b)| format!("Z. {a}–{b}"))
+                            .map(|(a, b)| trf!("Z. {a}–{b}", "ll. {a}–{b}"))
                             .unwrap_or_default(),
                     )
                     .into(),
@@ -545,9 +656,9 @@ fn fundstellen_teil<'a>(
     }
     let fundstellen = container(column![
         row![
-            halbfett("Fundstellen", 16),
+            halbfett(tr!("Fundstellen", "Source entries"), 16),
             button(
-                text(format!("Alle {}", q.fundstellen))
+                text(trf!("Alle {}", "All {}", q.fundstellen))
                     .size(13)
                     .font(stil::SANS)
             )
@@ -555,7 +666,7 @@ fn fundstellen_teil<'a>(
             .style(stil::filter(!p.fundstellen_nur_pruefen))
             .on_press(Message::FundstellenFilter(false)),
             button(
-                text(format!("Zu prüfen {}", q.pruefen))
+                text(trf!("Zu prüfen {}", "Needs review {}", q.pruefen))
                     .size(13)
                     .font(stil::SANS)
             )

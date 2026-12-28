@@ -24,7 +24,13 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
                     Ok(Some(f)) => {
                         p.originale.insert(id, f);
                     }
-                    Ok(None) => app.melden("Diese Fundstelle gibt es nicht mehr.", true),
+                    Ok(None) => app.melden(
+                        tr!(
+                            "Diese Fundstelle gibt es nicht mehr.",
+                            "This source entry no longer exists."
+                        ),
+                        true,
+                    ),
                     Err(e) => app.melden(e.to_string(), true),
                 }
             }
@@ -80,9 +86,9 @@ pub fn werkzeuge<'a>(
     let zeile = row![
         knopf(
             text(if offen.is_some() {
-                "Original ausblenden"
+                tr!("Original ausblenden", "Hide original")
             } else {
-                "Original"
+                tr!("Original", "Original")
             })
             .size(12)
             .font(stil::SANS)
@@ -93,7 +99,9 @@ pub fn werkzeuge<'a>(
         knopf(
             row![
                 symbol(pfad::STIFT, 12.0, stil::TINTE),
-                text("Fundstelle öffnen").size(12).font(stil::SANS)
+                text(tr!("Fundstelle öffnen", "Open source entry"))
+                    .size(12)
+                    .font(stil::SANS)
             ]
             .spacing(4)
             .align_y(Alignment::Center)
@@ -104,7 +112,9 @@ pub fn werkzeuge<'a>(
         knopf(
             row![
                 symbol(pfad::QUELLE, 12.0, stil::TINTE),
-                text("Quelle öffnen").size(12).font(stil::SANS)
+                text(tr!("Quelle öffnen", "Open source"))
+                    .size(12)
+                    .font(stil::SANS)
             ]
             .spacing(4)
             .align_y(Alignment::Center)

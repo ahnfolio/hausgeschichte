@@ -37,16 +37,26 @@ SolidCompression=yes
 ; darauf und startet Hausgeschichte danach wieder; siehe [Code].
 AppMutex=Hausgeschichte-laeuft
 CloseApplications=no
+; Deutsch oder Englisch nach der Sprache von Windows; gefragt wird nur, wenn es keine von beiden ist.
+; Eine Aktualisierung behält die Sprache der ersten Installation.
+ShowLanguageDialog=auto
 
 [Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "de"; MessagesFile: "compiler:Languages\German.isl"
+
+[CustomMessages]
+de.NochOffen=Es ist noch ein Fenster von Hausgeschichte offen. Bitte schließe es und klicke dann auf „OK“. Mit „Abbrechen“ bleibt die alte Fassung.
+en.NochOffen=A Hausgeschichte window is still open. Please close it and then click “OK”. “Cancel” keeps the old version.
+de.KiBenutzt=Ein KI-Programm benutzt Hausgeschichte gerade. Bitte beende es (zum Beispiel Claude Desktop) und klicke dann auf „OK“.
+en.KiBenutzt=An AI program is currently using Hausgeschichte. Please quit it (for example Claude Desktop) and then click “OK”.
 
 [Tasks]
 Name: "schreibtisch"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
 Source: "target\release\hausgeschichte-app.exe"; DestDir: "{app}"; DestName: "Hausgeschichte.exe"; Flags: ignoreversion
-Source: "crates\app\assets\fonts\OFL.txt"; DestDir: "{app}"; DestName: "OFL-Schriften.txt"; Flags: ignoreversion
+Source: "crates\gestalt\assets\fonts\OFL.txt"; DestDir: "{app}"; DestName: "OFL-Schriften.txt"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "packaging\FREMDLIZENZEN.txt"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -97,7 +107,7 @@ begin
         Exit;
       Sleep(250);
     end;
-    Result := MsgBox('Es ist noch ein Fenster von Hausgeschichte offen. Bitte schließe es und klicke dann auf „OK“. Mit „Abbrechen“ bleibt die alte Fassung.',
+    Result := MsgBox(CustomMessage('NochOffen'),
       mbInformation, MB_OKCANCEL) = IDOK;
   end;
 end;
@@ -168,6 +178,6 @@ function InitializeUninstall: Boolean;
 begin
   Result := True;
   while Result and CheckForMutexes(KI) do
-    Result := SuppressibleMsgBox('Ein KI-Programm benutzt Hausgeschichte gerade. Bitte beende es (zum Beispiel Claude Desktop) und klicke dann auf „OK“.',
+    Result := SuppressibleMsgBox(CustomMessage('KiBenutzt'),
       mbError, MB_OKCANCEL, IDCANCEL) = IDOK;
 end;

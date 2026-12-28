@@ -20,7 +20,7 @@ cp "$HG_BINARY" "$APP/Contents/MacOS/hausgeschichte-app"
 
 cp packaging/macos/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 mkdir -p "$APP/Contents/Resources/Lizenzen"
-cp LICENSE packaging/FREMDLIZENZEN.txt crates/app/assets/fonts/OFL.txt "$APP/Contents/Resources/Lizenzen/"
+cp LICENSE packaging/FREMDLIZENZEN.txt crates/gestalt/assets/fonts/OFL.txt "$APP/Contents/Resources/Lizenzen/"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

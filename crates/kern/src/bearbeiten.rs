@@ -13,7 +13,13 @@ fn leer_zu_none(text: Option<&str>) -> Option<String> {
 pub(crate) fn quelle_aendern_in(conn: &Connection, id: i64, q: &NeueQuelle) -> Result<()> {
     let titel = q.titel.trim();
     if titel.is_empty() {
-        return Err(Fehler::Ungueltig("Der Titel darf nicht leer sein.".into()));
+        return Err(Fehler::Ungueltig(
+            tr!(
+                "Der Titel darf nicht leer sein.",
+                "The title must not be empty."
+            )
+            .into(),
+        ));
     }
     conn.execute(
         "UPDATE sources SET titel = ?1, typ = ?2, signatur = ?3, archiv = ?4, von = ?5, bis = ?6, \
@@ -35,6 +41,18 @@ pub(crate) fn quelle_aendern_in(conn: &Connection, id: i64, q: &NeueQuelle) -> R
 impl Projekt {
     /// Setzt die Fundstelle auf „ok“. Der Prüfgrund bleibt als Vermerk erhalten.
     pub fn als_geprueft(&mut self, fundstelle: i64) -> Result<()> {
+        let aus_lesepult: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM lesepult_fundstellen WHERE id = ?1)",
+            [fundstelle],
+            |r| r.get(0),
+        )?;
+        if aus_lesepult {
+            return Err(Fehler::Ungueltig(
+                tr!("Offenes aus dem Lesepult wird im Lesepult geklärt. Der Vermerk verschwindet dann \
+                 von selbst.", "What is open from Lesepult is settled in Lesepult. The note then disappears by itself.")
+                    .into(),
+            ));
+        }
         self.conn.execute(
             "UPDATE citations SET status = 'ok' WHERE id = ?1",
             [fundstelle],
@@ -47,7 +65,11 @@ impl Projekt {
         let nachname = nachname.trim();
         if nachname.is_empty() {
             return Err(Fehler::Ungueltig(
-                "Der Nachname darf nicht leer sein.".into(),
+                tr!(
+                    "Der Nachname darf nicht leer sein.",
+                    "The last name must not be empty."
+                )
+                .into(),
             ));
         }
         self.conn.execute(

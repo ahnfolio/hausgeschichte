@@ -1,5 +1,8 @@
 //! Import der Brandkataster-Abschriften (B VII 1–5) in eine Projektdatei.
 
+#[macro_use]
+extern crate sprache;
+
 pub mod bloecke;
 pub mod deutung;
 pub mod import;

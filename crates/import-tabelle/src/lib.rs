@@ -1,5 +1,8 @@
 //! Allgemeiner Import von Tabellen: lesen, Spalten zuordnen, Einträge bilden, speichern.
 
+#[macro_use]
+extern crate sprache;
+
 pub mod eintraege;
 pub mod lesen;
 pub mod speichern;

@@ -61,12 +61,21 @@ fn wiederholung(e: &BytesStart, name: &str) -> usize {
 pub fn lesen(pfad: &Path) -> Result<Vec<Zeile>, ImportFehler> {
     let fehler = |g: &dyn std::fmt::Display| ImportFehler::datei(pfad, g);
     let datei = std::fs::File::open(pfad).map_err(|e| fehler(&e))?;
-    let mut archiv = zip::ZipArchive::new(datei)
-        .map_err(|_| fehler(&"keine ODS-Datei (kein gültiges Archiv)"))?;
+    let mut archiv = zip::ZipArchive::new(datei).map_err(|_| {
+        fehler(&tr!(
+            "keine ODS-Datei (kein gültiges Archiv)",
+            "not an ODS file (not a valid archive)"
+        ))
+    })?;
     let mut xml = String::new();
     archiv
         .by_name("content.xml")
-        .map_err(|_| fehler(&"keine ODS-Datei (content.xml fehlt)"))?
+        .map_err(|_| {
+            fehler(&tr!(
+                "keine ODS-Datei (content.xml fehlt)",
+                "not an ODS file (content.xml is missing)"
+            ))
+        })?
         .read_to_string(&mut xml)
         .map_err(|e| fehler(&e))?;
     auswerten(&xml).map_err(|e| fehler(&e))
