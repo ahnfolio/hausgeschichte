@@ -7,8 +7,8 @@ use crate::zaehlungen::schluessel;
 use crate::{Folge, HausAnsicht};
 
 /// Rollen, die einen Übergang beschreiben; sie liefern ab/bis, aber keine Reihenfolge.
-const EINTRITT: &str = "Eintritt";
-const AUSTRITT: &str = "Austritt";
+pub(crate) const EINTRITT: &str = "Eintritt";
+pub(crate) const AUSTRITT: &str = "Austritt";
 
 fn ist_uebergang(rolle: &str) -> bool {
     rolle == EINTRITT || rolle == AUSTRITT
@@ -30,6 +30,8 @@ pub struct Beleg {
     pub name_original: Option<String>,
     /// Von einer KI eingetragen und noch von keinem Menschen bestätigt.
     pub ki_offen: bool,
+    /// Aus dem Lesepult, und dort ist an der Fundstelle noch etwas offen.
+    pub lesepult_offen: bool,
 }
 
 /// Ein Eintrag der fortlaufenden Besitzerfolge.
@@ -185,11 +187,14 @@ impl HausAnsicht {
                 (v, b) => Some((v.or(b).unwrap_or_default(), b.or(v).unwrap_or_default())),
             };
             // Wer in einem Haus wohnt oder getauft wird, muss es nicht besitzen
-            for f in q.fundstellen.iter().filter(|f| f.lesepult.is_none()) {
+            for f in q.fundstellen.iter().filter(|f| f.zaehlt()) {
+                let genannt = f.nennungen.iter().filter(|n| {
+                    f.lesepult.is_none() || n.rolle == "Besitzer" || ist_uebergang(&n.rolle)
+                });
                 // die vorige und die laufende Stufe dieser Fundstelle
                 let mut davor: Vec<usize> = Vec::new();
                 let mut stufe: Vec<usize> = Vec::new();
-                for n in &f.nennungen {
+                for n in genannt {
                     let k = *index.entry(n.person_id).or_insert_with(|| {
                         knoten.push(Knoten {
                             besitzer: Besitzer {
@@ -242,6 +247,7 @@ impl HausAnsicht {
                         als: q.als.clone(),
                         name_original: n.name_original.clone(),
                         ki_offen: f.von_ki && f.status_pruefen,
+                        lesepult_offen: f.lesepult_offen(),
                     });
                     kn.positionen.push(pos);
                     pos += 1;

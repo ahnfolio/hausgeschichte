@@ -647,7 +647,7 @@ fn schreibender_befehl_meldet_umstellung_einmal() {
     let projekt = dir.path().join("alt.hausgeschichte");
     datei_mit_schema_3(&projekt);
     let p = projekt.to_str().unwrap();
-    let meldung = "Der vorherige Stand liegt daneben als alt.vor-schema-8.hausgeschichte.";
+    let meldung = "Der vorherige Stand liegt daneben als alt.vor-schema-10.hausgeschichte.";
     let lesen = hg(&["personen", p]);
     assert!(!text(&lesen.stderr).contains("umgestellt"));
     let erstes = hg(&["reparieren", p]);
@@ -661,7 +661,7 @@ fn schreibender_befehl_meldet_umstellung_einmal() {
         !text(&erstes.stdout).contains("umgestellt"),
         "nur auf stderr"
     );
-    assert!(dir.path().join("alt.vor-schema-8.hausgeschichte").exists());
+    assert!(dir.path().join("alt.vor-schema-10.hausgeschichte").exists());
     let zweites = hg(&["reparieren", p]);
     assert!(!text(&zweites.stderr).contains("umgestellt"));
 }

@@ -7,6 +7,7 @@ use rusqlite::{OptionalExtension, params};
 use crate::abfragen::QUELLEN_REIHENFOLGE;
 use crate::export::ExportGebaeude;
 use crate::hausnummer::normalisieren;
+use crate::lesepult::{EigeneAngabe, angaben_aus};
 use crate::{Projekt, Result};
 
 /// Ein Haus in der Übersicht.
@@ -42,6 +43,8 @@ pub struct QuelleInfo {
     pub von_ki: bool,
     /// Hier kommen Einträge aus dem Lesepult an.
     pub aus_lesepult: bool,
+    /// Zuletzt ins Lesepult umgezogen, Ortszeit („2026-12-28T14:05“).
+    pub umgezogen: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -93,6 +96,19 @@ pub struct FundstelleDetail {
     pub lesepult: Option<LesepultFundstelle>,
 }
 
+impl FundstelleDetail {
+    /// Steht sie in Besitzerfolge, Wertgeschichte und Export? Aus dem Lesepult nur, was
+    /// Besitzer oder Gebäude nennt und ein sicheres Haus hat.
+    pub fn zaehlt(&self) -> bool {
+        self.lesepult.as_ref().is_none_or(|l| l.zaehlt)
+    }
+
+    /// Aus dem Lesepult, und dort ist noch etwas offen.
+    pub fn lesepult_offen(&self) -> bool {
+        self.lesepult.is_some() && self.status_pruefen
+    }
+}
+
 /// Was eine Fundstelle aus dem Lesepult von anderen unterscheidet.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LesepultFundstelle {
@@ -101,6 +117,10 @@ pub struct LesepultFundstelle {
     /// Die Hausnummer steht nicht im Eintrag, das Lesepult hat sie erschlossen.
     pub haus_vermutet: bool,
     pub haus_grund: Option<String>,
+    /// Siehe [`FundstelleDetail::zaehlt`].
+    pub zaehlt: bool,
+    /// Angaben aus eigenen Feldern, die es hier nicht gibt.
+    pub angaben: Vec<EigeneAngabe>,
 }
 
 /// Was eine Nennung aus dem Lesepult von anderen unterscheidet.
@@ -118,6 +138,9 @@ pub struct LesepultNennung {
     pub herkunftsort: Option<String>,
     /// Felder, die nicht dastehen, sondern erschlossen sind.
     pub erschlossen: Option<String>,
+    /// Ob sie dort wohnt, sagt die Quelle nicht (Besitzer im Brandkataster).
+    pub wohnt_unbekannt: bool,
+    pub angaben: Vec<EigeneAngabe>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -155,6 +178,8 @@ pub struct FundstelleZeile {
     pub pruefen: bool,
     pub von_ki: bool,
     pub aus_lesepult: bool,
+    /// Siehe [`FundstelleDetail::zaehlt`]; sonst nennt `besitzer` alle Genannten.
+    pub zaehlt: bool,
 }
 
 fn zeilen(von: Option<u32>, bis: Option<u32>) -> Option<(u32, u32)> {
@@ -179,7 +204,7 @@ impl Projekt {
              JOIN event_citations ec ON ec.event_id = e.id JOIN citations c ON c.id = ec.citation_id \
              JOIN sources s ON s.id = c.source_id JOIN persons p ON p.id = e.person_id \
              JOIN houses h ON h.id = c.haus_id WHERE e.typ = 'Besitzer' \
-             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen) \
+             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen_daneben) \
              AND (?1 IS NULL OR h.zaehlung_id = ?1) \
              ORDER BY h.id, {QUELLEN_REIHENFOLGE}, c.zeilen_von, e.reihenfolge, e.id"
         ))?;
@@ -330,7 +355,9 @@ impl Projekt {
             "SELECT s.id, s.titel, s.signatur, s.archiv, s.von, s.bis, s.bearbeitung, count(c.id), s.typ, \
              coalesce(sum(c.status = 'pruefen' AND c.id NOT IN (SELECT id FROM lesepult_fundstellen)), 0), \
              s.zaehlung_id, s.abschrift_von, s.durchgang_id IS NOT NULL, \
-             EXISTS (SELECT 1 FROM lesepult_baende b WHERE b.source_id = s.id) FROM sources s LEFT JOIN citations c ON c.source_id = s.id \
+             EXISTS (SELECT 1 FROM lesepult_baende b WHERE b.source_id = s.id), \
+             (SELECT max(ausgegeben) FROM ausleihen a WHERE a.source_id = s.id AND a.alles = 1) \
+             FROM sources s LEFT JOIN citations c ON c.source_id = s.id \
              GROUP BY s.id ORDER BY {QUELLEN_REIHENFOLGE}"
         ))?;
         let liste = stmt
@@ -348,6 +375,7 @@ impl Projekt {
                     abschrift_von: r.get(11)?,
                     von_ki: r.get(12)?,
                     aus_lesepult: r.get(13)?,
+                    umgezogen: r.get(14)?,
                     fundstellen: r.get::<_, i64>(7)? as u64,
                     pruefen: r.get::<_, i64>(9)? as u64,
                 })
@@ -366,8 +394,9 @@ impl Projekt {
             "SELECT c.id, c.angabe, h.hausnummer, c.zeilen_von, c.zeilen_bis, c.status, \
              (SELECT group_concat(trim(p.vorname || ' ' || p.nachname), ', ' ORDER BY e.reihenfolge, e.id) \
               FROM event_citations ec JOIN events e ON e.id = ec.event_id JOIN persons p ON p.id = e.person_id \
-              WHERE ec.citation_id = c.id AND (e.typ = 'Besitzer' OR c.id IN (SELECT id FROM lesepult_fundstellen))), \
-             c.durchgang_id IS NOT NULL, c.id IN (SELECT id FROM lesepult_fundstellen) \
+              WHERE ec.citation_id = c.id AND (e.typ = 'Besitzer' OR c.id IN (SELECT id FROM lesepult_fundstellen_daneben))), \
+             c.durchgang_id IS NOT NULL, c.id IN (SELECT id FROM lesepult_fundstellen), \
+             c.id NOT IN (SELECT id FROM lesepult_fundstellen_daneben) \
              FROM citations c LEFT JOIN houses h ON h.id = c.haus_id \
              WHERE c.source_id = ?1 AND (?2 = 0 OR (c.status = 'pruefen' \
              AND c.id NOT IN (SELECT id FROM lesepult_fundstellen))) ORDER BY c.zeilen_von, c.id",
@@ -383,6 +412,7 @@ impl Projekt {
                     besitzer: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
                     von_ki: r.get(7)?,
                     aus_lesepult: r.get(8)?,
+                    zaehlt: r.get(9)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -396,7 +426,8 @@ impl Projekt {
             .query_row(
                 "SELECT c.source_id, s.titel, c.angabe, h.hausnummer, c.zeilen_von, c.zeilen_bis, c.status, \
                  c.pruefgrund, c.originaltext, c.lage, c.bemerkung, c.durchgang_id IS NOT NULL, \
-                 l.kennung IS NOT NULL, l.haus_vermutet, l.haus_grund, l.stand ->> 'art' FROM citations c \
+                 l.kennung IS NOT NULL, l.haus_vermutet, l.haus_grund, l.stand ->> 'art', \
+                 coalesce(l.zaehlt, 0), l.stand ->> 'werte' FROM citations c \
                  LEFT JOIN lesepult_eintraege l ON l.citation_id = c.id \
                  JOIN sources s ON s.id = c.source_id LEFT JOIN houses h ON h.id = c.haus_id WHERE c.id = ?1",
                 [id],
@@ -421,6 +452,8 @@ impl Projekt {
                                 haus_vermutet: r.get(13)?,
                                 haus_grund: r.get(14)?,
                                 art: r.get::<_, Option<String>>(15)?.unwrap_or_default(),
+                                zaehlt: r.get(16)?,
+                                angaben: angaben_aus(r.get(17)?),
                             })
                         } else {
                             None
@@ -436,7 +469,8 @@ impl Projekt {
             "SELECT e.id, p.id, p.vorname, p.nachname, e.beruf, e.zusatz, e.name_original, e.typ, \
              e.reihenfolge, e.datum_text, e.jahr, e.folge, l.kennung IS NOT NULL, l.wohnt = 'ja', \
              l.nach_regel, l.namenshilfe, l.stand ->> 'rolle_dort', l.stand ->> 'stand', \
-             l.stand ->> 'herkunftsort', l.stand ->> 'erschlossen' FROM event_citations ec \
+             l.stand ->> 'herkunftsort', l.stand ->> 'erschlossen', \
+             coalesce(l.wohnt = 'unbekannt', 0), l.stand ->> 'werte' FROM event_citations ec \
              JOIN events e ON e.id = ec.event_id \
              LEFT JOIN lesepult_nennungen l ON l.event_id = e.id \
              JOIN persons p ON p.id = e.person_id WHERE ec.citation_id = ?1 ORDER BY e.reihenfolge, e.id",
@@ -468,6 +502,8 @@ impl Projekt {
                             stand: r.get(17)?,
                             herkunftsort: r.get(18)?,
                             erschlossen: r.get(19)?,
+                            wohnt_unbekannt: r.get(20)?,
+                            angaben: angaben_aus(r.get(21)?),
                         })
                     } else {
                         None

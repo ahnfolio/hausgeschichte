@@ -231,7 +231,7 @@ fn umstellung_wird_einmal_gemeldet() {
     assert_eq!(
         m.text,
         "Projektdatei umgestellt. Der vorherige Stand liegt daneben als \
-         Zellingen.vor-schema-8.hausgeschichte."
+         Zellingen.vor-schema-10.hausgeschichte."
     );
     let mut a = app(&dir);
     let _ = a.update(Message::OeffnenGewaehlt(Some(pfad)));

@@ -459,6 +459,8 @@ pub struct ErfassungsEntwurf {
     pub vorher: Option<kern::Erfassung>,
     /// Die Fundstelle kommt aus dem Lesepult.
     pub aus_lesepult: bool,
+    /// Eigene Angaben von dort, je Person mit ihrem Namen dahinter; hier nur zu lesen.
+    pub lesepult_angaben: Vec<kern::EigeneAngabe>,
 }
 
 /// Schritte des Tabellen-Imports nach der Wahl der Datei.

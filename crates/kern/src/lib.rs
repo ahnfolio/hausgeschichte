@@ -46,6 +46,7 @@ pub use karte::{
     FlaechenArt, NeuerPlan, PlanAnsicht, PlanBeschriftung, PlanFlaeche, PlanImport, PlanInfo,
 };
 pub use kennung::{KennungPerson, PersonZuKennung};
+pub use lesepult::EigeneAngabe;
 pub use personen::{GruppenArt, NamensGruppe, NennungKurz, PersonKurz};
 pub use projekt::Projekt;
 pub use pruefarten::{

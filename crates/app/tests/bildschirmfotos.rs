@@ -750,17 +750,59 @@ fn aus_dem_lesepult() {
     foto(&app, "21h-familiennamen");
 }
 
-/// `cargo test -p hausgeschichte-app --test bildschirmfotos quelle_geklaert -- --ignored`
+/// `cargo test -p hausgeschichte-app --test bildschirmfotos brandkataster_aus -- --ignored`
 #[test]
 #[ignore]
-fn quelle_geklaert() {
+fn brandkataster_aus_dem_lesepult() {
+    use hausgeschichte_app::app::{Message, Workspace};
+    let (_d, mut app) = gemeinsam::haselbronn();
+    let i = gemeinsam::brandkataster(&app.projekt().unwrap().projekt.projekt_kennung().unwrap());
+    let u: kern::lesepult::Uebergabe = {
+        let datei = _d.path().join("x.aufbereitung.json");
+        let text = serde_json::json!({
+            "format": "lesepult-aufbereitung/2", "nummer": 1, "erzeugt": "2027-01-10T14:05:00",
+            "pruefsumme": kern::lesepult::pruefsumme(&i), "inhalt": i,
+        });
+        std::fs::write(&datei, text.to_string()).unwrap();
+        kern::lesepult::lesen(&datei).unwrap()
+    };
+    let p = app.projekt_mut().unwrap();
+    let z = p.projekt.lesepult_vorschau(&u).unwrap().zuordnung();
+    p.aendern("Einlesen", |pr| pr.lesepult_uebernehmen(&u, Some(&z)))
+        .unwrap();
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Haeuser));
+    let _ = app.update(Message::HausOeffnen("102".into()));
+    foto_in(&app, "23a-brandkataster-haus", (1440.0, 1100.0));
+    let (n, f) = {
+        let h = app.projekt().unwrap().haus.as_ref().unwrap();
+        let mut f = h.quellen.iter().flat_map(|q| &q.fundstellen);
+        let f = f.find(|f| f.zaehlt() && f.lesepult.is_some()).unwrap();
+        (f.nennungen[1].ereignis_id, f.id)
+    };
+    let _ = app.update(Message::NennungWaehlen(n));
+    foto_in(&app, "23b-brandkataster-herkunft", (1440.0, 1100.0));
+    let _ = app.update(Message::HerkunftSchliessen);
+    let _ = app.update(Message::FundstelleBearbeiten(f));
+    foto_in(&app, "23c-brandkataster-maske", (1440.0, 1400.0));
+}
+
+/// `cargo test -p hausgeschichte-app --test bildschirmfotos quelle_umgezogen -- --ignored`
+#[test]
+#[ignore]
+fn quelle_umgezogen() {
     use hausgeschichte_app::app::{Message, PruefArt, Workspace};
     use kern::lesepult::{Aenderung, Rueckgabe};
-    let (_d, mut app) = gemeinsam::haselbronn();
+    let (d, mut app) = gemeinsam::haselbronn();
     let _ = app.update(Message::WorkspaceWaehlen(Workspace::Quellen));
     let q = app.projekt().unwrap().quellen[0].id;
     let _ = app.update(Message::QuelleWaehlen(q));
-    foto(&app, "22a-quelle-ausleihen");
+    foto(&app, "22a-quelle-umziehen");
+    let ziel = Some(d.path().join("B VII 1"));
+    let _ = app.update(Message::Lesepult(
+        hausgeschichte_app::lesepult::Nachricht::UmziehenNach(q, ziel),
+    ));
+    foto(&app, "22d-quelle-umgezogen");
+    let _ = app.update(Message::MeldungSchliessen);
     let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
     let _ = app.update(Message::PruefArtWaehlen(PruefArt::Lesepult));
     let zeile = |feld, alt: &str, neu: &str, anzahl| Aenderung {
@@ -768,6 +810,7 @@ fn quelle_geklaert() {
         alt: alt.into(),
         neu: neu.into(),
         anzahl,
+        wo: (anzahl == 1).then(|| "Nr. 102, fortl. Nr. 50".into()),
     };
     let uebergabe: kern::lesepult::Uebergabe = serde_json::from_value(serde_json::json!({
         "nummer": 1, "erzeugt": "2026-12-27T15:00:00Z", "pruefsumme": "",
@@ -785,7 +828,11 @@ fn quelle_geklaert() {
             aenderungen: vec![
                 zeile("Vorname", "Gg.", "Georg", 14),
                 zeile("Vorname", "Joh.", "Johann", 9),
+                zeile("Datum", "1805", "1806", 3),
                 zeile("Beruf", "Schuhm.", "Schuhmacher", 1),
+                zeile("Gebäude", "Scheune", "Stadel", 1),
+                zeile("Wert", "1.400 fl.", "1.600 fl.", 1),
+                zeile("Zur Person davor", "", "gemeinsam", 1),
             ],
             behalten: vec![sprache::trf!(
                 "Beruf von Adam Rein: hier „{}“, im Lesepult „{}“",
@@ -794,7 +841,11 @@ fn quelle_geklaert() {
                 "Bäcker"
             )],
             offen: 2,
-            unbekannt: 1,
+            alles: true,
+            umgeordnet: 1,
+            neue_personen: 1,
+            neue_gebaeude: 2,
+            fehlen_dort: 1,
         },
     ));
     foto(&app, "22b-rueckgabe");
