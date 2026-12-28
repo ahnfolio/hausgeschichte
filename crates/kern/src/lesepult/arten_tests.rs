@@ -489,3 +489,35 @@ fn eigene_liste_ohne_gebaeude_steht_an_der_fundstelle() {
     assert_eq!(f.nennungen[0].rolle, "Bürger");
     assert!(h.besitzerfolge().is_empty());
 }
+
+#[test]
+fn datei_mit_schema_8_laesst_sich_weiterfuehren() {
+    let (dir, mut p) = projekt();
+    let pfad = dir.path().join("a.hausgeschichte");
+    erstes(&mut p, &aus(NUR_TAUFE));
+    let vorher = fund(&p, "Taufe");
+    drop(p);
+    // zurück auf den Stand, den eine Fassung mit Schema 8 hinterlässt
+    let c = rusqlite::Connection::open(&pfad).unwrap();
+    c.execute_batch(
+        "DROP VIEW lesepult_ereignisse_daneben; DROP VIEW lesepult_fundstellen_daneben; \
+         DROP TABLE lesepult_zeilen; ALTER TABLE lesepult_eintraege DROP COLUMN zaehlt; \
+         ALTER TABLE lesepult_nennungen DROP COLUMN platz; PRAGMA user_version = 8;",
+    )
+    .unwrap();
+    drop(c);
+    let mut p = Projekt::oeffnen(&pfad).unwrap();
+    assert_eq!(fund(&p, "Taufe"), vorher);
+    let plaetze: Vec<i64> = p
+        .conn
+        .prepare("SELECT platz FROM lesepult_nennungen ORDER BY rowid")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(plaetze, [0, 1]);
+    assert_eq!(weiter(&mut p, &aus(KATASTER)).neu, 1);
+    assert_eq!(fund(&p, "Taufe"), vorher);
+    assert_eq!(folge(&p).len(), 3);
+}
