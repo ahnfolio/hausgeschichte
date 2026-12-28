@@ -1,6 +1,8 @@
 //! Workspace Quellen: Liste der Quellen, Angaben, Fundstellen.
 
-use iced::widget::{Space, button, column, container, row, scrollable, text, text_input};
+use iced::widget::{
+    Space, button, column, container, responsive, row, scrollable, text, text_input,
+};
 use iced::{Alignment, Element, Length};
 use kern::{NeueQuelle, QuelleInfo};
 
@@ -268,7 +270,15 @@ fn angabe<'a>(name: &'a str, wert: String) -> Element<'a, Message> {
     .into()
 }
 
+/// Ab dieser Breite stehen Titel, Angaben und Knöpfe einer Quelle nebeneinander.
+const KOPF_BREIT: f32 = 1000.0;
+
 pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
+    responsive(move |platz| ansicht_breit(p, platz.width)).into()
+}
+
+fn ansicht_breit(p: &ProjektTab, breite: f32) -> Element<'_, Message> {
+    let eng = breite < KOPF_BREIT;
     let mut liste = column![halbfett(
         trf!("{} Quellen", "{} sources", p.quellen.len()),
         15
@@ -304,7 +314,7 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
         );
     }
     let liste = container(scrollable(liste.padding(14)))
-        .width(300)
+        .width(crate::pruefen::seite_breite(breite))
         .height(Length::Fill)
         .style(stil::grund_hell);
 
@@ -325,8 +335,8 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     };
 
     let kopf: Element<'_, Message> = match &p.quelle_entwurf {
-        None => row![
-            column![
+        None => {
+            let titel = column![
                 halbfett(q.titel.as_str(), 24),
                 text(trf!(
                     "{} Fundstellen, {} zu prüfen{}",
@@ -345,9 +355,8 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                 .font(stil::SANS)
                 .style(stil::text2)
             ]
-            .spacing(2)
-            .width(Length::FillPortion(2)),
-            column![
+            .spacing(2);
+            let angaben = column![
                 row![
                     angabe(
                         tr!("Signatur", "Shelfmark"),
@@ -375,42 +384,55 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                         .unwrap_or_default()
                 ),
             ]
-            .spacing(6)
-            .width(Length::FillPortion(3)),
-            column![
-                button(
-                    row![
-                        symbol(pfad::STIFT, 14.0, stil::TINTE),
-                        t(tr!("Angaben bearbeiten", "Edit details"))
-                    ]
-                    .spacing(7)
-                    .align_y(Alignment::Center)
-                )
-                .padding([6, 12])
-                .style(stil::knopf)
-                .on_press(Message::QuelleBearbeiten),
-            ]
-            .push((!q.aus_lesepult && q.fundstellen > 0).then(|| {
+            .spacing(6);
+            let bearbeiten = button(
+                row![
+                    symbol(pfad::STIFT, 14.0, stil::TINTE),
+                    t(tr!("Angaben bearbeiten", "Edit details"))
+                ]
+                .spacing(7)
+                .align_y(Alignment::Center),
+            )
+            .padding([6, 12])
+            .style(stil::knopf)
+            .on_press(Message::QuelleBearbeiten);
+            let klaeren = (!q.aus_lesepult && q.fundstellen > 0).then(|| {
                 button(t(tr!("Im Lesepult klären …", "Resolve in Lesepult …")))
                     .padding([6, 12])
                     .style(stil::knopf)
                     .on_press(Message::Lesepult(crate::lesepult::Nachricht::Ausleihen(
                         q.id,
                     )))
-            }))
-            .spacing(8)
-            .align_x(Alignment::End),
-        ]
-        .spacing(24)
-        .align_y(Alignment::Start)
-        .into(),
+            });
+            if eng {
+                column![
+                    titel,
+                    angaben,
+                    row![bearbeiten].push(klaeren).spacing(8).wrap()
+                ]
+                .spacing(14)
+                .into()
+            } else {
+                row![
+                    titel.width(Length::FillPortion(2)),
+                    angaben.width(Length::FillPortion(3)),
+                    column![bearbeiten]
+                        .push(klaeren)
+                        .spacing(8)
+                        .align_x(Alignment::End),
+                ]
+                .spacing(24)
+                .align_y(Alignment::Start)
+                .into()
+            }
+        }
         Some(e) => quelle_formular(e, &p.quellen, Some(q.id)),
     };
     let kopf = container(kopf)
         .padding([16, 18])
         .width(Length::Fill)
         .style(stil::karte);
-    fundstellen_teil(p, q, liste, kopf)
+    fundstellen_teil(p, q, liste, kopf, eng)
 }
 
 fn quelle_formular<'a>(
@@ -505,6 +527,7 @@ fn fundstellen_teil<'a>(
     q: &'a QuelleInfo,
     liste: iced::widget::Container<'a, Message>,
     kopf: iced::widget::Container<'a, Message>,
+    eng: bool,
 ) -> Element<'a, Message> {
     let spalten = |a: Element<'static, Message>,
                    b: Element<'static, Message>,
@@ -516,7 +539,12 @@ fn fundstellen_teil<'a>(
             container(b).width(Length::FillPortion(1)),
             container(c).width(Length::FillPortion(2)),
             container(d).width(Length::FillPortion(6)),
-            container(e).width(Length::FillPortion(1)),
+            // „sicher“ mit Haken darf nicht umbrechen oder überstehen.
+            container(e).width(if eng {
+                Length::Fixed(76.0)
+            } else {
+                Length::FillPortion(1)
+            }),
         ]
         .spacing(10)
         .align_y(Alignment::Center)

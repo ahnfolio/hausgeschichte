@@ -3,7 +3,9 @@
 
 use std::collections::BTreeSet;
 
-use iced::widget::{button, checkbox, column, container, row, scrollable, text, text_input};
+use iced::widget::{
+    button, checkbox, column, container, responsive, row, scrollable, text, text_input,
+};
 use iced::{Alignment, Element, Length};
 use kern::familiennamen::{Familienname, Namensform};
 
@@ -179,7 +181,8 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
     .into()
 }
 
-fn form<'a>(z: &'a Zustand, f: &'a Namensform) -> Element<'a, Message> {
+/// `eng`: Die Angaben stehen unter dem Namen statt daneben.
+fn form<'a>(z: &'a Zustand, f: &'a Namensform, eng: bool) -> Element<'a, Message> {
     let name = f.name.clone();
     let mut angaben = trf!(
         "{} in {} {}",
@@ -198,16 +201,27 @@ fn form<'a>(z: &'a Zustand, f: &'a Namensform) -> Element<'a, Message> {
             " · only similar, perhaps another family"
         ));
     }
+    let wahl = checkbox(z.gewaehlt.contains(&f.name))
+        .label(f.name.as_str())
+        .on_toggle(move |an| Message::Familien(Nachricht::Form(name.clone(), an)))
+        .font(stil::SANS_MITTEL)
+        .text_size(15)
+        .size(16)
+        .style(stil::kaestchen);
+    let angaben = klein(angaben).size(13);
+    let links: Element<'a, Message> = if eng {
+        column![wahl, angaben].spacing(4).into()
+    } else {
+        row![
+            wahl.width(Length::FillPortion(2)),
+            angaben.width(Length::FillPortion(4))
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center)
+        .into()
+    };
     row![
-        checkbox(z.gewaehlt.contains(&f.name))
-            .label(f.name.as_str())
-            .on_toggle(move |an| Message::Familien(Nachricht::Form(name.clone(), an)))
-            .font(stil::SANS_MITTEL)
-            .text_size(15)
-            .size(16)
-            .style(stil::kaestchen)
-            .width(Length::FillPortion(2)),
-        klein(angaben).size(13).width(Length::FillPortion(4)),
+        container(links).width(Length::Fill),
         button(
             text(tr!("diesen Namen nehmen", "use this name"))
                 .size(13)
@@ -225,6 +239,10 @@ fn form<'a>(z: &'a Zustand, f: &'a Namensform) -> Element<'a, Message> {
 }
 
 pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
+    responsive(move |platz| ansicht_breit(p, platz.width < 1000.0)).into()
+}
+
+fn ansicht_breit(p: &ProjektTab, eng: bool) -> Element<'_, Message> {
     let z = &p.familien;
     let sichtbar = z.sichtbar();
     let mitte: Element<'_, Message> = match sichtbar.get(z.pos) {
@@ -246,7 +264,7 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                 if i > 0 {
                     formen = formen.push(ui::linie());
                 }
-                formen = formen.push(form(z, x));
+                formen = formen.push(form(z, x, eng));
             }
             let ziel = z.ziel.trim();
             let betroffen: usize = f
@@ -291,7 +309,9 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                         ),
                     ]
                     .spacing(12)
-                    .align_y(Alignment::Center),
+                    .align_y(Alignment::Center)
+.wrap()
+.vertical_spacing(8),
                 ]
                 .spacing(16)
                 .padding([20, 24])

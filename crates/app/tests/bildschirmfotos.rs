@@ -532,7 +532,7 @@ fn neue_fassung() {
 #[test]
 #[ignore]
 fn aussehen() {
-    use hausgeschichte_app::app::{Menue, Message, Workspace};
+    use hausgeschichte_app::app::{Menue, Message, PruefArt, Workspace};
     let (_d, mut app) = gemeinsam::haselbronn();
     let _ = app.update(Message::DateiAnsicht);
     foto(&app, "24a-datei");
@@ -552,6 +552,19 @@ fn aussehen() {
         for breite in [800.0, 1024.0] {
             foto_in(&app, &format!("24f-{ws:?}-{breite}"), (breite, 600.0));
         }
+    }
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+    for art in [
+        PruefArt::Arten,
+        PruefArt::Namen,
+        PruefArt::Personen,
+        PruefArt::Familien,
+        PruefArt::Regeln,
+        PruefArt::Ki,
+        PruefArt::Lesepult,
+    ] {
+        let _ = app.update(Message::PruefArtWaehlen(art));
+        foto_in(&app, &format!("24h-{art:?}-800"), (800.0, 600.0));
     }
     let _ = app.update(Message::TabWaehlen(0));
     foto(&app, "24g-start");

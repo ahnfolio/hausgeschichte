@@ -1,6 +1,8 @@
 //! Workspace Prüfen: ein Prüfgrund nach dem anderen, Originaltext mit markierter Zeile.
 
-use iced::widget::{Space, button, column, container, row, scrollable, text, text_input};
+use iced::widget::{
+    Space, button, column, container, responsive, row, scrollable, text, text_input,
+};
 use iced::{Alignment, Element, Length};
 use kern::{FundstelleDetail, NennungDetail};
 
@@ -168,7 +170,15 @@ pub fn quellen_filter(p: &ProjektTab) -> Element<'_, Message> {
     filter.wrap().vertical_spacing(6).into()
 }
 
-fn warteschlange(p: &ProjektTab) -> Element<'_, Message> {
+/// Breite der Liste links, wenn genug Platz ist.
+const SEITE_BREIT: f32 = 300.0;
+
+/// Breite der Liste links in einem Bereich mit `breite` Punkten.
+pub(crate) fn seite_breite(breite: f32) -> f32 {
+    (breite * 0.28).clamp(220.0, SEITE_BREIT)
+}
+
+fn warteschlange(p: &ProjektTab, breite: f32) -> Element<'_, Message> {
     let mut liste = column![];
     for (i, k) in p.pruef_liste.iter().enumerate() {
         let erster = k
@@ -206,7 +216,7 @@ fn warteschlange(p: &ProjektTab) -> Element<'_, Message> {
         ui::linie(),
         scrollable(liste).height(Length::Fill)
     ])
-    .width(300)
+    .width(breite)
     .height(Length::Fill)
     .style(stil::grund_hell)
     .into()
@@ -297,7 +307,11 @@ fn name_felder<'a>(p: &'a ProjektTab, n: &'a NennungDetail) -> Element<'a, Messa
     .into()
 }
 
-fn grund_karte<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail) -> Element<'a, Message> {
+fn grund_karte<'a>(
+    p: &'a ProjektTab,
+    f: &'a FundstelleDetail,
+    breite: f32,
+) -> Element<'a, Message> {
     let n = f.pruefgruende.len();
     let grund = f
         .pruefgruende
@@ -470,7 +484,7 @@ fn grund_karte<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail) -> Element<'a, Me
         ui::linie(),
         container(fuss).padding([14, 18]),
     ])
-    .width(420)
+    .width(breite)
     .height(Length::Fill)
     .style(stil::weiss)
     .into()
@@ -489,7 +503,7 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     }
     let Some(f) = &p.pruef_aktuell else {
         return row![
-            warteschlange(p),
+            warteschlange(p, SEITE_BREIT),
             ui::trenner(10000.0),
             container(
                 column![
@@ -505,6 +519,11 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
         ]
         .into();
     };
+    // Schmale Fenster: Die Seiten geben Platz ab, damit die Mitte lesbar bleibt.
+    responsive(move |platz| fundstelle(p, f, platz.width)).into()
+}
+
+fn fundstelle<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail, breite: f32) -> Element<'a, Message> {
     let jetzt = f
         .pruefgruende
         .get(p.grund_pos)
@@ -548,11 +567,11 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     .padding([20, 24])
     .width(Length::Fill);
     row![
-        warteschlange(p),
+        warteschlange(p, seite_breite(breite)),
         ui::trenner(10000.0),
         mitte,
         ui::trenner(10000.0),
-        grund_karte(p, f)
+        grund_karte(p, f, (breite * 0.4).clamp(320.0, 420.0))
     ]
     .into()
 }
