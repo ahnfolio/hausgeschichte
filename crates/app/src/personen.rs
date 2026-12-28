@@ -6,6 +6,7 @@ use iced::widget::{button, column, container, responsive, row, scrollable, text}
 use iced::{Alignment, Element, Length};
 use kern::{Einschaetzung, HausKennung, Hinweis, KandidatPerson, PersonAnsicht, ZuordnungsStatus};
 
+use crate::anzeige;
 use crate::app::{App, Message, ProjektTab, PruefArt, Workspace};
 use crate::stil;
 use crate::ui::{self, halbfett, klein, t};
@@ -63,14 +64,17 @@ impl PaarFilter {
 
     pub fn name(self) -> &'static str {
         match self {
-            PaarFilter::Alle => "Alle",
-            PaarFilter::GleichesHaus => "Gleiches Haus",
-            PaarFilter::BuergerBesitzer => "Bürgerbuch ↔ Brandkataster",
-            PaarFilter::Umzug => "Umzug?",
-            PaarFilter::Generation => "Generation?",
-            PaarFilter::GleicheQuelle => "Dieselbe Quelle",
-            PaarFilter::AltJung => "Alt → Jung",
-            PaarFilter::Gemeinsam => "Beruf oder Familie gleich",
+            PaarFilter::Alle => tr!("Alle", "All"),
+            PaarFilter::GleichesHaus => tr!("Gleiches Haus", "Same house"),
+            PaarFilter::BuergerBesitzer => tr!(
+                "Bürgerbuch ↔ Brandkataster",
+                "Citizens’ register ↔ fire insurance register"
+            ),
+            PaarFilter::Umzug => tr!("Umzug?", "Moved?"),
+            PaarFilter::Generation => tr!("Generation?", "Generation?"),
+            PaarFilter::GleicheQuelle => tr!("Dieselbe Quelle", "Same source"),
+            PaarFilter::AltJung => tr!("Alt → Jung", "Elder → younger"),
+            PaarFilter::Gemeinsam => tr!("Beruf oder Familie gleich", "Same occupation or family"),
         }
     }
 
@@ -198,7 +202,9 @@ impl ProjektTab {
 /// „Adam Blaß, Nr. 183 (Zählung 1796)“.
 fn kurz(k: &KandidatPerson) -> String {
     match k.haeuser.first() {
-        Some(h) if k.haeuser.len() > 1 => format!("{}, {} u. a.", k.name, h.bezeichnung()),
+        Some(h) if k.haeuser.len() > 1 => {
+            trf!("{}, {} u. a.", "{}, {} and others", k.name, h.bezeichnung())
+        }
         Some(h) => format!("{}, {}", k.name, h.bezeichnung()),
         None => k.name.clone(),
     }
@@ -208,7 +214,7 @@ fn haus_kurz(k: &KandidatPerson) -> String {
     k.haeuser
         .first()
         .map(HausKennung::bezeichnung)
-        .unwrap_or_else(|| "ohne Haus".into())
+        .unwrap_or_else(|| tr!("ohne Haus", "no house").into())
 }
 
 /// Hinweis für Menschen, z. B. „Generation? 71 Jahre Abstand“.
@@ -218,18 +224,20 @@ pub fn hinweis_text(e: &Einschaetzung, paar: &PersonenPaar) -> String {
             status,
             frueher,
             spaeter,
-        } => format!(
+        } => trf!(
             "Gleiches Haus, andere Zählung ({}): {} → {}",
+            "Same house, other numbering ({}): {} → {}",
             if *status == ZuordnungsStatus::Sicher {
-                "sicher"
+                tr!("sicher", "certain")
             } else {
-                "Vorschlag"
+                tr!("Vorschlag", "Suggestion")
             },
             frueher.bezeichnung(),
             spaeter.bezeichnung()
         ),
-        Einschaetzung::BuergerBesitzer { buerger, besitzer } => format!(
+        Einschaetzung::BuergerBesitzer { buerger, besitzer } => trf!(
             "Bürgerbuch ↔ Brandkataster: Bürger in {}, Besitzer in {}",
+            "Citizens’ register ↔ fire insurance register: citizen in {}, owner in {}",
             buerger.bezeichnung(),
             besitzer.bezeichnung()
         ),
@@ -239,17 +247,24 @@ pub fn hinweis_text(e: &Einschaetzung, paar: &PersonenPaar) -> String {
                     .map(|z| format!(", {}", z.als_text()))
                     .unwrap_or_default()
             };
-            format!(
+            trf!(
                 "Umzug? {}{} → {}{}",
+                "Moved? {}{} → {}{}",
                 haus_kurz(&paar.a),
                 zeit(&paar.a),
                 haus_kurz(&paar.b),
                 zeit(&paar.b)
             )
         }
-        Einschaetzung::Generation { abstand } => format!("Generation? {abstand} Jahre Abstand"),
+        Einschaetzung::Generation { abstand } => trf!(
+            "Generation? {abstand} Jahre Abstand",
+            "Generation? {abstand} years apart"
+        ),
         Einschaetzung::GleicheQuelle { quelle } => {
-            format!("Zwei Häuser in derselben Quelle ({quelle}): eher zwei Personen")
+            trf!(
+                "Zwei Häuser in derselben Quelle ({quelle}): eher zwei Personen",
+                "Two houses in the same source ({quelle}): more likely two persons"
+            )
         }
         Einschaetzung::AltJung { alt } => {
             let (a, j) = if *alt == paar.a.id {
@@ -257,8 +272,9 @@ pub fn hinweis_text(e: &Einschaetzung, paar: &PersonenPaar) -> String {
             } else {
                 (&paar.b, &paar.a)
             };
-            format!(
+            trf!(
                 "„alt“ und „jung“: zwei Personen. Vater → Sohn? {} (alt) → {} (jung)",
+                "“alt” (elder) and “jung” (younger): two persons. Father → son? {} (alt) → {} (jung)",
                 kurz(a),
                 kurz(j)
             )
@@ -278,21 +294,37 @@ fn gross(s: &str) -> String {
 /// Kurzer Hinweis für die Arbeitsliste (die Häuser stehen dort schon darüber).
 fn hinweis_kurz(e: &Einschaetzung) -> String {
     match e {
-        Einschaetzung::GleichesHaus { status, .. } => format!(
+        Einschaetzung::GleichesHaus { status, .. } => trf!(
             "Gleiches Haus, andere Zählung ({})",
+            "Same house, other numbering ({})",
             if *status == ZuordnungsStatus::Sicher {
-                "sicher"
+                tr!("sicher", "certain")
             } else {
-                "Vorschlag"
+                tr!("Vorschlag", "Suggestion")
             }
         ),
-        Einschaetzung::BuergerBesitzer { .. } => {
-            "Bürgerbuch ↔ Brandkataster: Bürger und Besitzer".into()
+        Einschaetzung::BuergerBesitzer { .. } => tr!(
+            "Bürgerbuch ↔ Brandkataster: Bürger und Besitzer",
+            "Citizens’ register ↔ fire insurance register: citizen and owner"
+        )
+        .into(),
+        Einschaetzung::Umzug => tr!(
+            "Umzug? Zeiträume schließen aneinander an",
+            "Moved? The periods follow one another"
+        )
+        .into(),
+        Einschaetzung::Generation { abstand } => trf!(
+            "Generation? {abstand} Jahre Abstand",
+            "Generation? {abstand} years apart"
+        ),
+        Einschaetzung::GleicheQuelle { quelle } => {
+            trf!("Dieselbe Quelle ({quelle})", "Same source ({quelle})")
         }
-        Einschaetzung::Umzug => "Umzug? Zeiträume schließen aneinander an".into(),
-        Einschaetzung::Generation { abstand } => format!("Generation? {abstand} Jahre Abstand"),
-        Einschaetzung::GleicheQuelle { quelle } => format!("Dieselbe Quelle ({quelle})"),
-        Einschaetzung::AltJung { .. } => "„alt“ und „jung“: Vater → Sohn?".into(),
+        Einschaetzung::AltJung { .. } => tr!(
+            "„alt“ und „jung“: Vater → Sohn?",
+            "“alt” and “jung”: father → son?"
+        )
+        .into(),
         Einschaetzung::Gemeinsam { was, .. } => gross(&was.join(", ")),
     }
 }
@@ -307,7 +339,13 @@ fn hinweise(paar: &PersonenPaar) -> Vec<String> {
         }
     }
     if v.is_empty() {
-        v.push("Ähnlich geschrieben, sonst kein Hinweis".into());
+        v.push(
+            tr!(
+                "Ähnlich geschrieben, sonst kein Hinweis",
+                "Spelled similarly, no other clue"
+            )
+            .into(),
+        );
     }
     v
 }
@@ -390,7 +428,7 @@ pub fn update(app: &mut App, m: Message) {
                 .is_some_and(|x| x.hinweis.alt_jung().is_some()) =>
         {
             meldung = Some((
-                "„alt“ und „jung“ sind zwei Personen. Bitte Vater → Sohn oder Verschiedene Personen wählen."
+                tr!("„alt“ und „jung“ sind zwei Personen. Bitte Vater → Sohn oder Verschiedene Personen wählen.", "“alt” (elder) and “jung” (younger) are two persons. Please choose Father → son or Different persons.")
                     .into(),
                 true,
             ));
@@ -399,7 +437,7 @@ pub fn update(app: &mut App, m: Message) {
             if let Some(x) = &paar {
                 let (bleibt, weg) = behalten(p, x);
                 meldung = Some(
-                    match p.aendern("Personen zusammenführen", |pr| {
+                    match p.aendern(tr!("Personen zusammenführen", "Merge persons"), |pr| {
                         pr.personen_zusammenfuehren(bleibt, &[weg])
                     }) {
                         Ok(()) => {
@@ -407,8 +445,9 @@ pub fn update(app: &mut App, m: Message) {
                                 p.personen_fokus = Some(bleibt);
                             }
                             (
-                                format!(
+                                trf!(
                                     "Dieselbe Person: {} und {} zusammengeführt. Strg+Z nimmt es zurück.",
+                                    "Same person: {} and {} merged. Ctrl+Z undoes it.",
                                     kurz(&x.a),
                                     kurz(&x.b)
                                 ),
@@ -426,12 +465,14 @@ pub fn update(app: &mut App, m: Message) {
                 let (vater, sohn) = richtung(p, x);
                 let (vater, sohn) = (vater.clone(), sohn.clone());
                 meldung = Some(
-                    match p.aendern("Vater und Sohn verknüpfen", |pr| {
-                        pr.als_vater_sohn(vater.id, sohn.id)
-                    }) {
+                    match p.aendern(
+                        tr!("Vater und Sohn verknüpfen", "Link father and son"),
+                        |pr| pr.als_vater_sohn(vater.id, sohn.id),
+                    ) {
                         Ok(()) => (
-                            format!(
+                            trf!(
                                 "Vater und Sohn verknüpft: {} ist Vater von {}. Strg+Z nimmt es zurück.",
+                                "Father and son linked: {} is the father of {}. Ctrl+Z undoes it.",
                                 kurz(&vater),
                                 kurz(&sohn)
                             ),
@@ -447,10 +488,14 @@ pub fn update(app: &mut App, m: Message) {
             if let Some(x) = &paar {
                 let ids = [x.a.id, x.b.id];
                 meldung = Some(
-                    match p.aendern("Als verschieden markieren", |pr| pr.als_verschieden(&ids)) {
+                    match p.aendern(
+                        tr!("Als verschieden markieren", "Mark as different"),
+                        |pr| pr.als_verschieden(&ids),
+                    ) {
                         Ok(()) => (
-                            format!(
+                            trf!(
                                 "Als verschiedene Personen markiert: {} und {}. Strg+Z nimmt es zurück.",
+                                "Marked as different persons: {} and {}. Ctrl+Z undoes it.",
                                 kurz(&x.a),
                                 kurz(&x.b)
                             ),
@@ -503,12 +548,16 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
     }
     let mut oben = column![
         filter.wrap().vertical_spacing(6),
-        button(text("Häufige Namen ausblenden").size(13).font(stil::SANS))
-            .padding([4, 8])
-            .style(stil::filter(p.personen_ohne_haeufige))
-            .on_press(Message::PersonenHaeufigAusblenden(
-                !p.personen_ohne_haeufige
-            )),
+        button(
+            text(tr!("Häufige Namen ausblenden", "Hide common names"))
+                .size(13)
+                .font(stil::SANS)
+        )
+        .padding([4, 8])
+        .style(stil::filter(p.personen_ohne_haeufige))
+        .on_press(Message::PersonenHaeufigAusblenden(
+            !p.personen_ohne_haeufige
+        )),
     ]
     .spacing(8);
     if let Some(id) = p.personen_fokus {
@@ -516,14 +565,21 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
             .personen_paare
             .iter()
             .find_map(|x| [&x.a, &x.b].into_iter().find(|k| k.id == id))
-            .map_or_else(|| "einer Person".to_string(), |k| k.name.clone());
+            .map_or_else(
+                || tr!("einer Person", "one person").to_string(),
+                |k| k.name.clone(),
+            );
         oben = oben.push(
             row![
-                klein(format!("Nur Paare mit {name}")).width(Length::Fill),
-                button(text("Alle Personen zeigen").size(12).font(stil::SANS))
-                    .padding([3, 8])
-                    .style(stil::knopf)
-                    .on_press(Message::PersonenFokus(None)),
+                klein(trf!("Nur Paare mit {name}", "Only pairs with {name}")).width(Length::Fill),
+                button(
+                    text(tr!("Alle Personen zeigen", "Show all persons"))
+                        .size(12)
+                        .font(stil::SANS)
+                )
+                .padding([3, 8])
+                .style(stil::knopf)
+                .on_press(Message::PersonenFokus(None)),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -544,7 +600,7 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
         let leitend = x
             .hinweis
             .leitend()
-            .map_or_else(|| "ohne Hinweis".to_string(), hinweis_kurz);
+            .map_or_else(|| tr!("ohne Hinweis", "no clue").to_string(), hinweis_kurz);
         let mut eintrag = column![
             halbfett(namen, 14),
             text(format!("{} → {}", haus_kurz(&x.a), haus_kurz(&x.b)))
@@ -556,10 +612,14 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
         .spacing(2);
         if x.haeufig() {
             eintrag = eintrag.push(
-                text(format!("häufiger Name ({}×)", x.haeufigkeit))
-                    .size(12)
-                    .font(stil::SANS)
-                    .style(stil::bernstein),
+                text(trf!(
+                    "häufiger Name ({}×)",
+                    "common name ({}×)",
+                    x.haeufigkeit
+                ))
+                .size(12)
+                .font(stil::SANS)
+                .style(stil::bernstein),
             );
         }
         l = l
@@ -574,8 +634,8 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
     }
     if rest > 0 {
         l = l.push(
-            container(klein(format!(
-                "… und {rest} weitere Paare. Ein Filter oder „Häufige Namen ausblenden“ verkürzt die Liste."
+            container(klein(trf!(
+                "… und {rest} weitere Paare. Ein Filter oder „Häufige Namen ausblenden“ verkürzt die Liste.", "… and {rest} more pairs. A filter or “Hide common names” shortens the list."
             )))
             .padding([10, 14]),
         );
@@ -615,8 +675,8 @@ fn jahr_text<'a>(n: &kern::PersonNennung) -> Option<Element<'a, Message>> {
                 .style(stil::text2)
                 .into(),
         ),
-        (None, Some((v, b))) if v == b => Some(klein(format!("Quelle {v}")).into()),
-        (None, Some((v, b))) => Some(klein(format!("Quelle {v}–{b}")).into()),
+        (None, Some((v, b))) if v == b => Some(klein(trf!("Quelle {v}", "Source {v}")).into()),
+        (None, Some((v, b))) => Some(klein(trf!("Quelle {v}–{b}", "Source {v}–{b}")).into()),
         _ => None,
     }
 }
@@ -634,9 +694,10 @@ fn karte<'a>(
         klein(titel),
         row![
             halbfett(k.name.as_str(), 18).width(Length::Fill),
-            klein(format!(
+            klein(trf!(
                 "{zahl} Nennung{}",
-                if zahl == 1 { "" } else { "en" }
+                "{zahl} mention{}",
+                if zahl == 1 { "" } else { tr!("en", "s") }
             ))
         ]
         .spacing(8)
@@ -655,9 +716,9 @@ fn karte<'a>(
         // nur der Zeitraum der Quellen bekannt: gedämpft
         Some(z) if z.nur_quellen => klein(z.als_text()).size(13).into(),
         Some(z) => text(z.als_text()).size(13).font(stil::SANS_MITTEL).into(),
-        None => klein("ohne Jahr").size(13).into(),
+        None => klein(tr!("ohne Jahr", "no year")).size(13).into(),
     };
-    let mut angaben = column![angabe("Zeitraum", zeitraum)].spacing(4);
+    let mut angaben = column![angabe(tr!("Zeitraum", "Period"), zeitraum)].spacing(4);
     if let Some(a) = ansicht {
         for (titel, namen) in crate::haeuser::angehoerige(a) {
             angaben = angaben.push(angabe(titel, wert(namen.join(", "))));
@@ -667,18 +728,24 @@ fn karte<'a>(
     let mut nennungen = column![].spacing(12);
     for h in ansicht.map(|a| a.haeuser.as_slice()).unwrap_or_default() {
         let mut gruppe = column![halbfett(
-            h.haus
-                .as_ref()
-                .map_or_else(|| "ohne Haus".to_string(), HausKennung::bezeichnung),
+            h.haus.as_ref().map_or_else(
+                || tr!("ohne Haus", "no house").to_string(),
+                HausKennung::bezeichnung
+            ),
             13
         )]
         .spacing(6);
         for n in &h.nennungen {
             let mut zeile = row![
-                text(format!("{}, {} · {}", n.quelle, n.angabe, n.rolle))
-                    .size(13)
-                    .font(stil::SANS)
-                    .width(Length::Fill)
+                text(format!(
+                    "{}, {} · {}",
+                    n.quelle,
+                    n.angabe,
+                    anzeige::rolle(&n.rolle)
+                ))
+                .size(13)
+                .font(stil::SANS)
+                .width(Length::Fill)
             ]
             .spacing(8)
             .align_y(Alignment::Center);
@@ -690,7 +757,7 @@ fn karte<'a>(
             }
             let mut c = column![zeile].spacing(3);
             if let Some(o) = &n.name_original {
-                let mut s = format!("geschrieben: {o}");
+                let mut s = trf!("geschrieben: {o}", "written: {o}");
                 if let Some(b) = &n.beruf {
                     s.push_str(&format!(" · {b}"));
                 }
@@ -744,7 +811,7 @@ fn mitte<'a>(p: &'a ProjektTab, paar: &'a PersonenPaar, n: usize) -> Element<'a,
     let mut knoepfe = row![].spacing(8).align_y(Alignment::Center);
     if !alt_jung {
         knoepfe = knoepfe.push(
-            button(t("Dieselbe Person"))
+            button(t(tr!("Dieselbe Person", "Same person")))
                 .padding([7, 14])
                 .style(stil::knopf_primaer)
                 .on_press(Message::PersonenDieselbe),
@@ -753,7 +820,7 @@ fn mitte<'a>(p: &'a ProjektTab, paar: &'a PersonenPaar, n: usize) -> Element<'a,
     let knoepfe = knoepfe
         .push(
             row![
-                button(t("Vater → Sohn"))
+                button(t(tr!("Vater → Sohn", "Father → son")))
                     .padding([7, 14])
                     .style(if alt_jung {
                         stil::knopf_primaer
@@ -761,7 +828,7 @@ fn mitte<'a>(p: &'a ProjektTab, paar: &'a PersonenPaar, n: usize) -> Element<'a,
                         stil::knopf
                     })
                     .on_press(Message::PersonenVaterSohn),
-                button(text("umdrehen").size(12).font(stil::SANS))
+                button(text(tr!("umdrehen", "reverse")).size(12).font(stil::SANS))
                     .padding([4, 8])
                     .style(stil::flach)
                     .on_press(Message::PersonenUmdrehen),
@@ -769,9 +836,12 @@ fn mitte<'a>(p: &'a ProjektTab, paar: &'a PersonenPaar, n: usize) -> Element<'a,
             .spacing(2)
             .align_y(Alignment::Center),
         )
-        .push(knopf("Verschiedene Personen", Message::PersonenVerschieden))
+        .push(knopf(
+            tr!("Verschiedene Personen", "Different persons"),
+            Message::PersonenVerschieden,
+        ))
         .push(
-            button(t("Überspringen"))
+            button(t(tr!("Überspringen", "Skip")))
                 .padding([7, 14])
                 .style(stil::knopf)
                 .on_press_maybe((p.personen_pos + 1 < n).then_some(Message::PersonenWeiter)),
@@ -780,15 +850,15 @@ fn mitte<'a>(p: &'a ProjektTab, paar: &'a PersonenPaar, n: usize) -> Element<'a,
         .vertical_spacing(8);
     let erklaerung = column![
         klein(if alt_jung {
-            "„alt“ und „jung“ unterscheiden zwei Personen gleichen Namens; der Alte ist meist der Vater.".to_string()
+            tr!("„alt“ und „jung“ unterscheiden zwei Personen gleichen Namens; der Alte ist meist der Vater.", "“alt” (elder) and “jung” (younger) distinguish two persons of the same name; the elder is usually the father.").to_string()
         } else {
-            format!(
-                "Dieselbe Person: behalten wird {} (mehr Nennungen); jede Nennung behält ihr Haus und ihre Schreibweise.",
+            trf!(
+                "Dieselbe Person: behalten wird {} (mehr Nennungen); jede Nennung behält ihr Haus und ihre Schreibweise.", "Same person: {} is kept (more mentions); every mention keeps its house and its spelling.",
                 kurz(bleibt)
             )
         }),
-        klein(format!(
-            "Vater → Sohn: {} ist Vater von {}.",
+        klein(trf!(
+            "Vater → Sohn: {} ist Vater von {}.", "Father → son: {} is the father of {}.",
             kurz(vater),
             kurz(sohn)
         )),
@@ -796,12 +866,17 @@ fn mitte<'a>(p: &'a ProjektTab, paar: &'a PersonenPaar, n: usize) -> Element<'a,
     .spacing(2);
     let kopf = column![
         column![
-            klein(format!("Paar {} von {}", p.personen_pos + 1, n)),
+            klein(trf!(
+                "Paar {} von {}",
+                "Pair {} of {}",
+                p.personen_pos + 1,
+                n
+            )),
             halbfett(
                 if alt_jung {
-                    "Vater → Sohn?"
+                    tr!("Vater → Sohn?", "Father → son?")
                 } else {
-                    "Dieselbe Person?"
+                    tr!("Dieselbe Person?", "The same person?")
                 },
                 22
             ),
@@ -821,17 +896,31 @@ fn mitte<'a>(p: &'a ProjektTab, paar: &'a PersonenPaar, n: usize) -> Element<'a,
     let ansicht = |id: i64| p.personen_ansichten.iter().find(|a| a.id == id);
     let vater_id = vater.id;
     let titel = move |k: &KandidatPerson, wann: &str| {
-        let rolle = if k.id == vater_id { "Vater?" } else { "Sohn?" };
+        let rolle = if k.id == vater_id {
+            tr!("Vater?", "Father?")
+        } else {
+            tr!("Sohn?", "Son?")
+        };
         let zusatz = match paar.hinweis.alt_jung() {
-            Some(alt) if alt == k.id => " · alt",
-            Some(_) => " · jung",
+            Some(alt) if alt == k.id => tr!(" · alt", " · alt (elder)"),
+            Some(_) => tr!(" · jung", " · jung (younger)"),
             None => "",
         };
         format!("{wann}{zusatz} · {rolle}")
     };
     let karten = responsive(move |groesse| {
-        let a = karte(p, titel(&paar.a, "Früher"), &paar.a, ansicht(paar.a.id));
-        let b = karte(p, titel(&paar.b, "Später"), &paar.b, ansicht(paar.b.id));
+        let a = karte(
+            p,
+            titel(&paar.a, tr!("Früher", "Earlier")),
+            &paar.a,
+            ansicht(paar.a.id),
+        );
+        let b = karte(
+            p,
+            titel(&paar.b, tr!("Später", "Later")),
+            &paar.b,
+            ansicht(paar.b.id),
+        );
         if groesse.width >= 720.0 {
             row![a, b].spacing(14).into()
         } else {
@@ -857,11 +946,11 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
             ui::trenner(10000.0),
             container(
                 column![
-                    halbfett("Keine Paare", 22),
+                    halbfett(tr!("Keine Paare", "No pairs"), 22),
                     t(if p.personen_paare.is_empty() {
-                        "Keine ähnlich geschriebenen Personen in verschiedenen Häusern."
+                        tr!("Keine ähnlich geschriebenen Personen in verschiedenen Häusern.", "No similarly spelled persons in different houses.")
                     } else {
-                        "In dieser Auswahl ist alles entschieden. Ein anderer Filter zeigt weitere Paare."
+                        tr!("In dieser Auswahl ist alles entschieden. Ein anderer Filter zeigt weitere Paare.", "Everything in this selection has been decided. Another filter shows more pairs.")
                     })
                 ]
                 .spacing(6)

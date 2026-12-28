@@ -14,7 +14,7 @@ ditto "$APP" "$INHALT/Hausgeschichte.app"
 ln -s /Applications "$INHALT/Programme"
 mkdir "$INHALT/Lizenzen"
 cp LICENSE "$INHALT/Lizenzen/Hausgeschichte (GPL 3).txt"
-cp crates/app/assets/fonts/OFL.txt "$INHALT/Lizenzen/Schriften.txt"
+cp crates/gestalt/assets/fonts/OFL.txt "$INHALT/Lizenzen/Schriften.txt"
 cp packaging/FREMDLIZENZEN.txt "$INHALT/Lizenzen/Fremde Bausteine.txt"
 
 # hdiutil meldet auf ausgelasteten Rechnern manchmal „Resource busy“; dann noch einmal.

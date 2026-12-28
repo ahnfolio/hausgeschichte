@@ -139,7 +139,7 @@ fn tabelle_importieren_ohne_projekt_legt_erst_eins_an() {
     let mut a = app(&dir);
     let nachrichten: Vec<Message> = {
         let mut ui = simulator(a.view());
-        ui.click("Tabelle importieren …")
+        ui.click("Neu aus einer Tabelle …")
             .expect("anklickbar ohne Projekt");
         ui.into_messages().collect()
     };
@@ -174,6 +174,7 @@ fn datei_bleibt_im_projekt_tab() {
     let nachrichten: Vec<Message> = {
         let mut ui = simulator(a.view());
         assert!(ui.find("Zurück zu Retzbach").is_ok());
+        assert!(ui.find("Retzbach").is_ok(), "Karte des offenen Projekts");
         ui.click("Tabelle importieren …").expect("anklickbar");
         ui.into_messages().collect()
     };

@@ -161,7 +161,7 @@ const BESITZER: &str = "Besitzer";
 impl HausKennung {
     /// „Nr. 180 (Zählung 1817)“.
     pub fn bezeichnung(&self) -> String {
-        format!("Nr. {} ({})", self.nr, self.zaehlung)
+        trf!("Nr. {} ({})", "No. {} ({})", self.nr, self.zaehlung)
     }
 }
 
@@ -174,7 +174,7 @@ impl Zeitraum {
             format!("{}–{}", self.von, self.bis)
         };
         if self.nur_quellen {
-            format!("Quellen {jahre}")
+            trf!("Quellen {jahre}", "Sources {jahre}")
         } else {
             jahre
         }
@@ -202,29 +202,40 @@ impl Einschaetzung {
                 spaeter,
             } => {
                 let wie = match status {
-                    ZuordnungsStatus::Sicher => "sicher zugeordnet",
-                    _ => "Zuordnung vorgeschlagen",
+                    ZuordnungsStatus::Sicher => tr!("sicher zugeordnet", "assigned with certainty"),
+                    _ => tr!("Zuordnung vorgeschlagen", "assignment suggested"),
                 };
-                format!(
+                trf!(
                     "gleiches Haus, andere Zählung: {} = {} ({wie})",
+                    "same house, other numbering: {} = {} ({wie})",
                     frueher.bezeichnung(),
                     spaeter.bezeichnung()
                 )
             }
-            Einschaetzung::BuergerBesitzer { buerger, besitzer } => format!(
+            Einschaetzung::BuergerBesitzer { buerger, besitzer } => trf!(
                 "Bürgerbuch ↔ Brandkataster: Bürger in Nr. {}, Besitzer in Nr. {}",
-                buerger.nr, besitzer.nr
+                "Citizens’ register ↔ fire insurance register: citizen in no. {}, owner in no. {}",
+                buerger.nr,
+                besitzer.nr
             ),
-            Einschaetzung::Umzug => "Umzug?".into(),
+            Einschaetzung::Umzug => tr!("Umzug?", "Moved?").into(),
             Einschaetzung::Generation { abstand } => {
-                format!("Generation? ({abstand} Jahre dazwischen)")
+                trf!(
+                    "Generation? ({abstand} Jahre dazwischen)",
+                    "Generation? ({abstand} years between)"
+                )
             }
             Einschaetzung::GleicheQuelle { quelle } => {
-                format!("zwei Häuser in derselben Quelle ({quelle})")
+                trf!(
+                    "zwei Häuser in derselben Quelle ({quelle})",
+                    "two houses in the same source ({quelle})"
+                )
             }
-            Einschaetzung::AltJung { .. } => {
-                "„alt“ und „jung“: zwei Personen, Vater → Sohn?".into()
-            }
+            Einschaetzung::AltJung { .. } => tr!(
+                "„alt“ und „jung“: zwei Personen, Vater → Sohn?",
+                "“alt” (elder) and “jung” (younger): two persons, father → son?"
+            )
+            .into(),
             Einschaetzung::Gemeinsam { was, .. } => was.join(", "),
         }
     }
@@ -232,13 +243,21 @@ impl Einschaetzung {
     /// Kurzname der Art, für Zählungen und Filter.
     pub fn art(&self) -> &'static str {
         match self {
-            Einschaetzung::GleichesHaus { .. } => "gleiches Haus, andere Zählung",
-            Einschaetzung::BuergerBesitzer { .. } => "Bürgerbuch ↔ Brandkataster",
-            Einschaetzung::Umzug => "Umzug?",
-            Einschaetzung::Generation { .. } => "Generation?",
-            Einschaetzung::GleicheQuelle { .. } => "derselben Quelle",
-            Einschaetzung::AltJung { .. } => "alt → jung",
-            Einschaetzung::Gemeinsam { .. } => "Beruf oder Familie gleich",
+            Einschaetzung::GleichesHaus { .. } => tr!(
+                "gleiches Haus, andere Zählung",
+                "same house, other numbering"
+            ),
+            Einschaetzung::BuergerBesitzer { .. } => tr!(
+                "Bürgerbuch ↔ Brandkataster",
+                "Citizens’ register ↔ fire insurance register"
+            ),
+            Einschaetzung::Umzug => tr!("Umzug?", "Moved?"),
+            Einschaetzung::Generation { .. } => tr!("Generation?", "Generation?"),
+            Einschaetzung::GleicheQuelle { .. } => tr!("derselben Quelle", "of the same source"),
+            Einschaetzung::AltJung { .. } => tr!("alt → jung", "elder → younger"),
+            Einschaetzung::Gemeinsam { .. } => {
+                tr!("Beruf oder Familie gleich", "Same occupation or family")
+            }
         }
     }
 
@@ -762,7 +781,11 @@ impl Projekt {
     pub fn als_vater_sohn(&mut self, vater: i64, sohn: i64) -> Result<()> {
         if vater == sohn {
             return Err(Fehler::Ungueltig(
-                "Eine Person kann nicht ihr eigener Vater sein.".into(),
+                tr!(
+                    "Eine Person kann nicht ihr eigener Vater sein.",
+                    "A person cannot be their own father."
+                )
+                .into(),
             ));
         }
         self.transaktion(|s| {
@@ -774,13 +797,19 @@ impl Projekt {
                     .optional()?)
             };
             let (Some(_), Some(bisher)) = (vater_von(vater)?, vater_von(sohn)?) else {
-                return Err(Fehler::Ungueltig("Diese Person gibt es nicht.".into()));
+                return Err(Fehler::Ungueltig(
+                    tr!("Diese Person gibt es nicht.", "This person does not exist.").into(),
+                ));
             };
             if let Some(b) = bisher
                 && b != vater
             {
                 return Err(Fehler::Ungueltig(
-                    "Diese Person hat schon einen anderen Vater.".into(),
+                    tr!(
+                        "Diese Person hat schon einen anderen Vater.",
+                        "This person already has a different father."
+                    )
+                    .into(),
                 ));
             }
             // kein Kreis: der Sohn darf kein Vorfahre des Vaters sein
@@ -789,7 +818,11 @@ impl Projekt {
             while let Some(v) = weiter {
                 if v == sohn || schritte > 1000 {
                     return Err(Fehler::Ungueltig(
-                        "Der Sohn ist schon Vorfahre dieses Vaters.".into(),
+                        tr!(
+                            "Der Sohn ist schon Vorfahre dieses Vaters.",
+                            "The son is already an ancestor of this father."
+                        )
+                        .into(),
                     ));
                 }
                 weiter = vater_von(v)?.flatten();

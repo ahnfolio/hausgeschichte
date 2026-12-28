@@ -152,8 +152,12 @@ impl Schreiber<'_> {
 
     /// Holt das Haus mit dieser Nummer in dieser Zählung oder legt es an.
     pub fn haus_in(&self, zaehlung: i64, nummer: &str) -> Result<HausId> {
-        let nr = normalisieren(nummer)
-            .ok_or_else(|| Fehler::Ungueltig(format!("„{nummer}“ ist keine Hausnummer.")))?;
+        let nr = normalisieren(nummer).ok_or_else(|| {
+            Fehler::Ungueltig(trf!(
+                "„{nummer}“ ist keine Hausnummer.",
+                "“{nummer}” is not a house number."
+            ))
+        })?;
         if let Some(id) = self
             .tx
             .query_row(

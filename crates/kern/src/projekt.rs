@@ -99,8 +99,8 @@ impl Projekt {
         let conn = Connection::open_with_flags(pfad, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         if schemastand(&conn, pfad)? < hoechster_stand() {
             return Err(Fehler::Ungueltig(
-                "Diese Projektdatei muss erst umgestellt werden. Bitte sie einmal in \
-                 Hausgeschichte öffnen."
+                tr!("Diese Projektdatei muss erst umgestellt werden. Bitte sie einmal in \
+                 Hausgeschichte öffnen.", "This project file has to be converted first. Please open it once in Hausgeschichte.")
                     .into(),
             ));
         }
@@ -147,8 +147,9 @@ impl Projekt {
     /// Hinweis für die Nutzer, wenn dieses Öffnen die Datei umgestellt hat.
     pub fn umstellung_meldung(&self) -> Option<String> {
         let name = self.sicherung()?.file_name()?.to_string_lossy();
-        Some(format!(
-            "Projektdatei umgestellt. Der vorherige Stand liegt daneben als {name}."
+        Some(trf!(
+            "Projektdatei umgestellt. Der vorherige Stand liegt daneben als {name}.",
+            "Project file converted. The previous state is next to it as {name}."
         ))
     }
 
@@ -170,9 +171,10 @@ impl Projekt {
             .query_row("PRAGMA user_version", [], |r| r.get(0))?;
         let hoechste = hoechster_stand();
         if stand > hoechste {
-            return Err(Fehler::Ungueltig(format!(
+            return Err(Fehler::Ungueltig(trf!(
                 "Die Datei stammt aus einer neueren Version des Programms (Schema {stand}, \
-                 dieses Programm kennt bis {hoechste}). Bitte das Programm aktualisieren."
+                 dieses Programm kennt bis {hoechste}). Bitte das Programm aktualisieren.",
+                "The file comes from a newer version of the program (schema {stand}, this program knows up to {hoechste}). Please update the program."
             )));
         }
         // Fremdschlüssel aus, solange Tabellen umgebaut werden (Ablauf nach der SQLite-Doku)
@@ -185,8 +187,9 @@ impl Projekt {
                     r.get(0)
                 })?;
             if fehler > 0 {
-                return Err(Fehler::Ungueltig(format!(
-                    "Umstellung auf Schema {version} ergibt {fehler} ungültige Verweise."
+                return Err(Fehler::Ungueltig(trf!(
+                    "Umstellung auf Schema {version} ergibt {fehler} ungültige Verweise.",
+                    "Converting to schema {version} results in {fehler} invalid references."
                 )));
             }
             tx.pragma_update(None, "user_version", version)?;
@@ -212,9 +215,10 @@ pub(crate) fn sicherung_anlegen(conn: &Connection, pfad: &Path, name: &str) -> R
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
     let fehler = |grund: String| {
-        Fehler::Ungueltig(format!(
+        Fehler::Ungueltig(trf!(
             "Vor dieser Änderung braucht es eine Sicherungskopie neben der Projektdatei, aber sie \
-             ließ sich nicht anlegen ({grund}). Die Datei ist unverändert."
+             ließ sich nicht anlegen ({grund}). Die Datei ist unverändert.",
+            "Before this change a backup copy next to the project file is needed, but it could not be created ({grund}). The file is unchanged."
         ))
     };
     let mut nr = 1;
@@ -247,8 +251,9 @@ fn datei_pruefen(pfad: &Path) -> Result<()> {
     if pfad.exists() {
         Ok(())
     } else {
-        Err(Fehler::Ungueltig(format!(
+        Err(Fehler::Ungueltig(trf!(
             "Die Projektdatei {} gibt es nicht.",
+            "The project file {} does not exist.",
             pfad.display()
         )))
     }
@@ -257,8 +262,9 @@ fn datei_pruefen(pfad: &Path) -> Result<()> {
 /// Schemastand der Datei. `neu` setzt ihn sofort; Stand 0 heißt: fremde Datei, nicht anfassen.
 fn schemastand(conn: &Connection, pfad: &Path) -> Result<i64> {
     let fremd = || {
-        Fehler::Ungueltig(format!(
+        Fehler::Ungueltig(trf!(
             "{} ist keine Hausgeschichte-Projektdatei.",
+            "{} is not a Hausgeschichte project file.",
             pfad.display()
         ))
     };

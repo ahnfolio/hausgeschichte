@@ -10,15 +10,17 @@ use serde_json::json;
 
 use super::datei::{Eintrag, Inhalt, Mensch, Nennung, Pruefen, Uebergabe, Verweis, pruefsumme};
 use super::fragen::{self, FrageArt};
+use super::zeilen::{self, BekannteZeile, FELDER_ZEILE};
 use crate::durchgang::lesbar_ab_setzen;
 use crate::erfassen::aufraeumen;
+use crate::folge::{AUSTRITT, EINTRITT};
 use crate::hausnummer::normalisieren;
 use crate::kennung::{KennungPerson, personen_zu_kennung};
 use crate::pruefarten::TRENNER;
 use crate::schreiben::schluessel;
 use crate::{
-    Fehler, FundstelleId, HausId, NeueFundstelle, NeuePerson, NeueQuelle, NeuesEreignis, PersonId,
-    Projekt, QuelleId, Result, Schreiber,
+    Fehler, Folge, FundstelleId, HausId, NeueFundstelle, NeuePerson, NeueQuelle, NeuesEreignis,
+    PersonId, Projekt, QuelleId, Result, Schreiber,
 };
 
 /// Was Zählungen und Bände der Datei hier sind; `None` heißt neu anlegen.
@@ -44,12 +46,13 @@ pub(super) type Felder = BTreeMap<String, String>;
 
 /// Felder, die es auch hier gibt und die jemand hier geändert haben kann.
 pub(super) const FELDER_EINTRAG: [&str; 4] = ["quelle", "angabe", "haus", "vermerk"];
-pub(super) const FELDER_NENNUNG: [&str; 4] = ["rolle", "datum", "beruf", "geschrieben"];
+pub(super) const FELDER_NENNUNG: [&str; 6] =
+    ["rolle", "datum", "beruf", "geschrieben", "zusatz", "folge"];
 
 /// Im `stand` eines hier gelöschten Eintrags: der Inhalt, zu dem „gelöscht lassen“ galt.
 pub(super) const GELOESCHT: &str = "geloescht";
 
-fn dazu(f: &mut Felder, feld: &str, wert: Option<&str>) {
+pub(super) fn dazu(f: &mut Felder, feld: &str, wert: Option<&str>) {
     if let Some(w) = wert.map(str::trim).filter(|w| !w.is_empty()) {
         f.insert(feld.into(), w.into());
     }
@@ -65,6 +68,15 @@ pub(super) fn aus_text(t: &str) -> Felder {
 
 pub(super) fn jahr(datum: Option<&str>) -> Option<i32> {
     datum?.get(..4)?.parse().ok()
+}
+
+/// Steht Tag, Monat und Jahr fest („1808-03-01“)?
+pub(super) fn ist_tag(datum: &str) -> bool {
+    datum.len() == 10
+        && datum.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
+        })
 }
 
 /// „1808-03-01“ → „1. März 1808“, „1811-06“ → „Juni 1811“.
@@ -97,6 +109,30 @@ pub(super) fn datum_lesbar(datum: &str) -> String {
     }
 }
 
+/// Wie [`datum_lesbar`], aber in der Sprache der Oberfläche; nur zum Anzeigen: „1 March 1808“.
+pub(super) fn datum_anzeige(datum: &str) -> String {
+    const MONATE: [(&str, &str); 7] = [
+        ("Januar", "January"),
+        ("Februar", "February"),
+        ("März", "March"),
+        ("Mai", "May"),
+        ("Juni", "June"),
+        ("Juli", "July"),
+        ("Oktober", "October"),
+    ];
+    let deutsch = datum_lesbar(datum);
+    if !sprache::englisch() {
+        return deutsch;
+    }
+    let mut t = deutsch
+        .replacen("Dezember", "December", 1)
+        .replacen(". ", " ", 1);
+    for (de, en) in MONATE {
+        t = t.replacen(de, en, 1);
+    }
+    t
+}
+
 /// „SAM_9001, Z. 4–5“.
 fn angabe(e: &Eintrag) -> String {
     match (e.zeilen.iter().min(), e.zeilen.iter().max()) {
@@ -107,6 +143,8 @@ fn angabe(e: &Eintrag) -> String {
 }
 
 fn rolle(art: &str, n: &Nennung) -> String {
+    const BESITZER: &str = "Besitzer";
+    let dort = rolle_dort(n);
     match n.rolle_art.as_str() {
         "hauptperson" | "braeutigam" | "braut" => match art {
             "Taufe" => "Taufe",
@@ -121,26 +159,51 @@ fn rolle(art: &str, n: &Nennung) -> String {
         "ehepartner" => "Ehepartner",
         "pate" => "Pate",
         "zeuge" => "Zeuge",
-        _ if n.rolle.trim().is_empty() => "Genannt",
-        _ => n.rolle.trim(),
+        "besitzer" => BESITZER,
+        // Diese Namen bedeuten hier Besitz; im Lesepult hat die Rolle die Bedeutung nicht
+        _ if [BESITZER, EINTRITT, AUSTRITT].contains(&dort) => "Genannt",
+        _ if dort.is_empty() => "Genannt",
+        _ => dort,
     }
     .to_string()
 }
 
-fn felder_nennung(e: &Eintrag, n: &Nennung) -> Felder {
+/// Wie die Rolle im Lesepult heißt.
+fn rolle_dort(n: &Nennung) -> &str {
+    n.rolle_name.as_deref().unwrap_or(&n.rolle).trim()
+}
+
+fn felder_nennung(i: &Inhalt, e: &Eintrag, n: &Nennung) -> Felder {
     let mut f = Felder::new();
+    let eigenes = zeilen::datum(i, &e.art, "person", &n.werte);
     dazu(&mut f, "rolle", Some(&rolle(&e.art, n)));
-    dazu(&mut f, "datum", e.datum.as_deref());
+    dazu(&mut f, "datum", eigenes.or(e.datum.as_deref()));
     dazu(&mut f, "beruf", n.beruf.as_deref());
     dazu(&mut f, "geschrieben", n.geschrieben.as_deref());
     dazu(&mut f, "vorname", n.vorname.as_deref());
     dazu(&mut f, "nachname", n.name.as_deref());
-    dazu(&mut f, "stand", n.stand.as_deref());
+    if n.ist_besitzer() {
+        // „Witwe“, „Erben“: hier der Zusatz in der Besitzerfolge
+        dazu(&mut f, "zusatz", n.stand.as_deref());
+        let folge = n.folge.as_deref().and_then(|x| match x {
+            "gemeinsam" => Some(Folge::Gemeinsam),
+            "danach" => Some(Folge::Nachfolger),
+            _ => None,
+        });
+        dazu(&mut f, "folge", folge.map(Folge::als_text));
+    } else {
+        dazu(&mut f, "stand", n.stand.as_deref());
+    }
     dazu(&mut f, "herkunftsort", n.herkunftsort.as_deref());
-    dazu(&mut f, "rolle_dort", Some(&n.rolle));
+    dazu(&mut f, "rolle_dort", Some(rolle_dort(n)));
     dazu(&mut f, "erschlossen", Some(&n.erschlossen.join(", ")));
     dazu(&mut f, "vater", n.vater.as_deref());
     dazu(&mut f, "mutter", n.mutter.as_deref());
+    dazu(
+        &mut f,
+        "werte",
+        zeilen::eigene_angaben(i, &e.art, "person", &n.werte).as_deref(),
+    );
     if n.pruefen
         .iter()
         .any(|p| ["vorname", "name"].contains(&p.feld.as_str()))
@@ -152,7 +215,7 @@ fn felder_nennung(e: &Eintrag, n: &Nennung) -> Felder {
 
 /// Prüfgründe des Eintrags und seiner Nennungen. Offene Vergleiche von Personen gehören nicht
 /// dazu: Wer dieselbe Person ist, wird hier entschieden.
-fn pruefgruende(e: &Eintrag) -> Vec<String> {
+fn pruefgruende(i: &Inhalt, e: &Eintrag) -> Vec<String> {
     let feld = |f: &str| match f {
         "vorname" => "Vorname".to_string(),
         "name" => "Name".into(),
@@ -163,7 +226,7 @@ fn pruefgruende(e: &Eintrag) -> Vec<String> {
         "datum" => "Datum".into(),
         "hausnummer" => "Hausnummer".into(),
         "zaehlung" => "Zählung".into(),
-        f => f.to_string(),
+        f => zeilen::feld_name(i, &e.art, f).unwrap_or(f).to_string(),
     };
     let sauber = |t: String| t.replace(TRENNER, ", ");
     let mut aus: Vec<String> = Vec::new();
@@ -173,13 +236,17 @@ fn pruefgruende(e: &Eintrag) -> Vec<String> {
     };
     aus.extend(e.pruefen.iter().map(|p| grund(p, None)));
     for n in &e.personen {
-        let wer = n.geschrieben.as_deref().unwrap_or(&n.rolle);
+        let wer = n.geschrieben.as_deref().unwrap_or(rolle_dort(n));
         aus.extend(
             n.pruefen
                 .iter()
                 .filter(|p| p.feld != "person")
                 .map(|p| grund(p, Some(wer))),
         );
+    }
+    for z in &e.listen {
+        let wer = z.werte.iter().find_map(|w| w.wert.as_deref());
+        aus.extend(z.pruefen.iter().map(|p| grund(p, wer)));
     }
     aus
 }
@@ -214,6 +281,7 @@ pub(super) struct BekannteNennung {
     pub ereignis: Option<i64>,
     pub entfallen: bool,
     pub stand: Felder,
+    pub platz: i64,
 }
 
 /// Ein bekannter Eintrag.
@@ -225,12 +293,13 @@ pub(super) struct BekannterEintrag {
     pub entfallen: bool,
     pub stand: Felder,
     pub nennungen: Vec<BekannteNennung>,
+    pub zeilen: Vec<BekannteZeile>,
 }
 
 pub(super) fn bekannte(s: &rusqlite::Connection, herkunft: &str) -> Result<Vec<BekannterEintrag>> {
     let mut nennungen: HashMap<String, Vec<BekannteNennung>> = HashMap::new();
     let mut stmt = s.prepare(
-        "SELECT n.eintrag, n.kennung, n.event_id, n.entfallen, n.stand FROM lesepult_nennungen n \
+        "SELECT n.eintrag, n.kennung, n.event_id, n.entfallen, n.stand, n.platz FROM lesepult_nennungen n \
          JOIN lesepult_eintraege e ON e.kennung = n.eintrag WHERE e.herkunft = ?1 ORDER BY n.rowid",
     )?;
     let mut zeilen = stmt.query([herkunft])?;
@@ -243,6 +312,7 @@ pub(super) fn bekannte(s: &rusqlite::Connection, herkunft: &str) -> Result<Vec<B
                 ereignis: z.get(2)?,
                 entfallen: z.get(3)?,
                 stand: aus_text(&z.get::<_, String>(4)?),
+                platz: z.get(5)?,
             });
     }
     let mut stmt = s.prepare(
@@ -259,10 +329,13 @@ pub(super) fn bekannte(s: &rusqlite::Connection, herkunft: &str) -> Result<Vec<B
                 entfallen: z.get(4)?,
                 stand: aus_text(&z.get::<_, String>(5)?),
                 nennungen: Vec::new(),
+                zeilen: Vec::new(),
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
+    let mut zeilen = zeilen::bekannte(s, herkunft)?;
     for e in &mut liste {
+        e.zeilen = zeilen.remove(&e.kennung).unwrap_or_default();
         e.nennungen = nennungen.remove(&e.kennung).unwrap_or_default();
     }
     Ok(liste)
@@ -299,7 +372,7 @@ pub(super) fn nennung_hier(
 ) -> Result<Felder> {
     let mut f = Felder::new();
     s.query_row(
-        "SELECT typ, jahr, beruf, name_original FROM events WHERE id = ?1",
+        "SELECT typ, jahr, beruf, name_original, zusatz, folge FROM events WHERE id = ?1",
         [ereignis],
         |z| {
             dazu(&mut f, "rolle", Some(&z.get::<_, String>(0)?));
@@ -316,6 +389,8 @@ pub(super) fn nennung_hier(
                 "geschrieben",
                 z.get::<_, Option<String>>(3)?.as_deref(),
             );
+            dazu(&mut f, "zusatz", z.get::<_, Option<String>>(4)?.as_deref());
+            dazu(&mut f, "folge", z.get::<_, Option<String>>(5)?.as_deref());
             Ok(())
         },
     )?;
@@ -329,7 +404,7 @@ fn haus_aus(s: &Schreiber, wert: Option<&str>) -> Result<Option<HausId>> {
     };
     let z = z
         .parse()
-        .map_err(|_| Fehler::Ungueltig("Unbekannte Zählung.".into()))?;
+        .map_err(|_| Fehler::Ungueltig(tr!("Unbekannte Zählung.", "Unknown numbering.").into()))?;
     s.haus_in(z, nr).map(Some)
 }
 
@@ -391,6 +466,18 @@ pub(super) fn nennung_feld_schreiben(
                 params![wert, ereignis],
             )?;
         }
+        "zusatz" => {
+            s.tx.execute(
+                "UPDATE events SET zusatz = ?1 WHERE id = ?2",
+                params![wert, ereignis],
+            )?;
+        }
+        "folge" => {
+            s.tx.execute(
+                "UPDATE events SET folge = ?1 WHERE id = ?2",
+                params![wert, ereignis],
+            )?;
+        }
         "geschrieben" => {
             s.tx.execute(
                 "UPDATE events SET name_original = ?1 WHERE id = ?2",
@@ -402,7 +489,7 @@ pub(super) fn nennung_feld_schreiben(
                 "UPDATE events SET jahr = ?1, datum = ?2, datum_text = ?3 WHERE id = ?4",
                 params![
                     jahr(wert),
-                    wert.filter(|w| w.len() == 10),
+                    wert.filter(|w| ist_tag(w)),
                     wert.map(datum_lesbar),
                     ereignis
                 ],
@@ -413,14 +500,19 @@ pub(super) fn nennung_feld_schreiben(
     Ok(())
 }
 
-/// Bei Fundstellen aus dem Lesepult steht nur im Haus, wer dort wohnt; ein Pate nicht. Von Hand
-/// ergänzte Nennungen folgen der Fundstelle.
+/// Bei Fundstellen aus dem Lesepult steht nur im Haus, wer dort wohnt oder es besitzt; ein Pate
+/// nicht. Von Hand ergänzte Nennungen und Gebäude folgen der Fundstelle.
 pub(crate) fn haeuser_der_nennungen(s: &Schreiber, fundstelle: i64) -> Result<()> {
     s.tx.execute(
         "UPDATE events SET haus_id = CASE WHEN EXISTS (SELECT 1 FROM lesepult_nennungen n \
-           WHERE n.event_id = events.id AND n.wohnt != 'ja') THEN NULL \
+           WHERE n.event_id = events.id AND n.wohnt != 'ja' AND events.typ != 'Besitzer') THEN NULL \
            ELSE (SELECT haus_id FROM citations WHERE id = ?1) END \
          WHERE id IN (SELECT event_id FROM event_citations WHERE citation_id = ?1)",
+        [fundstelle],
+    )?;
+    s.tx.execute(
+        "UPDATE buildings SET haus_id = (SELECT haus_id FROM citations WHERE id = ?1) \
+         WHERE citation_id = ?1",
         [fundstelle],
     )?;
     Ok(())
@@ -477,9 +569,13 @@ impl Projekt {
     ) -> Result<Bericht> {
         if super::ausleihe::ist_ausleihe(u.herkunft()) {
             return Err(Fehler::Ungueltig(
-                "Diese Quelle ist nur ausgeliehen. Zurück kommen geklärte Namen und Berufe, \
-                 eingelesen wird sie nicht: Sonst stünde alles doppelt da."
-                    .into(),
+                tr!(
+                    "Diese Quelle ist nur ausgeliehen. Zurück kommen geklärte Namen und Berufe, \
+                     eingelesen wird sie nicht: Sonst stünde alles doppelt da.",
+                    "This source is only on loan. Resolved names and occupations come back, \
+                     but it is not read in: otherwise everything would appear twice."
+                )
+                .into(),
             ));
         }
         self.transaktion(|s| uebernehmen_in(s, u, zuordnung))
@@ -499,8 +595,8 @@ pub(super) fn uebernehmen_in(
     )?;
     if !bekannt && zuordnung.is_none() {
         return Err(Fehler::Ungueltig(
-            "Dieses Lesepult-Projekt wurde hier noch nie eingelesen. Bitte erst die Vorschau \
-             ansehen."
+            tr!("Dieses Lesepult-Projekt wurde hier noch nie eingelesen. Bitte erst die Vorschau \
+             ansehen.", "This Lesepult project has never been read in here. Please look at the preview first.")
                 .into(),
         ));
     }
@@ -744,7 +840,9 @@ impl<'a> Lauf<'a, '_> {
         let mut f = Felder::new();
         f.insert("quelle".into(), self.baende.get(&e.band)?.to_string());
         dazu(&mut f, "angabe", Some(&angabe(e)));
-        dazu(&mut f, "art", Some(&e.art));
+        dazu(&mut f, "art", Some(zeilen::art_name(self.inhalt, &e.art)));
+        let angaben = zeilen::eigene_angaben_des_eintrags(self.inhalt, e);
+        dazu(&mut f, "werte", angaben.as_deref());
         if let Some(h) = &e.haus {
             let zaehlung = match &h.zaehlung {
                 Some(z) => Some(*self.zaehlungen.get(z)?),
@@ -768,7 +866,7 @@ impl<'a> Lauf<'a, '_> {
 
     /// Prüfstatus, vermutetes Haus und Platz: Das klärt nur das Lesepult, hier folgt es immer.
     fn kopf_schreiben(&self, e: &Eintrag, platz: usize, fundstelle: i64) -> Result<bool> {
-        let gruende = pruefgruende(e);
+        let gruende = pruefgruende(self.inhalt, e);
         let grund = (!gruende.is_empty()).then(|| gruende.join(TRENNER));
         let status = if gruende.is_empty() { "ok" } else { "pruefen" };
         // `zeilen_von` ordnet die Fundstellen einer Quelle; ohne `zeilen_bis` zeigt es niemand an
@@ -794,10 +892,11 @@ impl<'a> Lauf<'a, '_> {
         let haus = e.haus.as_ref();
         self.s.tx.execute(
             "INSERT INTO lesepult_eintraege (kennung, herkunft, citation_id, band, seite, platz, \
-             haus_vermutet, haus_grund, stand) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+             haus_vermutet, haus_grund, stand, zaehlt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
              ON CONFLICT (kennung) DO UPDATE SET band = excluded.band, seite = excluded.seite, \
              platz = excluded.platz, haus_vermutet = excluded.haus_vermutet, \
-             haus_grund = excluded.haus_grund, entfallen = 0, stand = excluded.stand",
+             haus_grund = excluded.haus_grund, entfallen = 0, stand = excluded.stand, \
+             zaehlt = excluded.zaehlt",
             params![
                 e.kennung,
                 self.herkunft,
@@ -807,7 +906,8 @@ impl<'a> Lauf<'a, '_> {
                 platz as i64,
                 haus.is_some_and(|h| h.vermutet),
                 haus.and_then(|h| h.grund.as_deref()),
-                als_text(stand)
+                als_text(stand),
+                zeilen::zaehlt(self.inhalt, e),
             ],
         )?;
         Ok(())
@@ -821,8 +921,11 @@ impl<'a> Lauf<'a, '_> {
         )?;
         if fremd {
             return Err(Fehler::Ungueltig(
-                "Einträge dieser Datei gehören hier schon zu einem anderen Lesepult-Projekt."
-                    .into(),
+                tr!(
+                    "Einträge dieser Datei gehören hier schon zu einem anderen Lesepult-Projekt.",
+                    "Entries of this file already belong to another Lesepult project here."
+                )
+                .into(),
             ));
         }
         let quelle = self.baende[&e.band];
@@ -842,6 +945,9 @@ impl<'a> Lauf<'a, '_> {
         for (i, n) in e.personen.iter().enumerate() {
             self.nennung_eintragen(e, n, i, fid.0)?;
         }
+        for z in zeilen::aus_eintrag(self.inhalt, e) {
+            zeilen::eintragen(self.s, &e.kennung, fid.0, &z)?;
+        }
         haeuser_der_nennungen(self.s, fid.0)?;
         self.bericht.neu += 1;
         Ok(())
@@ -860,7 +966,7 @@ impl<'a> Lauf<'a, '_> {
         platz: usize,
         fundstelle: i64,
     ) -> Result<()> {
-        let f = felder_nennung(e, n);
+        let f = felder_nennung(self.inhalt, e, n);
         let person = self.person_fuer(e, n)?;
         let datum = f.get("datum").map(String::as_str);
         let eid = self.s.ereignis_anlegen(
@@ -870,19 +976,19 @@ impl<'a> Lauf<'a, '_> {
                 typ: f.get("rolle").cloned().unwrap_or_default(),
                 jahr: jahr(datum),
                 datum_text: datum.map(datum_lesbar),
-                datum: datum.filter(|d| d.len() == 10).map(str::to_string),
+                datum: datum.filter(|d| ist_tag(d)).map(str::to_string),
                 reihenfolge: Some(platz as u32 + 1),
                 name_original: f.get("geschrieben").cloned(),
                 beruf: f.get("beruf").cloned(),
-                zusatz: None,
+                zusatz: f.get("zusatz").cloned(),
                 notizen: None,
-                folge: None,
+                folge: f.get("folge").and_then(|x| Folge::aus_text(x)),
             },
             FundstelleId(fundstelle),
         )?;
         self.s.tx.execute(
             "INSERT INTO lesepult_nennungen (kennung, eintrag, event_id, wohnt, namenshilfe, \
-             nach_regel, stand) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             nach_regel, stand, platz) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 n.kennung,
                 e.kennung,
@@ -890,7 +996,8 @@ impl<'a> Lauf<'a, '_> {
                 n.wohnt,
                 n.namenshilfe,
                 self.nur_nach_regel(&n.kennung),
-                als_text(&f)
+                als_text(&f),
+                platz as i64
             ],
         )?;
         self.ereignisse.insert(n.kennung.clone(), eid.0);
@@ -923,7 +1030,7 @@ impl<'a> Lauf<'a, '_> {
     /// Nennungen aus anderer Quelle.
     fn person_fuer(&mut self, e: &Eintrag, n: &Nennung) -> Result<i64> {
         let Some(&m) = self.mensch_von.get(n.kennung.as_str()) else {
-            return self.person_neu(std::iter::once(&felder_nennung(e, n)));
+            return self.person_neu(std::iter::once(&felder_nennung(self.inhalt, e, n)));
         };
         let regel = self.nur_nach_regel(&n.kennung);
         let gruppe = m.nennungen.first().cloned().unwrap_or_default();
@@ -976,7 +1083,7 @@ impl<'a> Lauf<'a, '_> {
             .flat_map(|e| e.personen.iter().map(move |n| (e, n)))
             .filter(|(_, n)| m.nennungen.contains(&n.kennung))
             .filter(|(_, n)| !nur_regel || self.nur_nach_regel(&n.kennung))
-            .map(|(e, n)| felder_nennung(e, n))
+            .map(|(e, n)| felder_nennung(self.inhalt, e, n))
             .collect()
     }
 
@@ -1029,8 +1136,16 @@ impl<'a> Lauf<'a, '_> {
     ) -> Result<Vec<&'a str>> {
         let Some(fid) = alt.fundstelle else {
             // hier gelöscht: bleibt gelöscht; nur eine Änderung im Lesepult ist eine Frage wert
-            let nennungen: Vec<Felder> = e.personen.iter().map(|n| felder_nennung(e, n)).collect();
-            let abdruck = pruefsumme(&json!([neu, nennungen]));
+            let nennungen: Vec<Felder> = e
+                .personen
+                .iter()
+                .map(|n| felder_nennung(self.inhalt, e, n))
+                .collect();
+            let zeilen: Vec<Felder> = zeilen::aus_eintrag(self.inhalt, e)
+                .into_iter()
+                .map(|z| z.felder)
+                .collect();
+            let abdruck = pruefsumme(&json!([neu, nennungen, zeilen]));
             let schon_beantwortet = alt.stand.get(GELOESCHT) == Some(&abdruck);
             if !schon_beantwortet && self.eintrag_anders(e, neu, alt) {
                 self.frage(
@@ -1061,6 +1176,7 @@ impl<'a> Lauf<'a, '_> {
                 }
             }
         }
+        geaendert |= alt.stand.get("werte") != neu.get("werte");
         self.eintrag_merken(e, platz, Some(fid), &stand)?;
         geaendert |= self.kopf_schreiben(e, platz, fid)?;
         let mut neue = Vec::new();
@@ -1074,6 +1190,8 @@ impl<'a> Lauf<'a, '_> {
                 Some(a) => geaendert |= self.nennung_abgleichen(e, n, a)?,
             }
         }
+        geaendert |= self.umordnen(e, alt)?;
+        geaendert |= self.zeilen_abgleichen(e, fid, alt)?;
         haeuser_der_nennungen(self.s, fid)?;
         for a in &alt.nennungen {
             let fehlt = !e.personen.iter().any(|n| n.kennung == a.kennung)
@@ -1102,13 +1220,21 @@ impl<'a> Lauf<'a, '_> {
     fn eintrag_anders(&self, e: &Eintrag, neu: &Felder, alt: &BekannterEintrag) -> bool {
         let mut bisher = alt.stand.clone();
         bisher.remove(GELOESCHT);
+        let zeilen = zeilen::aus_eintrag(self.inhalt, e);
         *neu != bisher
+            || zeilen.len() != alt.zeilen.len()
+            || zeilen.iter().any(|z| {
+                alt.zeilen
+                    .iter()
+                    .find(|a| a.kennung == z.kennung)
+                    .is_none_or(|a| a.stand != z.felder)
+            })
             || e.personen.len() != alt.nennungen.len()
             || e.personen.iter().any(|n| {
                 alt.nennungen
                     .iter()
                     .find(|a| a.kennung == n.kennung)
-                    .is_none_or(|a| a.stand != felder_nennung(e, n))
+                    .is_none_or(|a| a.stand != felder_nennung(self.inhalt, e, n))
             })
     }
 
@@ -1137,14 +1263,15 @@ impl<'a> Lauf<'a, '_> {
         n: &Nennung,
         alt: &BekannteNennung,
     ) -> Result<bool> {
-        let neu = felder_nennung(e, n);
+        let neu = felder_nennung(self.inhalt, e, n);
         let Some(eid) = alt.ereignis else {
             if neu != alt.stand {
                 self.frage(
                     FrageArt::NennungGeloescht,
                     &n.kennung,
                     json!({
-                        "nennung": n.kennung, "geschrieben": n.geschrieben, "rolle": n.rolle,
+                        "nennung": n.kennung, "geschrieben": n.geschrieben,
+                        "rolle": rolle_dort(n),
                         "neu": als_text(&neu),
                     }),
                 )?;
@@ -1176,6 +1303,106 @@ impl<'a> Lauf<'a, '_> {
              WHERE kennung = ?4 AND (wohnt != ?1 OR namenshilfe != ?2 OR entfallen != 0 OR stand != ?3)",
             params![n.wohnt, n.namenshilfe, als_text(&stand), n.kennung],
         )? > 0;
+        Ok(geaendert)
+    }
+
+    /// Eine neue Reihenfolge der Personen im Lesepult gilt auch hier, solange sie hier niemand
+    /// geändert hat: „gemeinsam“ und „danach“ beziehen sich auf die Person davor.
+    fn umordnen(&self, e: &Eintrag, alt: &BekannterEintrag) -> Result<bool> {
+        let mut bisher: Vec<&BekannteNennung> = alt.nennungen.iter().collect();
+        bisher.sort_by_key(|n| n.platz);
+        let mut plaetze = Vec::new();
+        for id in bisher.iter().filter_map(|n| n.ereignis) {
+            let platz: Option<i64> =
+                self.s
+                    .tx
+                    .query_row("SELECT reihenfolge FROM events WHERE id = ?1", [id], |r| {
+                        r.get(0)
+                    })?;
+            plaetze.push((platz, id));
+        }
+        let hier_gleich = plaetze.is_sorted();
+        let mut geaendert = false;
+        for (i, n) in e.personen.iter().enumerate() {
+            self.s.tx.execute(
+                "UPDATE lesepult_nennungen SET platz = ?1 WHERE kennung = ?2",
+                params![i as i64, n.kennung],
+            )?;
+            if hier_gleich && let Some(id) = self.ereignisse.get(&n.kennung) {
+                geaendert |= self.s.tx.execute(
+                    "UPDATE events SET reihenfolge = ?1 WHERE id = ?2 AND reihenfolge IS NOT ?1",
+                    params![i as i64 + 1, id],
+                )? > 0;
+            }
+        }
+        Ok(geaendert)
+    }
+
+    fn zeilen_abgleichen(&self, e: &Eintrag, fid: i64, alt: &BekannterEintrag) -> Result<bool> {
+        let da = zeilen::aus_eintrag(self.inhalt, e);
+        let mut geaendert = false;
+        for z in &da {
+            let Some(a) = alt.zeilen.iter().find(|a| a.kennung == z.kennung) else {
+                if !z.ist_leer() {
+                    zeilen::eintragen(self.s, &e.kennung, fid, z)?;
+                    geaendert = true;
+                }
+                continue;
+            };
+            let Some(id) = a.gebaeude else {
+                if z.felder != a.stand {
+                    self.frage(
+                        FrageArt::GebaeudeGeloescht,
+                        &z.kennung,
+                        json!({
+                            "gebaeude": z.felder.get("gebaeude"), "wert": z.felder.get("wert"),
+                            "neu": als_text(&z.felder),
+                        }),
+                    )?;
+                }
+                continue;
+            };
+            let hier = zeilen::hier(&self.s.tx, id, &a.stand)?;
+            let mut stand = z.felder.clone();
+            for feld in FELDER_ZEILE {
+                let (b, h, w) = (a.stand.get(feld), hier.get(feld), z.felder.get(feld));
+                match vergleichen(b, h, w) {
+                    Fall::Bleibt => {}
+                    Fall::Uebernehmen => {
+                        zeilen::feld_schreiben(self.s, id, feld, w.map(String::as_str))?;
+                        geaendert = true;
+                    }
+                    Fall::Fragen => {
+                        self.feld_fragen("gebaeude", &z.kennung, feld, b, h, w)?;
+                        stand.remove(feld);
+                        if let Some(b) = b {
+                            stand.insert(feld.into(), b.clone());
+                        }
+                    }
+                }
+            }
+            self.s.tx.execute(
+                "UPDATE lesepult_zeilen SET entfallen = 0, stand = ?1 WHERE kennung = ?2",
+                params![als_text(&stand), z.kennung],
+            )?;
+        }
+        for a in &alt.zeilen {
+            if da.iter().any(|z| z.kennung == a.kennung) {
+                continue;
+            }
+            if a.gebaeude.is_none() {
+                self.s.tx.execute(
+                    "DELETE FROM lesepult_zeilen WHERE kennung = ?1",
+                    [&a.kennung],
+                )?;
+            } else if !a.entfallen {
+                self.frage(
+                    FrageArt::GebaeudeEntfallen,
+                    &a.kennung,
+                    json!({ "gebaeude": a.stand.get("gebaeude"), "wert": a.stand.get("wert") }),
+                )?;
+            }
+        }
         Ok(geaendert)
     }
 

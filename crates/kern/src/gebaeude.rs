@@ -22,8 +22,9 @@ static TAUSENDER: LazyLock<Regex> =
 static DEZIMAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+)[,.]\d{1,2}$").unwrap());
 static BRUCH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(\d+)(?:\s+\d+/\d+|\s*[½¼¾⅓⅔⅛])$").unwrap());
-static KREUZER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\d+)\s*(?:fl\.?|f\.)\s*\d+\s*(?:kr\.?|xr\.?)$").unwrap());
+static KREUZER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(\d+|\d{1,3}(?:[. ']\d{3})+)\s*(?:fl\.?|f\.)\s*\d+\s*(?:kr\.?|xr\.?)$").unwrap()
+});
 static WAEHRUNG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(?:fl\.?|f\.|gulden)\s*|\s*(?:fl\.?|f\.|gulden|rthl\.?)$").unwrap()
 });
@@ -34,7 +35,7 @@ static ANZAHL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:1|ein|ein
 pub fn wert_lesen(text: &str) -> Option<i64> {
     let t = text.trim();
     if let Some(c) = KREUZER.captures(t) {
-        return c[1].parse().ok();
+        return c[1].replace(['.', ' ', '\''], "").parse().ok();
     }
     let t = WAEHRUNG.replace_all(t, "");
     let t = t.trim();
@@ -142,6 +143,8 @@ pub struct Schaetzung {
     pub jahr: Option<i32>,
     /// Von einer KI eingetragen und noch von keinem Menschen bestätigt.
     pub ki_offen: bool,
+    /// Aus dem Lesepult, und dort ist an der Fundstelle noch etwas offen.
+    pub lesepult_offen: bool,
 }
 
 /// Eine Quelle (Spalte) der Wertgeschichte.
@@ -212,25 +215,28 @@ pub fn wertgeschichte(h: &HausAnsicht) -> Wertgeschichte {
         };
         for f in &q.fundstellen {
             let anfang = quellen[i].1.len();
-            let mut vorige: Option<&str> = None;
-            for g in &f.gebaeude {
+            let mut vorige: Option<(&str, Option<&str>)> = None;
+            let da = f.gebaeude.iter();
+            for g in da.filter(|g| f.zaehlt() || g.zeile.is_none()) {
+                let dieses = (g.bezeichnung.as_str(), g.zeile.as_deref());
                 let s = Schaetzung {
                     wert: g.wert_fl,
                     text: g.wert_text.clone(),
                     jahr: g.jahr,
                     ki_offen: f.von_ki && f.status_pruefen,
+                    lesepult_offen: g.zeile.is_some() && f.lesepult_offen(),
                 };
                 let gruppen = &mut quellen[i].1;
-                // Neuschätzung: gleiche Bezeichnung direkt dahinter
+                // Neuschätzung: gleiche Bezeichnung direkt dahinter, im Lesepult dieselbe Zeile
                 match gruppen.last_mut() {
-                    Some(gr) if vorige == Some(g.bezeichnung.as_str()) => gr.schaetzungen.push(s),
+                    Some(gr) if vorige == Some(dieses) => gr.schaetzungen.push(s),
                     _ => gruppen.push(Gruppe {
                         bezeichnung: &g.bezeichnung,
                         jahr: s.jahr,
                         schaetzungen: vec![s],
                     }),
                 }
-                vorige = Some(&g.bezeichnung);
+                vorige = Some(dieses);
             }
             let gruppen = &mut quellen[i].1[anfang..];
             let frueheste = gruppen.iter().filter_map(|g| g.jahr).min();
@@ -420,8 +426,9 @@ pub(crate) fn gebaeude_schreiben(
 ) -> Result<u64> {
     for (i, g) in gebaeude.iter().enumerate() {
         if !g.ist_leer() && g.art.trim().is_empty() {
-            return Err(Fehler::Ungueltig(format!(
+            return Err(Fehler::Ungueltig(trf!(
                 "In Gebäudezeile {} fehlt die Art, etwa „Wohnhaus“ oder „Scheuer“.",
+                "The kind is missing in building line {}, for example “Wohnhaus” (dwelling) or “Scheuer” (barn).",
                 i + 1
             )));
         }
@@ -536,6 +543,7 @@ mod tests {
             ("37½", Some(37)),
             ("100,30", Some(100)),
             ("12 fl. 30 kr.", Some(12)),
+            ("1.400 fl. 30 kr.", Some(1400)),
             ("ges. 1600", None),
             ("600/1400", None),
             ("20 erhält 70", None),

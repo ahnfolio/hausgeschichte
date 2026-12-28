@@ -203,7 +203,11 @@ pub(crate) fn personen_zusammenfuehren_in(
 ) -> Result<()> {
     if andere.is_empty() || andere.contains(&behalten) {
         return Err(Fehler::Ungueltig(
-            "Zum Zusammenführen braucht es eine Person und mindestens eine andere.".into(),
+            tr!(
+                "Zum Zusammenführen braucht es eine Person und mindestens eine andere.",
+                "Merging needs one person and at least one other."
+            )
+            .into(),
         ));
     }
     // Vater und Sohn sind zwei Personen; erst die Verknüpfung lösen
@@ -217,7 +221,11 @@ pub(crate) fn personen_zusammenfuehren_in(
     )?;
     if verknuepft > 0 {
         return Err(Fehler::Ungueltig(
-            "Vater und Sohn lassen sich nicht zusammenführen.".into(),
+            tr!(
+                "Vater und Sohn lassen sich nicht zusammenführen.",
+                "Father and son cannot be merged."
+            )
+            .into(),
         ));
     }
     for o in andere {
@@ -414,7 +422,11 @@ impl Projekt {
     pub fn als_verschieden(&mut self, personen: &[i64]) -> Result<()> {
         if personen.len() < 2 {
             return Err(Fehler::Ungueltig(
-                "Es braucht mindestens zwei Personen.".into(),
+                tr!(
+                    "Es braucht mindestens zwei Personen.",
+                    "At least two persons are needed."
+                )
+                .into(),
             ));
         }
         self.transaktion(|s| {

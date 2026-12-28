@@ -1,12 +1,19 @@
 //! Hausgeschichte: Desktop-App für Haus- und Ortsforschung (iced).
 
+#[macro_use]
+extern crate sprache;
+
 pub mod aktualisierung;
+pub use gestalt::stil;
+pub use kern::anzeige;
 pub mod app;
 pub mod datei;
+pub mod einstellungsfenster;
 pub mod erfassen;
 pub mod familien;
 pub mod freigabe;
 pub mod haeuser;
+pub mod hilfe;
 pub mod karte;
 pub mod ki;
 pub mod lesepult;
@@ -22,9 +29,9 @@ pub mod quellen;
 pub mod regeln;
 pub mod shell;
 pub mod start;
-pub mod stil;
 pub mod tabelle;
 pub mod task;
+pub mod titel;
 pub mod ui;
 pub mod zaehlungen;
 pub mod zuletzt;

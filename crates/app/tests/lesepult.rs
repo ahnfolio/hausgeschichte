@@ -4,7 +4,7 @@ mod gemeinsam;
 
 use std::path::{Path, PathBuf};
 
-use gemeinsam::haselbronn;
+use gemeinsam::{brandkataster, haselbronn};
 use hausgeschichte_app::app::{App, ErfFeld, Message, ProjektTab, PruefArt, Tab, Workspace};
 use hausgeschichte_app::lesepult::{self, Dateizustand, Nachricht};
 use iced_test::simulator;
@@ -62,10 +62,11 @@ fn inhalt(ziel: &str) -> Value {
 
 /// Legt die Übergabe neben die Projektdatei, wie es das Lesepult tut.
 fn schreiben(projekt: &Path, nummer: i64, inhalt: &Value) -> PathBuf {
+    let format = if inhalt.get("arten").is_some() { 2 } else { 1 };
     let stamm = projekt.file_stem().unwrap().to_string_lossy();
     let pfad = projekt.with_file_name(format!("{stamm}.{}.aufbereitung.json", &H[..8]));
     let text = json!({
-        "format": "lesepult-aufbereitung/1", "nummer": nummer, "erzeugt": "2027-01-10T14:05:00",
+        "format": format!("lesepult-aufbereitung/{format}"), "nummer": nummer, "erzeugt": "2027-01-10T14:05:00",
         "pruefsumme": pruefsumme(inhalt), "inhalt": inhalt,
     });
     // andere Länge, damit auch zwei Fassungen derselben Sekunde auffallen
@@ -262,6 +263,36 @@ fn unvollstaendige_datei_wird_spaeter_gemeldet() {
     takt(&mut app);
     assert_eq!(meldung(&app), "", "nur einmal");
     std::fs::write(&datei, &ganz).unwrap();
+    takt(&mut app);
+    assert_eq!(seite(&app).as_deref(), Some("SAM_9002, Z. 4–5"));
+}
+
+/// Schreibt das Lesepult ein neueres Format, sagt die Hausgeschichte warum nichts kommt: einmal
+/// als Meldung, und auf der Seite „Aus Lesepult“, solange es so ist.
+#[test]
+fn unbekanntes_format_bleibt_sichtbar() {
+    let (_dir, mut app, i) = eingelesen();
+    let vorher = seite(&app);
+    let neueres = |app: &App, nummer: i64| {
+        let datei = schreiben(&tab(app).pfad, nummer, &i);
+        let text = std::fs::read_to_string(&datei).unwrap();
+        std::fs::write(&datei, text.replace("aufbereitung/1", "aufbereitung/3")).unwrap();
+    };
+    neueres(&app, 2);
+    takt(&mut app);
+    assert!(meldung(&app).contains("ein Format"), "{}", meldung(&app));
+    let _ = app.update(Message::MeldungSchliessen);
+    neueres(&app, 3);
+    takt(&mut app);
+    assert_eq!(meldung(&app), "", "nicht bei jeder neuen Übergabe wieder");
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+    let _ = app.update(Message::PruefArtWaehlen(PruefArt::Lesepult));
+    simulator(app.view()).find("Nicht eingelesen").unwrap();
+    assert_eq!(seite(&app), vorher, "Eingelesenes bleibt");
+    // wieder lesbar: geht von selbst weiter
+    let mut i = i.clone();
+    i["eintraege"][0]["seite"] = json!("SAM_9002");
+    schreiben(&tab(&app).pfad, 4, &i);
     takt(&mut app);
     assert_eq!(seite(&app).as_deref(), Some("SAM_9002, Z. 4–5"));
 }
@@ -508,4 +539,104 @@ fn quelle_ausleihen_und_geklaert_zuruecknehmen() {
     assert_eq!(tab(&app).lesepult.offen(), 0);
     let _ = app.update(Message::Rueckgaengig);
     assert_eq!(geklaert(&app), 0);
+}
+
+/// Taufe und Brandkataster aus dem Lesepult zu Haus 102.
+fn mit_brandkataster() -> (tempfile::TempDir, App, Value) {
+    let (dir, mut app) = haselbronn();
+    let i = brandkataster(&ziel(&app));
+    schreiben(&tab(&app).pfad.clone(), 1, &i);
+    takt(&mut app);
+    let summe = tab(&app).lesepult.angebote[0].uebergabe.pruefsumme.clone();
+    klick(&mut app, Nachricht::Ansehen(summe));
+    klick(&mut app, Nachricht::Einlesen);
+    assert!(
+        meldung(&app).contains("2 neue Einträge"),
+        "{}",
+        meldung(&app)
+    );
+    (dir, app, i)
+}
+
+#[test]
+fn brandkataster_steht_in_besitzerfolge_und_wertgeschichte() {
+    let (_dir, mut app, mut i) = mit_brandkataster();
+    let _ = app.update(Message::HausOeffnen("102".into()));
+    let h = tab(&app).haus.clone().unwrap();
+    let folge: Vec<String> = h.besitzerfolge().into_iter().map(|b| b.name).collect();
+    assert!(folge.contains(&"Adam Probe".to_string()), "{folge:?}");
+    assert!(!folge.contains(&"Eva Muster".to_string()));
+    let adam = h
+        .quellen
+        .iter()
+        .flat_map(|q| &q.fundstellen)
+        .flat_map(|f| &f.nennungen)
+        .find(|n| n.name() == "Adam Probe")
+        .unwrap()
+        .ereignis_id;
+    {
+        let mut ui = simulator(app.view());
+        for t in [
+            "Genannt in Kirchenbüchern",
+            "Eva Muster",
+            "Adam Probe",
+            "offen im Lesepult",
+        ] {
+            ui.find(t).unwrap_or_else(|_| panic!("{t}"));
+        }
+        assert!(ui.find("wohnt nicht hier").is_err());
+    }
+    let _ = app.update(Message::NennungWaehlen(adam));
+    {
+        let mut ui = simulator(app.view());
+        for t in ["Dachdeckung, Wohnhaus", "Ziegel", "Klasse"] {
+            ui.find(t).unwrap_or_else(|_| panic!("{t}"));
+        }
+    }
+    // Haus dort nur noch vermutet: steht daneben und sagt warum
+    i["eintraege"][1]["haus"]["vermutet"] = json!(true);
+    schreiben(&tab(&app).pfad.clone(), 2, &i);
+    takt(&mut app);
+    let h = tab(&app).haus.clone().unwrap();
+    assert!(!h.besitzerfolge().iter().any(|b| b.name == "Adam Probe"));
+    let mut ui = simulator(app.view());
+    ui.find("Außerdem im Lesepult genannt").unwrap();
+    ui.find("Zählt bei Besitzern und Werten mit, sobald das Haus im Lesepult bestätigt ist")
+        .unwrap();
+}
+
+#[test]
+fn brandkataster_in_maske_ki_und_rueckgaengig() {
+    use hausgeschichte_app::mcp::{Quellen, antwort};
+    let (dir, mut app, _) = mit_brandkataster();
+    let id = {
+        let p = tab(&app);
+        let h = p.projekt.haus_ansicht("102").unwrap().unwrap();
+        let mut f = h.quellen.iter().flat_map(|q| &q.fundstellen);
+        f.find(|f| f.zaehlt() && f.lesepult.is_some()).unwrap().id
+    };
+    let _ = app.update(Message::FundstelleBearbeiten(id));
+    let quelle = tab(&app).erfassung.as_ref().unwrap().quelle;
+    assert!(tab(&app).quellen.iter().any(|q| Some(q.id) == quelle));
+    {
+        let mut ui = simulator(app.view());
+        ui.find("Weitere Angaben aus dem Lesepult").unwrap();
+        ui.find("Dachdeckung, Wohnhaus: Ziegel").unwrap();
+    }
+    let q = Quellen {
+        zuletzt: Some(dir.path().join("zuletzt.json")),
+        ..Default::default()
+    };
+    let m = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "fundstelle_lesen", "arguments": {"projekt": "haselbronn", "fundstelle": id}}});
+    let r = antwort(&q, m.to_string().as_bytes()).unwrap();
+    let f: Value =
+        serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(f["aus_lesepult"]["zaehlt_bei_besitzern_und_werten"], true);
+    assert_eq!(f["aus_lesepult"]["eigene_angaben"][0]["wert"], "3");
+    assert_eq!(f["gebaeude"][0]["gulden"], 1400);
+    assert!(f["nennungen"][0]["aus_lesepult"]["wohnt_im_haus"].is_null());
+    let _ = app.update(Message::ErfAbbrechen);
+    let _ = app.update(Message::Rueckgaengig);
+    assert_eq!(seite(&app), None);
 }

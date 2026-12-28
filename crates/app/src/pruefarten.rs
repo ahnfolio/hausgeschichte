@@ -6,6 +6,7 @@ use iced::{Alignment, Element, Length};
 use kern::pruefarten::{ART_GENITIV, ART_VERTAUSCHT, ART_ZEILE};
 use kern::{PruefFall, PruefRegel, Pruefgruppe};
 
+use crate::anzeige;
 use crate::app::{App, Message, ProjektTab};
 use crate::stil;
 use crate::ui::{self, halbfett, klein, pfad, symbol, t};
@@ -54,9 +55,9 @@ pub fn update(app: &mut App, m: Message) {
 
 fn fundstellen(n: usize) -> String {
     if n == 1 {
-        "1 Fundstelle".into()
+        tr!("1 Fundstelle", "1 source entry").into()
     } else {
-        format!("{n} Fundstellen")
+        trf!("{n} Fundstellen", "{n} source entries")
     }
 }
 
@@ -68,17 +69,23 @@ fn anwenden(
     detail: Option<&str>,
     regel: PruefRegel,
 ) -> (String, bool) {
-    let was = format!("Prüfgründe: {}", regel.name());
+    let was = trf!("Prüfgründe: {}", "Reasons for review: {}", regel.name());
     match p.aendern(&was, |pr| pr.pruefgrund_erledigen(ids, art, detail, regel)) {
         Ok(n) => {
-            let mut text = format!("{} geprüft ({}).", fundstellen(n), regel.name());
+            let mut text = trf!(
+                "{} geprüft ({}).",
+                "{} reviewed ({}).",
+                fundstellen(n),
+                regel.name()
+            );
             if n < ids.len() {
-                text.push_str(&format!(
+                text.push_str(&trf!(
                     " Bei {} ließ sich die Person nicht finden; sie bleiben offen.",
+                    " In {} the person could not be found; they stay open.",
                     fundstellen(ids.len() - n)
                 ));
             }
-            text.push_str(" Strg+Z nimmt es zurück.");
+            text.push_str(tr!(" Strg+Z nimmt es zurück.", " Ctrl+Z undoes it."));
             (text, false)
         }
         Err(e) => (e, true),
@@ -89,15 +96,27 @@ fn anwenden(
 fn erklaerung(art: &str) -> &'static str {
     match art {
         ART_ZEILE => {
-            "Zeilen der Quelle, die der Import keinem Feld zuordnen konnte. „Regel anwenden“ deutet die Zeile nach der passenden Zuordnungsregel (Prüfen › Regeln), etwa „und“ als gemeinsame Besitzer; „Als Bemerkung übernehmen“ hängt die Zeile an die Bemerkung der Fundstelle; „Deutung bestätigen“ lässt sie nur im Originaltext stehen."
+            tr!(
+                "Zeilen der Quelle, die der Import keinem Feld zuordnen konnte. „Regel anwenden“ deutet die Zeile nach der passenden Zuordnungsregel (Prüfen › Regeln), etwa „und“ als gemeinsame Besitzer; „Als Bemerkung übernehmen“ hängt die Zeile an die Bemerkung der Fundstelle; „Deutung bestätigen“ lässt sie nur im Originaltext stehen.",
+                "Lines of the source that the import could not assign to any field. “Apply rule” interprets the line using the matching assignment rule (Review › Rules), for example “und” as joint owners; “Take over as remark” appends the line to the remark of the source entry; “Confirm interpretation” leaves it in the original text only."
+            )
         }
         ART_GENITIV => {
-            "Ein Nachname auf -s kann ein Genitiv sein („Klaus Reins Haus“ = Klaus Rein). „-s entfernen“ berichtigt den Nachnamen der Person; „Belassen“ lässt ihn, wie er ist (Haas, Kraus, Fuchs …)."
+            tr!(
+                "Ein Nachname auf -s kann ein Genitiv sein („Klaus Reins Haus“ = Klaus Rein). „-s entfernen“ berichtigt den Nachnamen der Person; „Belassen“ lässt ihn, wie er ist (Haas, Kraus, Fuchs …).",
+                "A last name ending in -s can be a German genitive (“Klaus Reins Haus” = the house of Klaus Rein). “Remove -s” corrects the person’s last name; “Leave” keeps it as it is (Haas, Kraus, Fuchs …)."
+            )
         }
         ART_VERTAUSCHT => {
-            "Der Nachname ist ein bekannter Vorname. „Tauschen“ macht den Vornamen zum Nachnamen und umgekehrt, für alle Nennungen der Person; „Belassen“ lässt die Namen, wie sie sind."
+            tr!(
+                "Der Nachname ist ein bekannter Vorname. „Tauschen“ macht den Vornamen zum Nachnamen und umgekehrt, für alle Nennungen der Person; „Belassen“ lässt die Namen, wie sie sind.",
+                "The last name is a known first name. “Swap” turns the first name into the last name and vice versa, for all mentions of the person; “Leave” keeps the names as they are."
+            )
         }
-        _ => "„Deutung bestätigen“ übernimmt, was der Import gelesen hat, und erledigt den Grund.",
+        _ => tr!(
+            "„Deutung bestätigen“ übernimmt, was der Import gelesen hat, und erledigt den Grund.",
+            "“Confirm interpretation” accepts what the import read and settles the reason."
+        ),
     }
 }
 
@@ -135,7 +154,7 @@ fn arten_liste(p: &ProjektTab) -> Element<'_, Message> {
                 button(
                     column![
                         row![
-                            halbfett(g.art.as_str(), 14).width(Length::Fill),
+                            halbfett(anzeige::pruefgrund(&g.art), 14).width(Length::Fill),
                             text(g.anzahl.to_string())
                                 .size(13)
                                 .font(stil::SANS_HALBFETT)
@@ -216,20 +235,24 @@ fn mitte<'a>(p: &'a ProjektTab, g: &'a Pruefgruppe) -> Element<'a, Message> {
             p,
             g,
             None,
-            "Alle Fälle dieser Art".into(),
+            tr!("Alle Fälle dieser Art", "All cases of this kind").into(),
             g.anzahl,
-            format!("{} Untergruppen", g.untergruppen.len()),
+            trf!("{} Untergruppen", "{} subgroups", g.untergruppen.len()),
         ));
     }
     for u in &g.untergruppen {
         let titel = match (&u.detail, mehrere) {
             (Some(d), _) => d.clone(),
-            (None, true) => "ohne Einzelheit".into(),
-            (None, false) => "Alle Fälle dieser Art".into(),
+            (None, true) => tr!("ohne Einzelheit", "no detail").into(),
+            (None, false) => tr!("Alle Fälle dieser Art", "All cases of this kind").into(),
         };
-        let mut unterzeile = format!("z. B. {}", u.beispiele.join(" · "));
+        let mut unterzeile = trf!("z. B. {}", "e.g. {}", u.beispiele.join(" · "));
         if let Some(b) = u.regel {
-            unterzeile = format!("Zuordnungsregel: {} · {unterzeile}", b.name());
+            unterzeile = trf!(
+                "Zuordnungsregel: {} · {unterzeile}",
+                "Assignment rule: {} · {unterzeile}",
+                b.name()
+            );
         }
         karten = karten.push(untergruppe(
             p,
@@ -242,18 +265,26 @@ fn mitte<'a>(p: &'a ProjektTab, g: &'a Pruefgruppe) -> Element<'a, Message> {
     }
     column![
         column![
-            klein(format!(
+            klein(trf!(
                 "{} · {} Untergruppe{}",
+                "{} · {} subgroup{}",
                 fundstellen(g.anzahl),
                 g.untergruppen.len(),
-                if g.untergruppen.len() == 1 { "" } else { "n" }
+                if g.untergruppen.len() == 1 {
+                    ""
+                } else {
+                    tr!("n", "s")
+                }
             )),
-            halbfett(g.art.as_str(), 22),
+            halbfett(anzeige::pruefgrund(&g.art), 22),
             text(erklaerung(&g.art))
                 .size(13)
                 .font(stil::SANS)
                 .style(stil::text2),
-            klein("Jede Entscheidung steht danach in den Notizen der Fundstelle."),
+            klein(tr!(
+                "Jede Entscheidung steht danach in den Notizen der Fundstelle.",
+                "Every decision is then recorded in the notes of the source entry."
+            )),
         ]
         .spacing(4)
         .padding([20, 24]),
@@ -270,11 +301,11 @@ fn fall<'a>(g: &Pruefgruppe, f: &'a PruefFall) -> Element<'a, Message> {
         .spacing(8)
         .align_y(Alignment::Center);
     if let Some(h) = &f.haus {
-        kopf = kopf.push(klein(format!("Haus {h}")));
+        kopf = kopf.push(klein(trf!("Haus {h}", "House {h}")));
     }
     let mut inhalt = column![
         kopf,
-        text(f.grund.as_str())
+        text(anzeige::pruefgrund(&f.grund))
             .size(13)
             .font(stil::SANS)
             .style(stil::bernstein),
@@ -302,7 +333,9 @@ fn fall<'a>(g: &Pruefgruppe, f: &'a PruefFall) -> Element<'a, Message> {
         button(
             row![
                 symbol(pfad::STIFT, 13.0, stil::TINTE),
-                text("Fundstelle berichtigen …").size(13).font(stil::SANS)
+                text(tr!("Fundstelle berichtigen …", "Correct source entry …"))
+                    .size(13)
+                    .font(stil::SANS)
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -314,8 +347,8 @@ fn fall<'a>(g: &Pruefgruppe, f: &'a PruefFall) -> Element<'a, Message> {
     if f.weitere > 0 {
         fuss = fuss.push(Space::new().width(Length::Fill));
         fuss = fuss.push(klein(match f.weitere {
-            1 => "1 weiterer Prüfgrund".to_string(),
-            n => format!("{n} weitere Prüfgründe"),
+            1 => tr!("1 weiterer Prüfgrund", "1 more reason for review").to_string(),
+            n => trf!("{n} weitere Prüfgründe", "{n} more reasons for review"),
         }));
     }
     column![inhalt, fuss.wrap().vertical_spacing(6)]
@@ -326,8 +359,8 @@ fn fall<'a>(g: &Pruefgruppe, f: &'a PruefFall) -> Element<'a, Message> {
 
 fn faelle<'a>(p: &'a ProjektTab, g: &'a Pruefgruppe) -> Element<'a, Message> {
     let titel = match p.arten_detail.as_deref() {
-        Some(d) => format!("„{d}“"),
-        None => "Alle Fälle dieser Art".into(),
+        Some(d) => trf!("„{d}“", "“{d}”"),
+        None => tr!("Alle Fälle dieser Art", "All cases of this kind").into(),
     };
     let mut liste = column![];
     for f in &p.arten_faelle {
@@ -335,7 +368,7 @@ fn faelle<'a>(p: &'a ProjektTab, g: &'a Pruefgruppe) -> Element<'a, Message> {
     }
     container(column![
         column![
-            klein("Fälle"),
+            klein(tr!("Fälle", "Cases")),
             row![
                 halbfett(titel, 17).width(Length::Fill),
                 klein(fundstellen(p.arten_faelle.len())),
@@ -365,8 +398,14 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
             ui::trenner(10000.0),
             container(
                 column![
-                    halbfett("Keine offenen Prüfgründe", 22),
-                    t("Alle Fundstellen dieser Auswahl sind geprüft.")
+                    halbfett(
+                        tr!("Keine offenen Prüfgründe", "No open reasons for review"),
+                        22
+                    ),
+                    t(tr!(
+                        "Alle Fundstellen dieser Auswahl sind geprüft.",
+                        "All source entries in this selection have been reviewed."
+                    ))
                 ]
                 .spacing(6)
             )

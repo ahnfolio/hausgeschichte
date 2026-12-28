@@ -324,7 +324,7 @@ fn zuordnen(plan: &svg::SvgPlan) -> Zuordnung<'_> {
                 }
             }
             (Some(nr), None) => {
-                unklar.push(format!("{nr} (in keiner Fläche)"));
+                unklar.push(trf!("{nr} (in keiner Fläche)", "{nr} (not in any area)"));
                 frei.push(t);
             }
             (None, Some(i)) => {
@@ -418,18 +418,33 @@ fn bild_lesen(bild: &[u8]) -> Result<(&'static str, u32, u32)> {
     use image::metadata::Orientation::{Rotate90, Rotate90FlipH, Rotate270, Rotate270FlipH};
     if bild.len() > BILD_MAX_BYTES {
         return Err(Fehler::Ungueltig(
-            "Das Bild ist größer als 30 MB. Bitte vorher verkleinern.".into(),
+            tr!(
+                "Das Bild ist größer als 30 MB. Bitte vorher verkleinern.",
+                "The image is larger than 30 MB. Please reduce it first."
+            )
+            .into(),
         ));
     }
-    let unlesbar =
-        |_| Fehler::Ungueltig("Das ist kein lesbares Bild. Möglich sind PNG und JPG.".into());
+    let unlesbar = |_| {
+        Fehler::Ungueltig(
+            tr!(
+                "Das ist kein lesbares Bild. Möglich sind PNG und JPG.",
+                "This is not a readable image. PNG and JPG are possible."
+            )
+            .into(),
+        )
+    };
     let bildformat = image::guess_format(bild).map_err(unlesbar)?;
     let format = match bildformat {
         image::ImageFormat::Png => "png",
         image::ImageFormat::Jpeg => "jpeg",
         _ => {
             return Err(Fehler::Ungueltig(
-                "Dieses Bildformat kennt die App nicht. Möglich sind PNG und JPG.".into(),
+                tr!(
+                    "Dieses Bildformat kennt die App nicht. Möglich sind PNG und JPG.",
+                    "The app does not know this image format. PNG and JPG are possible."
+                )
+                .into(),
             ));
         }
     };
@@ -438,8 +453,9 @@ fn bild_lesen(bild: &[u8]) -> Result<(&'static str, u32, u32)> {
         .map_err(unlesbar)?;
     let (b, h) = decoder.dimensions();
     if u64::from(b) * u64::from(h) > BILD_MAX_PIXEL {
-        return Err(Fehler::Ungueltig(format!(
-            "Das Bild hat {b} × {h} Pixel, möglich sind höchstens 80 Millionen. Bitte vorher verkleinern."
+        return Err(Fehler::Ungueltig(trf!(
+            "Das Bild hat {b} × {h} Pixel, möglich sind höchstens 80 Millionen. Bitte vorher verkleinern.",
+            "The image has {b} × {h} pixels, at most 80 million are possible. Please reduce it first."
         )));
     }
     Ok(match decoder.orientation().map_err(unlesbar)? {
@@ -459,7 +475,11 @@ fn plan_anlegen(
     let name = plan.name.trim();
     if name.is_empty() {
         return Err(Fehler::Ungueltig(
-            "Bitte dem Plan einen Namen geben.".into(),
+            tr!(
+                "Bitte dem Plan einen Namen geben.",
+                "Please give the plan a name."
+            )
+            .into(),
         ));
     }
     let herkunft = plan
@@ -476,7 +496,11 @@ fn plan_anlegen(
         .optional()?;
     if da.is_none() {
         return Err(Fehler::Ungueltig(
-            "Die gewählte Zählung gibt es nicht.".into(),
+            tr!(
+                "Die gewählte Zählung gibt es nicht.",
+                "The chosen numbering does not exist."
+            )
+            .into(),
         ));
     }
     s.tx.execute(
@@ -529,7 +553,7 @@ impl Projekt {
         let gelesen = svg::lesen(svg_text)?;
         if gelesen.formen.is_empty() {
             return Err(Fehler::Ungueltig(
-                "In der SVG gibt es keine gefüllten Flächen, also nichts, dem eine Hausnummer gehören könnte.".into(),
+                tr!("In der SVG gibt es keine gefüllten Flächen, also nichts, dem eine Hausnummer gehören könnte.", "There are no filled areas in the SVG, so nothing a house number could belong to.").into(),
             ));
         }
         let z = zuordnen(&gelesen);
@@ -586,7 +610,12 @@ impl Projekt {
                 |r| r.get(0),
             )
             .optional()?
-            .ok_or_else(|| Fehler::Ungueltig(format!("Einen Plan {plan_id} gibt es nicht.")))?;
+            .ok_or_else(|| {
+                Fehler::Ungueltig(trf!(
+                    "Einen Plan {plan_id} gibt es nicht.",
+                    "There is no plan {plan_id}."
+                ))
+            })?;
         let mut stmt = self.conn.prepare(
             "SELECT f.beschriftung, h.hausnummer FROM plan_flaechen f \
              LEFT JOIN houses h ON h.id = f.haus_id WHERE f.plan_id = ?1",
@@ -743,10 +772,18 @@ impl Projekt {
                 })
                 .optional()?;
             match z {
-                None => return Err(Fehler::Ungueltig("Dieses Haus gibt es nicht.".into())),
+                None => {
+                    return Err(Fehler::Ungueltig(
+                        tr!("Dieses Haus gibt es nicht.", "This house does not exist.").into(),
+                    ));
+                }
                 Some(z) if z != zaehlung => {
                     return Err(Fehler::Ungueltig(
-                        "Das Haus gehört zu einer anderen Zählung als der Plan.".into(),
+                        tr!(
+                            "Das Haus gehört zu einer anderen Zählung als der Plan.",
+                            "The house belongs to a different numbering than the plan."
+                        )
+                        .into(),
                     ));
                 }
                 Some(_) => {}
@@ -771,14 +808,24 @@ impl Projekt {
     /// Gebäude kommt die Nummer zu dessen Fläche dazu (eine freie Fläche wird verknüpft), sonst
     /// entsteht ein Punkt. Gibt die Kennung der Fläche zurück.
     pub fn haus_setzen(&mut self, plan: i64, nummer: &str, x: f64, y: f64) -> Result<i64> {
-        let a = self
-            .plan_ansicht(plan)?
-            .ok_or_else(|| Fehler::Ungueltig("Diesen Plan gibt es nicht mehr.".into()))?;
+        let a = self.plan_ansicht(plan)?.ok_or_else(|| {
+            Fehler::Ungueltig(
+                tr!(
+                    "Diesen Plan gibt es nicht mehr.",
+                    "This plan no longer exists."
+                )
+                .into(),
+            )
+        })?;
         let (nr, haus) = self.haus_der_nummer(a.plan.zaehlung_id, nummer)?;
         let [rx, ry, rb, rh] = a.rahmen;
         if !((rx..=rx + rb).contains(&x) && (ry..=ry + rh).contains(&y)) {
             return Err(Fehler::Ungueltig(
-                "Die Stelle liegt neben dem Plan. Bitte in den Plan klicken.".into(),
+                tr!(
+                    "Die Stelle liegt neben dem Plan. Bitte in den Plan klicken.",
+                    "That spot is outside the plan. Please click inside the plan."
+                )
+                .into(),
             ));
         }
         let ziel = a.flaeche_bei(x, y).filter(|f| {
@@ -803,8 +850,9 @@ impl Projekt {
             .iter()
             .any(|g| g.pfad == f.pfad && g.kennung == f.kennung && g.haus_id == Some(haus))
         {
-            return Err(Fehler::Ungueltig(format!(
-                "Haus {nr} steht schon auf dieser Fläche."
+            return Err(Fehler::Ungueltig(trf!(
+                "Haus {nr} steht schon auf dieser Fläche.",
+                "House {nr} is already on this area."
             )));
         }
         if f.haus_id.is_none() {
@@ -833,14 +881,24 @@ impl Projekt {
                 |r| r.get(0),
             )
             .optional()?
-            .ok_or_else(|| Fehler::Ungueltig("Diese Fläche gibt es nicht.".into()))?;
+            .ok_or_else(|| {
+                Fehler::Ungueltig(
+                    tr!("Diese Fläche gibt es nicht.", "This area does not exist.").into(),
+                )
+            })?;
         let a = self.plan_ansicht(plan)?;
         let Some(f) = a.as_ref().and_then(|a| a.flaeche(flaeche)) else {
-            return Err(Fehler::Ungueltig("Diese Fläche gibt es nicht.".into()));
+            return Err(Fehler::Ungueltig(
+                tr!("Diese Fläche gibt es nicht.", "This area does not exist.").into(),
+            ));
         };
         if !f.von_hand() {
             return Err(Fehler::Ungueltig(
-                "Diese Nummer kommt aus dem Plan und wurde nicht von Hand gesetzt.".into(),
+                tr!(
+                    "Diese Nummer kommt aus dem Plan und wurde nicht von Hand gesetzt.",
+                    "This number comes from the plan and was not placed by hand."
+                )
+                .into(),
             ));
         }
         // eine dazugesetzte Nummer hat keine eigene Beschriftung im Plan, aber Geschwister
@@ -860,7 +918,11 @@ impl Projekt {
     /// Hausnummer in Normalform und das Haus dazu in dieser Zählung.
     fn haus_der_nummer(&self, zaehlung: i64, nummer: &str) -> Result<(String, i64)> {
         let nr = normalisieren(nummer).ok_or_else(|| {
-            Fehler::Ungueltig(format!("„{}“ ist keine Hausnummer.", nummer.trim()))
+            Fehler::Ungueltig(trf!(
+                "„{}“ ist keine Hausnummer.",
+                "“{}” is not a house number.",
+                nummer.trim()
+            ))
         })?;
         if let Some(haus) = self.haus_id(zaehlung, &nr)? {
             return Ok((nr, haus));
@@ -870,8 +932,9 @@ impl Projekt {
             [zaehlung],
             |r| r.get(0),
         )?;
-        Err(Fehler::Ungueltig(format!(
-            "Ein Haus Nr. {nr} gibt es in „{name}“ nicht."
+        Err(Fehler::Ungueltig(trf!(
+            "Ein Haus Nr. {nr} gibt es in „{name}“ nicht.",
+            "There is no house no. {nr} in “{name}”."
         )))
     }
 
@@ -884,7 +947,11 @@ impl Projekt {
                 |r| r.get(0),
             )
             .optional()?
-            .ok_or_else(|| Fehler::Ungueltig("Diese Fläche gibt es nicht.".into()))
+            .ok_or_else(|| {
+                Fehler::Ungueltig(
+                    tr!("Diese Fläche gibt es nicht.", "This area does not exist.").into(),
+                )
+            })
     }
 
     /// Flächen eines Hauses in allen Plänen: (Plan, Fläche).

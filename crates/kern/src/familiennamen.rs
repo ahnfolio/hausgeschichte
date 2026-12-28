@@ -86,7 +86,11 @@ impl Projekt {
         let neu = neu.trim();
         if neu.is_empty() {
             return Err(Fehler::Ungueltig(
-                "Der Nachname darf nicht leer sein.".into(),
+                tr!(
+                    "Der Nachname darf nicht leer sein.",
+                    "The last name must not be empty."
+                )
+                .into(),
             ));
         }
         self.transaktion(|s| {

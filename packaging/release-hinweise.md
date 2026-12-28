@@ -37,7 +37,7 @@ Passiert dabei nichts, fehlen meist zwei Bausteine des Systems. Unter Ubuntu, De
 
 ### Neue Fassung
 
-Hausgeschichte meldet sich selbst: Gibt es eine neue Fassung, erscheint oben rechts **Neue Fassung**. Ein Klick darauf und auf **Jetzt aktualisieren** genügt. Ungefragt wird nichts eingebaut. Nachgesehen wird beim Start, höchstens einmal am Tag, bei GitHub; dabei wird nichts über dich oder deine Projekte verschickt. Abschalten: **Hilfe › Beim Start nachsehen** (Mac: **Hilfe › Beim Start nach neuer Fassung suchen**).
+Hausgeschichte meldet sich selbst: Gibt es eine neue Fassung, erscheint oben rechts **Neue Fassung**. Ein Klick darauf und auf **Jetzt aktualisieren** genügt. Ungefragt wird nichts eingebaut. Nachgesehen wird beim Start, höchstens einmal am Tag, bei GitHub; dabei wird nichts über dich oder deine Projekte verschickt. Abschalten: **Datei › Einstellungen … › Nach neuen Fassungen suchen** (Mac: **Hausgeschichte › Einstellungen …**).
 
 Von Hand geht es auch: Hausgeschichte schließen und die neue Datei genauso öffnen; sie ersetzt die alte Fassung (auf dem Mac beim Ziehen **Ersetzen** wählen).
 

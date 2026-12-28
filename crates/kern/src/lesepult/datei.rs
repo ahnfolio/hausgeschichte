@@ -7,7 +7,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const FORMAT: &str = "lesepult-aufbereitung/1";
+/// Format 2 kommt, sobald ein Eintrag eine eigene Eintragsart benutzt; es enthält alles aus 1.
+const FORMATE: [&str; 2] = ["lesepult-aufbereitung/1", "lesepult-aufbereitung/2"];
 const ENDUNG: &str = ".aufbereitung.json";
 
 /// Warum sich eine Übergabedatei nicht lesen ließ.
@@ -15,14 +16,12 @@ const ENDUNG: &str = ".aufbereitung.json";
 pub enum Lesefehler {
     /// Abgeschnitten oder Prüfsumme falsch: Eine Datei aus der Cloud kann kurz unvollständig
     /// sein, später noch einmal versuchen.
-    #[error("Die Übergabedatei {0} ist unvollständig oder beschädigt.")]
+    #[error("{}", trf!("Die Übergabedatei {0} ist unvollständig oder beschädigt.", "The handover file {0} is incomplete or damaged.", .0))]
     Unvollstaendig(String),
-    #[error(
-        "Die Übergabedatei {0} hat ein Format, das dieses Programm nicht kennt ({1}). Bitte \
-         Hausgeschichte aktualisieren."
-    )]
+    #[error("{}", trf!("Die Übergabedatei {0} hat ein Format, das dieses Programm nicht kennt ({1}). Bitte \
+         Hausgeschichte aktualisieren.", "The handover file {0} has a format that this program does not know ({1}). Please update Hausgeschichte.", .0, .1))]
     Format(String, String),
-    #[error("Die Übergabedatei {0} lässt sich nicht lesen: {1}")]
+    #[error("{}", trf!("Die Übergabedatei {0} lässt sich nicht lesen: {1}", "The handover file {0} cannot be read: {1}", .0, .1))]
     Datei(String, String),
 }
 
@@ -59,6 +58,51 @@ pub(super) struct Inhalt {
     pub ehepaare: Vec<(String, String)>,
     pub menschen: Vec<Mensch>,
     pub verschieden: Vec<(String, String)>,
+    #[serde(default)]
+    pub arten: Vec<Art>,
+}
+
+/// Eine Eintragsart, wie sie im Lesepult-Projekt heißt (ab Format 2).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub(super) struct Art {
+    pub art: String,
+    pub name: String,
+    pub felder: Vec<ArtFeld>,
+    pub listen: Vec<ArtListe>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub(super) struct ArtListe {
+    pub liste: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub(super) struct ArtFeld {
+    pub feld: String,
+    pub name: String,
+    /// `eintrag`, `person` oder der Schlüssel einer Liste.
+    pub wo: String,
+    pub bedeutet: Option<String>,
+}
+
+/// Eine eigene Angabe. `wert` fehlt bei ungelesener Kurzschrift.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub(super) struct Wert {
+    pub feld: String,
+    pub wert: Option<String>,
+    /// Bei der Form Datum: `JJJJ[-MM[-TT]]`, wenn es sicher zu lesen ist.
+    #[serde(default)]
+    pub datum: Option<String>,
+}
+
+/// Eine Zeile einer Liste, etwa ein Gebäude.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub(super) struct Listenzeile {
+    pub liste: String,
+    pub kennung: String,
+    pub werte: Vec<Wert>,
+    pub pruefen: Vec<Pruefen>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -93,6 +137,10 @@ pub(super) struct Eintrag {
     pub pruefen: Vec<Pruefen>,
     pub ungeklaert: Vec<String>,
     pub personen: Vec<Nennung>,
+    #[serde(default)]
+    pub werte: Vec<Wert>,
+    #[serde(default)]
+    pub listen: Vec<Listenzeile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -126,6 +174,20 @@ pub(super) struct Nennung {
     pub erschlossen: Vec<String>,
     pub namenshilfe: bool,
     pub pruefen: Vec<Pruefen>,
+    /// So heißt die Rolle im Projekt; `rolle` ist ab Format 2 ihr Schlüssel.
+    #[serde(default)]
+    pub rolle_name: Option<String>,
+    /// `gemeinsam` mit der Person davor oder `danach`.
+    #[serde(default)]
+    pub folge: Option<String>,
+    #[serde(default)]
+    pub werte: Vec<Wert>,
+}
+
+impl Nennung {
+    pub fn ist_besitzer(&self) -> bool {
+        self.rolle_art == "besitzer"
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -207,9 +269,9 @@ pub(super) fn lesen_aus(text: &[u8], name: String) -> Result<Uebergabe, Lesefehl
     };
     // erst das Format: In einem neueren kann auch die Prüfsumme anders sein
     match roh["format"].as_str() {
-        Some(FORMAT) => {}
+        Some(f) if FORMATE.contains(&f) => {}
         f => {
-            let f = f.unwrap_or("ohne Angabe").to_string();
+            let f = f.unwrap_or(tr!("ohne Angabe", "not given")).to_string();
             return Err(Lesefehler::Format(name, f));
         }
     }

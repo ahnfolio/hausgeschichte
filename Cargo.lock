@@ -1483,6 +1483,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gestalt"
+version = "0.1.0"
+dependencies = [
+ "iced",
+ "iced_test",
+ "sprache",
+ "tempfile",
+]
+
+[[package]]
 name = "gethostname"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1716,6 +1726,7 @@ name = "hausgeschichte-app"
 version = "0.6.0"
 dependencies = [
  "dirs",
+ "gestalt",
  "iced",
  "iced_runtime",
  "iced_test",
@@ -1729,6 +1740,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sprache",
+ "sys-locale",
  "tempfile",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
@@ -2032,6 +2045,7 @@ dependencies = [
  "regex",
  "rusqlite",
  "serde_json",
+ "sprache",
  "tempfile",
  "thiserror 2.0.21",
  "zip",
@@ -2044,6 +2058,7 @@ dependencies = [
  "calamine",
  "import-brandkataster",
  "kern",
+ "sprache",
  "tempfile",
 ]
 
@@ -2188,6 +2203,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sprache",
  "svgtypes",
  "tempfile",
  "thiserror 2.0.21",
@@ -4144,6 +4160,10 @@ checksum = "eda41003dc44290527a59b13432d4a0379379fa074b70174882adfbdfd917844"
 dependencies = [
  "bitflags 2.13.2",
 ]
+
+[[package]]
+name = "sprache"
+version = "0.1.0"
 
 [[package]]
 name = "sqlite-wasm-rs"

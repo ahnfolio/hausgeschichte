@@ -11,6 +11,7 @@ use super::abgleich::{
 use super::ausleihe::ist_ausleihe;
 use super::datei::Uebergabe;
 use super::fragen::{eintrag_loeschen, eltern_loesen};
+use super::zeilen::{self, FELDER_ZEILE};
 use crate::durchgang::{aenderungszaehler, lesbar_ab_setzen};
 use crate::erfassen::aufraeumen;
 use crate::projekt::sicherung_anlegen;
@@ -190,6 +191,7 @@ impl Projekt {
                         || e.personen
                             .iter()
                             .any(|n| n.pruefen.iter().any(|p| p.feld != "person"))
+                        || e.listen.iter().any(|z| !z.pruefen.is_empty())
                 })
                 .count(),
             baende: i
@@ -312,11 +314,22 @@ impl Projekt {
                     }
                 };
             }
+            for z in &e.zeilen {
+                anders |= match z.gebaeude {
+                    None => true,
+                    Some(id) => {
+                        let h = zeilen::hier(&self.conn, id, &z.stand)?;
+                        FELDER_ZEILE.iter().any(|x| h.get(*x) != z.stand.get(*x))
+                    }
+                };
+            }
             // von Hand ergänzte Nennungen, Gebäude oder Wortlaut
             anders |= self.conn.query_row(
                 "SELECT (SELECT count(*) FROM event_citations WHERE citation_id = ?1) > \
                  (SELECT count(event_id) FROM lesepult_nennungen WHERE eintrag = ?2) \
-                 OR EXISTS (SELECT 1 FROM buildings WHERE citation_id = ?1) \
+                 OR EXISTS (SELECT 1 FROM buildings WHERE citation_id = ?1 \
+                  AND id NOT IN (SELECT building_id FROM lesepult_zeilen \
+                                 WHERE building_id IS NOT NULL)) \
                  OR EXISTS (SELECT 1 FROM citations WHERE id = ?1 AND originaltext IS NOT NULL)",
                 params![f, e.kennung],
                 |r| r.get::<_, bool>(0),

@@ -4,13 +4,14 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
 use super::abgleich::{
-    Felder, GELOESCHT, als_text, aus_text, datum_lesbar, eintrag_feld_schreiben,
+    Felder, GELOESCHT, als_text, aus_text, datum_anzeige, eintrag_feld_schreiben,
     haeuser_der_nennungen, nennung_feld_schreiben,
 };
+use super::zeilen;
 use crate::durchgang::lesbar_ab_setzen;
 use crate::erfassen::{aufraeumen, loeschen_in};
 use crate::personen::personen_zusammenfuehren_in;
-use crate::{Fehler, Projekt, Result, Schreiber};
+use crate::{Fehler, Folge, Projekt, Result, Schreiber};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FrageArt {
@@ -18,21 +19,25 @@ pub enum FrageArt {
     Feld,
     EintragEntfallen,
     NennungEntfallen,
+    GebaeudeEntfallen,
     /// Hier gelöscht, im Lesepult inzwischen geändert.
     EintragGeloescht,
     NennungGeloescht,
+    GebaeudeGeloescht,
     Zaehlung,
     Band,
     /// Die zugeordnete Person ist nicht mehr eindeutig.
     Person,
 }
 
-const ARTEN: [(FrageArt, &str); 8] = [
+const ARTEN: [(FrageArt, &str); 10] = [
     (FrageArt::Feld, "feld"),
     (FrageArt::EintragEntfallen, "eintrag_entfallen"),
     (FrageArt::NennungEntfallen, "nennung_entfallen"),
     (FrageArt::EintragGeloescht, "eintrag_geloescht"),
     (FrageArt::NennungGeloescht, "nennung_geloescht"),
+    (FrageArt::GebaeudeEntfallen, "gebaeude_entfallen"),
+    (FrageArt::GebaeudeGeloescht, "gebaeude_geloescht"),
     (FrageArt::Zaehlung, "zaehlung"),
     (FrageArt::Band, "band"),
     (FrageArt::Person, "person"),
@@ -112,24 +117,37 @@ fn text<'a>(v: &'a Value, feld: &str) -> &'a str {
     v[feld].as_str().unwrap_or_default()
 }
 
-/// Fundstelle zu einem Eintrag oder einer Nennung.
+/// Fundstelle zu einem Eintrag, einer Nennung oder einem Gebäude.
 fn fundstelle_zu(conn: &Connection, kennung: &str) -> Result<Option<(i64, String)>> {
     Ok(conn
         .query_row(
             "SELECT c.id, coalesce(s.signatur, s.titel) || ', ' || c.angabe FROM lesepult_eintraege l \
              JOIN citations c ON c.id = l.citation_id JOIN sources s ON s.id = c.source_id \
              WHERE l.kennung = ?1 \
-             OR l.kennung = (SELECT eintrag FROM lesepult_nennungen WHERE kennung = ?1)",
+             OR l.kennung = (SELECT eintrag FROM lesepult_nennungen WHERE kennung = ?1) \
+             OR l.kennung = (SELECT eintrag FROM lesepult_zeilen WHERE kennung = ?1)",
             [kennung],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?)
 }
 
+/// „Scheuer, 50 fl.“
+fn gebaeude_lesbar(v: &Value) -> String {
+    let name = match text(v, "gebaeude") {
+        "" => tr!("Gebäude ohne Namen", "Building without a name"),
+        n => n,
+    };
+    match text(v, "wert") {
+        "" => name.into(),
+        w => format!("{name}, {w}"),
+    }
+}
+
 /// Ein Wert, wie ihn Menschen lesen.
 fn wert_lesbar(conn: &Connection, feld: &str, wert: &Value) -> Result<String> {
     let Some(w) = wert.as_str() else {
-        return Ok("keine Angabe".into());
+        return Ok(tr!("keine Angabe", "not given").into());
     };
     Ok(match feld {
         "haus" => {
@@ -140,8 +158,8 @@ fn wert_lesbar(conn: &Connection, feld: &str, wert: &Value) -> Result<String> {
                 })
                 .optional()?;
             match name {
-                Some(n) => format!("Haus {nr} ({n})"),
-                None => format!("Haus {nr}"),
+                Some(n) => trf!("Haus {nr} ({n})", "House {nr} ({n})"),
+                None => trf!("Haus {nr}", "House {nr}"),
             }
         }
         "quelle" => conn
@@ -151,8 +169,19 @@ fn wert_lesbar(conn: &Connection, feld: &str, wert: &Value) -> Result<String> {
                 |r| r.get(0),
             )
             .optional()?
-            .unwrap_or_else(|| "nicht mehr vorhanden".into()),
-        "datum" => datum_lesbar(w),
+            .unwrap_or_else(|| tr!("nicht mehr vorhanden", "no longer there").into()),
+        "datum" => datum_anzeige(w),
+        "folge" => match Folge::aus_text(w) {
+            Some(Folge::Gemeinsam) => tr!(
+                "gemeinsam mit der Person davor",
+                "jointly with the person before"
+            )
+            .into(),
+            Some(Folge::Nachfolger) => {
+                tr!("nach der Person davor", "after the person before").into()
+            }
+            None => w.to_string(),
+        },
         _ => w.to_string(),
     })
 }
@@ -188,8 +217,11 @@ impl Projekt {
             staende: Vec::new(),
             fundstelle: None,
             antworten: vec![
-                (Antwort::Hier, "Hier behalten".into()),
-                (Antwort::Lesepult, "Wie im Lesepult".into()),
+                (Antwort::Hier, tr!("Hier behalten", "Keep it here").into()),
+                (
+                    Antwort::Lesepult,
+                    tr!("Wie im Lesepult", "As in Lesepult").into(),
+                ),
             ],
         };
         let oder = |t: &str, sonst: &str| {
@@ -203,14 +235,18 @@ impl Projekt {
             FrageArt::Feld => {
                 let feld = text(v, "feld");
                 let name = match feld {
-                    "quelle" => "Quelle",
-                    "angabe" => "Stelle in der Quelle",
-                    "haus" => "Haus",
-                    "vermerk" => "Bemerkung",
-                    "rolle" => "Rolle",
-                    "datum" => "Datum",
-                    "beruf" => "Beruf",
-                    "geschrieben" => "Name, wie geschrieben",
+                    "quelle" => tr!("Quelle", "Source"),
+                    "angabe" => tr!("Stelle in der Quelle", "Place in the source"),
+                    "haus" => tr!("Haus", "House"),
+                    "vermerk" => tr!("Bemerkung", "Remark"),
+                    "rolle" => tr!("Rolle", "Role"),
+                    "datum" => tr!("Datum", "Date"),
+                    "beruf" => tr!("Beruf", "Occupation"),
+                    "geschrieben" => tr!("Name, wie geschrieben", "Name as written"),
+                    "zusatz" => tr!("Zusatz", "Addition"),
+                    "folge" => tr!("Besitz", "Ownership"),
+                    "gebaeude" => tr!("Gebäude", "Building"),
+                    "wert" => tr!("Wert", "Value"),
                     f => f,
                 };
                 let wo = fundstelle_zu(conn, text(v, "kennung"))?;
@@ -218,31 +254,41 @@ impl Projekt {
                     .query_row(
                         "SELECT trim(p.vorname || ' ' || p.nachname) FROM lesepult_nennungen n \
                          JOIN events e ON e.id = n.event_id JOIN persons p ON p.id = e.person_id \
-                         WHERE n.kennung = ?1",
+                         WHERE n.kennung = ?1 UNION ALL \
+                         SELECT b.bezeichnung FROM lesepult_zeilen z \
+                         JOIN buildings b ON b.id = z.building_id WHERE z.kennung = ?1",
                         [text(v, "kennung")],
                         |r| r.get(0),
                     )
                     .optional()?
-                    .filter(|w: &String| !w.is_empty());
+                    .filter(|w: &String| !w.is_empty() && feld != "gebaeude");
                 f.ueberschrift = match (&wo, wer) {
-                    (Some((_, wo)), Some(wer)) => format!("{name} von {wer}: {wo}"),
+                    (Some((_, wo)), Some(wer)) => {
+                        trf!("{name} von {wer}: {wo}", "{name} of {wer}: {wo}")
+                    }
                     (Some((_, wo)), None) => format!("{name}: {wo}"),
                     (None, _) => name.into(),
                 };
                 f.fundstelle = wo.map(|w| w.0);
-                f.erklaerung =
-                    "Diese Angabe wurde hier und im Lesepult verschieden geändert.".into();
+                f.erklaerung = tr!(
+                    "Diese Angabe wurde hier und im Lesepult verschieden geändert.",
+                    "This detail was changed differently here and in Lesepult."
+                )
+                .into();
                 for (titel, k) in [
-                    ("Bisher", "bisher"),
-                    ("Hier", "hier"),
+                    (tr!("Bisher", "Before"), "bisher"),
+                    (tr!("Hier", "Here"), "hier"),
                     ("Lesepult", "lesepult"),
                 ] {
                     f.staende
                         .push((titel.into(), wert_lesbar(conn, feld, &v[k])?));
                 }
             }
-            FrageArt::EintragEntfallen | FrageArt::NennungEntfallen => {
+            FrageArt::EintragEntfallen
+            | FrageArt::NennungEntfallen
+            | FrageArt::GebaeudeEntfallen => {
                 let nennung = art == FrageArt::NennungEntfallen;
+                let gebaeude = art == FrageArt::GebaeudeEntfallen;
                 let kennung: String = conn.query_row(
                     "SELECT gegenstand FROM lesepult_fragen WHERE id = ?1",
                     [id],
@@ -251,50 +297,112 @@ impl Projekt {
                 let wo = fundstelle_zu(conn, &kennung)?;
                 let stelle = wo.as_ref().map_or("", |w| w.1.as_str());
                 f.ueberschrift = if nennung {
-                    let wer = oder(text(v, "geschrieben"), "Nennung ohne Namen");
-                    format!("{wer} fehlt im Lesepult: {stelle}")
-                } else {
-                    format!(
+                    let wer = oder(
+                        text(v, "geschrieben"),
+                        tr!("Nennung ohne Namen", "Mention without a name"),
+                    );
+                    trf!(
+                        "{wer} fehlt im Lesepult: {stelle}",
+                        "{wer} is missing in Lesepult: {stelle}"
+                    )
+                } else if gebaeude {
+                    trf!(
                         "{} fehlt im Lesepult: {stelle}",
-                        oder(text(v, "art"), "Eintrag")
+                        "{} is missing in Lesepult: {stelle}",
+                        gebaeude_lesbar(v)
+                    )
+                } else {
+                    trf!(
+                        "{} fehlt im Lesepult: {stelle}",
+                        "{} is missing in Lesepult: {stelle}",
+                        oder(text(v, "art"), tr!("Eintrag", "Entry"))
                     )
                 };
                 f.fundstelle = wo.map(|w| w.0);
                 f.erklaerung = if nennung {
-                    "Im Lesepult steht diese Person nicht mehr in dem Eintrag."
+                    tr!(
+                        "Im Lesepult steht diese Person nicht mehr in dem Eintrag.",
+                        "In Lesepult this person is no longer in the entry."
+                    )
+                } else if gebaeude {
+                    tr!(
+                        "Im Lesepult steht dieses Gebäude nicht mehr in dem Eintrag.",
+                        "In Lesepult this building is no longer in the entry."
+                    )
                 } else {
-                    "Im Lesepult gibt es diesen Eintrag nicht mehr."
+                    tr!(
+                        "Im Lesepult gibt es diesen Eintrag nicht mehr.",
+                        "This entry no longer exists in Lesepult."
+                    )
                 }
                 .into();
-                f.antworten[1].1 = "Auch hier entfernen".into();
+                f.antworten[1].1 = tr!("Auch hier entfernen", "Remove it here too").into();
             }
-            FrageArt::EintragGeloescht | FrageArt::NennungGeloescht => {
+            FrageArt::EintragGeloescht
+            | FrageArt::NennungGeloescht
+            | FrageArt::GebaeudeGeloescht => {
+                if art == FrageArt::GebaeudeGeloescht {
+                    let kennung: String = conn.query_row(
+                        "SELECT gegenstand FROM lesepult_fragen WHERE id = ?1",
+                        [id],
+                        |r| r.get(0),
+                    )?;
+                    f.fundstelle = fundstelle_zu(conn, &kennung)?.map(|w| w.0);
+                }
                 f.ueberschrift = if art == FrageArt::NennungGeloescht {
-                    let wer = oder(text(v, "geschrieben"), "Nennung ohne Namen");
-                    format!("Hier gelöscht: {wer} ({})", text(v, "rolle"))
+                    let wer = oder(
+                        text(v, "geschrieben"),
+                        tr!("Nennung ohne Namen", "Mention without a name"),
+                    );
+                    trf!(
+                        "Hier gelöscht: {wer} ({})",
+                        "Deleted here: {wer} ({})",
+                        text(v, "rolle")
+                    )
+                } else if art == FrageArt::GebaeudeGeloescht {
+                    trf!("Hier gelöscht: {}", "Deleted here: {}", gebaeude_lesbar(v))
                 } else {
-                    format!("Hier gelöscht: {}, {}", text(v, "art"), text(v, "angabe"))
+                    trf!(
+                        "Hier gelöscht: {}, {}",
+                        "Deleted here: {}, {}",
+                        text(v, "art"),
+                        text(v, "angabe")
+                    )
                 };
-                f.erklaerung =
-                    "Das wurde hier gelöscht und im Lesepult inzwischen geändert.".into();
+                f.erklaerung = tr!(
+                    "Das wurde hier gelöscht und im Lesepult inzwischen geändert.",
+                    "This was deleted here and has since been changed in Lesepult."
+                )
+                .into();
                 f.antworten = vec![
-                    (Antwort::Hier, "Gelöscht lassen".into()),
-                    (Antwort::Lesepult, "Wieder eintragen".into()),
+                    (
+                        Antwort::Hier,
+                        tr!("Gelöscht lassen", "Leave it deleted").into(),
+                    ),
+                    (
+                        Antwort::Lesepult,
+                        tr!("Wieder eintragen", "Enter it again").into(),
+                    ),
                 ];
             }
             FrageArt::Zaehlung => {
                 let name = text(v, "name");
-                f.ueberschrift = format!("Welche Zählung ist „{name}“?");
-                f.erklaerung = "Das Lesepult nennt eine Zählung, die hier noch nicht zugeordnet \
-                                ist. Bis zur Antwort fehlen ihre Einträge."
+                f.ueberschrift = trf!(
+                    "Welche Zählung ist „{name}“?",
+                    "Which numbering is “{name}”?"
+                );
+                f.erklaerung = tr!("Das Lesepult nennt eine Zählung, die hier noch nicht zugeordnet \
+                                ist. Bis zur Antwort fehlen ihre Einträge.", "Lesepult names a numbering that has not been assigned here yet. Until you answer, its entries are missing.")
                     .into();
                 f.antworten = self
                     .zaehlungen()?
                     .into_iter()
                     .map(|z| (Antwort::Zaehlung(Some(z.id)), z.name))
                     .collect();
-                f.antworten
-                    .push((Antwort::Zaehlung(None), "Neu anlegen".into()));
+                f.antworten.push((
+                    Antwort::Zaehlung(None),
+                    tr!("Neu anlegen", "Create new").into(),
+                ));
             }
             FrageArt::Band => {
                 let frueher = v["frueher"]
@@ -307,10 +415,15 @@ impl Projekt {
                             .join(", ")
                     })
                     .unwrap_or_default();
-                f.ueberschrift = format!("Zu welcher Quelle gehört Band „{}“?", text(v, "band"));
-                f.erklaerung = format!(
+                f.ueberschrift = trf!(
+                    "Zu welcher Quelle gehört Band „{}“?",
+                    "Which source does volume “{}” belong to?",
+                    text(v, "band")
+                );
+                f.erklaerung = trf!(
                     "Einträge darin standen bisher in {frueher}. Bis zur Antwort bleibt dort alles, \
-                     wie es ist."
+                     wie es ist.",
+                    "Until now its entries were in {frueher}. Until you answer, everything there stays as it is."
                 );
                 f.antworten = self
                     .conn
@@ -322,20 +435,26 @@ impl Projekt {
                     )?
                     .query_map([id], |r| Ok((Antwort::Quelle(Some(r.get(0)?)), r.get(1)?)))?
                     .collect::<rusqlite::Result<_>>()?;
-                f.antworten
-                    .push((Antwort::Quelle(None), "Neue Quelle anlegen".into()));
+                f.antworten.push((
+                    Antwort::Quelle(None),
+                    tr!("Neue Quelle anlegen", "Create new source").into(),
+                ));
             }
             FrageArt::Person => {
                 let name = text(v, "name");
                 let wo = fundstelle_zu(conn, text(v, "nennung"))?;
-                f.ueberschrift = format!("Ist das {name}?");
-                f.erklaerung = format!(
+                f.ueberschrift = trf!("Ist das {name}?", "Is this {name}?");
+                f.erklaerung = trf!(
                     "Im Lesepult ist diese Person „{name}“ aus der Hausgeschichte zugeordnet. Hier \
                      ist das nicht mehr eindeutig: Die Person wurde geteilt, umbenannt oder gelöscht, \
-                     oder nur eine Regel hat sie zugeordnet."
+                     oder nur eine Regel hat sie zugeordnet.",
+                    "In Lesepult this person is assigned to “{name}” from Hausgeschichte. Here that is no longer clear: the person was split, renamed or deleted, or only a rule assigned them."
                 );
                 f.fundstelle = wo.map(|w| w.0);
-                f.antworten = vec![(Antwort::Hier, "Eigene Person lassen".into())];
+                f.antworten = vec![(
+                    Antwort::Hier,
+                    tr!("Eigene Person lassen", "Keep as a separate person").into(),
+                )];
                 for p in v["kandidaten"].as_array().into_iter().flatten() {
                     let da: Option<(i64, String)> = conn
                         .query_row(
@@ -346,7 +465,7 @@ impl Projekt {
                         .optional()?;
                     if let Some((id, name)) = da {
                         f.antworten
-                            .push((Antwort::Person(id), format!("Ja, {name}")));
+                            .push((Antwort::Person(id), trf!("Ja, {name}", "Yes, {name}")));
                     }
                 }
             }
@@ -413,7 +532,11 @@ fn antworten_in(s: &Schreiber, frage: i64, antwort: &Antwort) -> Result<bool> {
         .optional()?;
     let Some((herkunft, art, gegenstand, inhalt)) = da else {
         return Err(Fehler::Ungueltig(
-            "Diese Frage ist inzwischen erledigt.".into(),
+            tr!(
+                "Diese Frage ist inzwischen erledigt.",
+                "This question has been settled in the meantime."
+            )
+            .into(),
         ));
     };
     let art = FrageArt::aus(&art);
@@ -422,10 +545,10 @@ fn antworten_in(s: &Schreiber, frage: i64, antwort: &Antwort) -> Result<bool> {
     match (art, antwort) {
         (FrageArt::Feld, Antwort::Hier | Antwort::Lesepult) => {
             let (kennung, feld) = (text(&v, "kennung"), text(&v, "feld"));
-            let (tabelle, spalte) = if text(&v, "an") == "eintrag" {
-                ("lesepult_eintraege", "citation_id")
-            } else {
-                ("lesepult_nennungen", "event_id")
+            let (tabelle, spalte) = match text(&v, "an") {
+                "eintrag" => ("lesepult_eintraege", "citation_id"),
+                "gebaeude" => ("lesepult_zeilen", "building_id"),
+                _ => ("lesepult_nennungen", "event_id"),
             };
             stand_nachfuehren(s, tabelle, kennung, feld, &v["lesepult"])?;
             let ziel: Option<i64> = s.tx.query_row(
@@ -435,10 +558,10 @@ fn antworten_in(s: &Schreiber, frage: i64, antwort: &Antwort) -> Result<bool> {
             )?;
             if let (Some(id), Antwort::Lesepult) = (ziel, antwort) {
                 let wert = v["lesepult"].as_str();
-                if spalte == "citation_id" {
-                    eintrag_feld_schreiben(s, id, feld, wert)?;
-                } else {
-                    nennung_feld_schreiben(s, id, feld, wert)?;
+                match spalte {
+                    "citation_id" => eintrag_feld_schreiben(s, id, feld, wert)?,
+                    "building_id" => zeilen::feld_schreiben(s, id, feld, wert)?,
+                    _ => nennung_feld_schreiben(s, id, feld, wert)?,
                 }
             }
         }
@@ -468,6 +591,36 @@ fn antworten_in(s: &Schreiber, frage: i64, antwort: &Antwort) -> Result<bool> {
                 "DELETE FROM lesepult_nennungen WHERE kennung = ?1",
                 [&gegenstand],
             )?;
+        }
+        (FrageArt::GebaeudeEntfallen, Antwort::Hier) => {
+            s.tx.execute(
+                "UPDATE lesepult_zeilen SET entfallen = 1 WHERE kennung = ?1",
+                [&gegenstand],
+            )?;
+        }
+        (FrageArt::GebaeudeEntfallen, Antwort::Lesepult) => {
+            s.tx.execute(
+                "DELETE FROM buildings WHERE id = \
+                 (SELECT building_id FROM lesepult_zeilen WHERE kennung = ?1)",
+                [&gegenstand],
+            )?;
+            s.tx.execute(
+                "DELETE FROM lesepult_zeilen WHERE kennung = ?1",
+                [&gegenstand],
+            )?;
+        }
+        (FrageArt::GebaeudeGeloescht, Antwort::Hier) => {
+            s.tx.execute(
+                "UPDATE lesepult_zeilen SET stand = ?1 WHERE kennung = ?2",
+                params![text(&v, "neu"), gegenstand],
+            )?;
+        }
+        (FrageArt::GebaeudeGeloescht, Antwort::Lesepult) => {
+            s.tx.execute(
+                "DELETE FROM lesepult_zeilen WHERE kennung = ?1",
+                [&gegenstand],
+            )?;
+            erneut = true;
         }
         (FrageArt::EintragGeloescht, Antwort::Hier) => {
             stand_nachfuehren(
@@ -551,7 +704,11 @@ fn antworten_in(s: &Schreiber, frage: i64, antwort: &Antwort) -> Result<bool> {
         }
         _ => {
             return Err(Fehler::Ungueltig(
-                "Diese Antwort passt nicht zur Frage.".into(),
+                tr!(
+                    "Diese Antwort passt nicht zur Frage.",
+                    "This answer does not fit the question."
+                )
+                .into(),
             ));
         }
     }

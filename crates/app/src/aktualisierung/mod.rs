@@ -29,7 +29,10 @@ use einstellungen::{Einstellungen, Fassung};
 /// Die laufende Fassung.
 pub const EIGENE: &str = env!("CARGO_PKG_VERSION");
 
-const FEHLT_FUER_SYSTEM: &str = "Für diesen Rechner gibt es keine fertige Fassung zum Laden.";
+const FEHLT_FUER_SYSTEM: sprache::Wort = sprache::Wort::neu(
+    "Für diesen Rechner gibt es keine fertige Fassung zum Laden.",
+    "There is no ready-made version to download for this computer.",
+);
 
 #[derive(Debug, Clone)]
 pub enum AktualisierungNachricht {
@@ -54,7 +57,7 @@ pub enum AktualisierungNachricht {
     /// Seite des Releases im Browser.
     Seite,
     SeiteOffen(Result<(), String>),
-    /// Hilfe › „Beim Start nachsehen“.
+    /// Einstellungen › „Nach neuen Fassungen suchen“.
     BeimStartUmschalten,
     /// Beim Start: Vorher sollte diese Fassung eingebaut werden.
     Neugestartet(Option<String>),
@@ -214,7 +217,10 @@ fn seite_oeffnen(seite: &str) -> Result<(), String> {
     if status.success() || cfg!(windows) {
         Ok(())
     } else {
-        Err(format!("{programm} endete mit {status}"))
+        Err(trf!(
+            "{programm} endete mit {status}",
+            "{programm} ended with {status}"
+        ))
     }
 }
 
@@ -222,21 +228,39 @@ impl crate::app::ProjektTab {
     /// Eine Eingabemaske dieses Projekts, deren Inhalt verloren ginge.
     pub fn offene_eingabe(&self) -> Option<&'static str> {
         [
-            (self.erfassung.is_some(), "eine Fundstelle"),
-            (self.quelle_entwurf.is_some(), "die Angaben einer Quelle"),
-            (self.tabellen_import.is_some(), "ein Tabellen-Import"),
-            (self.karten_import.is_some(), "ein Karten-Import"),
+            (
+                self.erfassung.is_some(),
+                tr!("eine Fundstelle", "a source entry"),
+            ),
+            (
+                self.quelle_entwurf.is_some(),
+                tr!("die Angaben einer Quelle", "the details of a source"),
+            ),
+            (
+                self.tabellen_import.is_some(),
+                tr!("ein Tabellen-Import", "a table import"),
+            ),
+            (
+                self.karten_import.is_some(),
+                tr!("ein Karten-Import", "a map import"),
+            ),
             (
                 !self.namen_entwurf.is_empty(),
-                "ein geänderter Name unter „Prüfen“",
+                tr!(
+                    "ein geänderter Name unter „Prüfen“",
+                    "a changed name under “Review”"
+                ),
             ),
             (
                 self.regel_entwurf != Default::default(),
-                "eine Zuordnungsregel",
+                tr!("eine Zuordnungsregel", "an assignment rule"),
             ),
             (
                 !self.zaehlung_name.trim().is_empty(),
-                "der Name einer neuen Zählung",
+                tr!(
+                    "der Name einer neuen Zählung",
+                    "the name of a new numbering"
+                ),
             ),
         ]
         .into_iter()
@@ -278,7 +302,7 @@ impl App {
         })
     }
 
-    fn einstellungen_speichern(&mut self) {
+    pub(crate) fn einstellungen_speichern(&mut self) {
         let a = &self.aktualisierung;
         if a.kaputt.is_none()
             && let Some(datei) = &a.datei
@@ -334,7 +358,13 @@ impl App {
         match n {
             N::Suchen => match quelle::DATEI {
                 Some(datei) => {
-                    self.melden("Suche nach einer neuen Fassung …", false);
+                    self.melden(
+                        tr!(
+                            "Suche nach einer neuen Fassung …",
+                            "Looking for a new version …"
+                        ),
+                        false,
+                    );
                     return suchen(true, datei);
                 }
                 None => self.melden_mit_seite(FEHLT_FUER_SYSTEM, false),
@@ -356,7 +386,13 @@ impl App {
                         self.meldung = None;
                         self.aktualisierungsdialog_zeigen();
                     } else {
-                        self.melden(format!("Hausgeschichte ist aktuell ({EIGENE})."), false);
+                        self.melden(
+                            trf!(
+                                "Hausgeschichte ist aktuell ({EIGENE}).",
+                                "Hausgeschichte is up to date ({EIGENE})."
+                            ),
+                            false,
+                        );
                     }
                 }
                 self.einstellungen_speichern();
@@ -366,7 +402,10 @@ impl App {
             N::Gefunden {
                 ergebnis: Err(e), ..
             } => self.melden_mit_seite(
-                format!("Ob es eine neue Fassung gibt, lässt sich gerade nicht feststellen ({e})."),
+                trf!(
+                    "Ob es eine neue Fassung gibt, lässt sich gerade nicht feststellen ({e}).",
+                    "Cannot tell right now whether there is a new version ({e})."
+                ),
                 true,
             ),
             N::Zeigen => self.aktualisierungsdialog_zeigen(),
@@ -422,16 +461,18 @@ impl App {
             }
             N::SeiteOffen(Ok(())) => {}
             N::SeiteOffen(Err(e)) => self.melden(
-                format!(
+                trf!(
                     "Der Browser öffnet sich nicht ({e}). Die Seite: {}",
+                    "The browser does not open ({e}). The page: {}",
                     quelle::SEITE
                 ),
                 true,
             ),
             N::BeimStartUmschalten => {
                 if let Some(grund) = &self.aktualisierung.kaputt {
-                    let text = format!(
-                        "Die Einstellungen (einstellungen.json) sind nicht lesbar, deshalb sucht Hausgeschichte nicht von selbst ({grund})."
+                    let text = trf!(
+                        "Die Einstellungen (einstellungen.json) sind nicht lesbar, deshalb sucht Hausgeschichte nicht von selbst ({grund}).",
+                        "The settings (einstellungen.json) cannot be read, so Hausgeschichte does not check by itself ({grund})."
                     );
                     self.melden(text, true);
                     return Task::none();
@@ -439,9 +480,15 @@ impl App {
                 let a = &mut self.aktualisierung.einstellungen.aktualisierung;
                 a.suchen = !a.suchen;
                 let text = if a.suchen {
-                    "Hausgeschichte sieht beim Start nach neuen Fassungen, höchstens einmal am Tag."
+                    tr!(
+                        "Hausgeschichte sieht beim Start nach neuen Fassungen, höchstens einmal am Tag.",
+                        "Hausgeschichte looks for new versions at startup, at most once a day."
+                    )
                 } else {
-                    "Hausgeschichte sieht nicht mehr von selbst nach neuen Fassungen."
+                    tr!(
+                        "Hausgeschichte sieht nicht mehr von selbst nach neuen Fassungen.",
+                        "Hausgeschichte no longer looks for new versions by itself."
+                    )
                 };
                 self.melden(text, false);
                 self.einstellungen_speichern();
@@ -449,12 +496,18 @@ impl App {
             N::Neugestartet(None) => {}
             N::Neugestartet(Some(v)) if v == EIGENE => {
                 self.melden(
-                    format!("Hausgeschichte ist jetzt auf dem neuesten Stand ({v})."),
+                    trf!(
+                        "Hausgeschichte ist jetzt auf dem neuesten Stand ({v}).",
+                        "Hausgeschichte is now up to date ({v})."
+                    ),
                     false,
                 );
             }
             N::Neugestartet(Some(v)) => self.melden_mit_seite(
-                format!("Die Aktualisierung auf {v} hat nicht geklappt. Es läuft weiter {EIGENE}."),
+                trf!(
+                    "Die Aktualisierung auf {v} hat nicht geklappt. Es läuft weiter {EIGENE}.",
+                    "The update to {v} did not work. {EIGENE} keeps running."
+                ),
                 true,
             ),
         }
@@ -501,18 +554,6 @@ fn mb(bytes: u64) -> u64 {
     bytes.div_ceil(1_000_000)
 }
 
-/// Knopf in der obersten Leiste, solange es eine neuere Fassung gibt.
-pub fn leistenknopf(app: &App) -> Option<Element<'_, Message>> {
-    app.aktualisierung.angebot()?;
-    Some(
-        button(halbfett("Neue Fassung", 13))
-            .padding([5, 12])
-            .style(stil::knopf_primaer)
-            .on_press(nachricht(AktualisierungNachricht::Zeigen))
-            .into(),
-    )
-}
-
 /// Der Dialog nach dem Klick auf „Neue Fassung“, über der ganzen Oberfläche.
 pub fn dialog(app: &App) -> Element<'_, Message> {
     use AktualisierungNachricht as N;
@@ -533,78 +574,85 @@ pub fn dialog(app: &App) -> Element<'_, Message> {
     let groesse = f.map_or(1, |f| f.groesse.max(1));
     let kopf = column![
         row![
-            halbfett(format!("Hausgeschichte {version} ist da"), 18).width(Length::Fill),
+            halbfett(
+                trf!(
+                    "Hausgeschichte {version} ist da",
+                    "Hausgeschichte {version} is here"
+                ),
+                18
+            )
+            .width(Length::Fill),
             button(symbol(pfad::KREUZ, 16.0, stil::TEXT2))
                 .padding(4)
                 .style(stil::flach)
                 .on_press(nachricht(N::Zu)),
         ]
         .align_y(Alignment::Center),
-        t(format!("Du hast {EIGENE}.")),
+        t(trf!("Du hast {EIGENE}.", "You have {EIGENE}.")),
     ]
     .spacing(10);
     let (inhalt, knoepfe) = match &a.phase {
         Phase::Ruhe => (
-            kopf.push(t(format!(
-                "Hausgeschichte schließt sich kurz und startet neu; deine Projekte sind gespeichert. Dafür werden {} MB geladen.",
+            kopf.push(t(trf!(
+                "Hausgeschichte schließt sich kurz und startet neu; deine Projekte sind gespeichert. Dafür werden {} MB geladen.", "Hausgeschichte closes briefly and restarts; your projects are saved. {} MB will be downloaded for this.",
                 mb(groesse)
             ))),
             vec![
-                knopf("Was ist neu?", N::Seite, false),
-                knopf("Später", N::Spaeter, false),
-                knopf("Jetzt aktualisieren", N::Jetzt, true),
+                knopf(tr!("Was ist neu?", "What’s new?"), N::Seite, false),
+                knopf(tr!("Später", "Later"), N::Spaeter, false),
+                knopf(tr!("Jetzt aktualisieren", "Update now"), N::Jetzt, true),
             ],
         ),
         Phase::Unmoeglich(grund) => (
             kopf.push(t(grund.as_str())).push(t(
-                "Du kannst die neue Fassung selbst von der Download-Seite laden.",
+                tr!("Du kannst die neue Fassung selbst von der Download-Seite laden.", "You can download the new version yourself from the download page."),
             )),
             vec![
-                knopf("Später", N::Spaeter, false),
-                knopf("Zur Download-Seite", N::Seite, true),
+                knopf(tr!("Später", "Later"), N::Spaeter, false),
+                knopf(tr!("Zur Download-Seite", "To the download page"), N::Seite, true),
             ],
         ),
         Phase::Laedt { bytes, .. } => (
             kopf.push(t(if *bytes >= groesse {
-                "Geladen, wird geprüft …".to_owned()
+                tr!("Geladen, wird geprüft …", "Downloaded, checking …").to_owned()
             } else {
-                format!("{} von {} MB geladen", bytes / 1_000_000, mb(groesse))
+                trf!("{} von {} MB geladen", "{} of {} MB downloaded", bytes / 1_000_000, mb(groesse))
             }))
             .push(progress_bar(0.0..=groesse as f32, *bytes as f32).girth(6))
-            .push(t("Danach startet Hausgeschichte neu.")),
-            vec![knopf("Abbrechen", N::Abbrechen, false)],
+            .push(t(tr!("Danach startet Hausgeschichte neu.", "Hausgeschichte restarts afterwards."))),
+            vec![knopf(tr!("Abbrechen", "Cancel"), N::Abbrechen, false)],
         ),
         Phase::Fehler(grund) => (
-            kopf.push(t(format!("Das hat nicht geklappt: {grund}")))
+            kopf.push(t(trf!("Das hat nicht geklappt: {grund}", "That did not work: {grund}")))
                 .push(t(
-                    "Deine Fassung ist unverändert. Du kannst die neue auch selbst von der Download-Seite laden.",
+                    tr!("Deine Fassung ist unverändert. Du kannst die neue auch selbst von der Download-Seite laden.", "Your version is unchanged. You can also download the new one yourself from the download page."),
                 )),
             vec![
-                knopf("Später", N::Spaeter, false),
-                knopf("Noch einmal versuchen", N::Jetzt, false),
-                knopf("Zur Download-Seite", N::Seite, true),
+                knopf(tr!("Später", "Later"), N::Spaeter, false),
+                knopf(tr!("Noch einmal versuchen", "Try again"), N::Jetzt, false),
+                knopf(tr!("Zur Download-Seite", "To the download page"), N::Seite, true),
             ],
         ),
         Phase::Bereit(_) => match app.offene_eingabe() {
             Some((was, projekt)) => (
-                kopf.push(t(format!(
-                    "Die neue Fassung ist geladen. Im Projekt „{projekt}“ ist noch etwas offen und nicht gespeichert: {was}."
+                kopf.push(t(trf!(
+                    "Die neue Fassung ist geladen. Im Projekt „{projekt}“ ist noch etwas offen und nicht gespeichert: {was}.", "The new version has been downloaded. In the project “{projekt}” something is still open and not saved: {was}."
                 )))
                 .push(t(
-                    "Speichere die Eingabe oder brich sie ab. Danach geht es oben rechts mit „Neue Fassung“ weiter.",
+                    tr!("Speichere die Eingabe oder brich sie ab. Danach geht es oben rechts mit „Neue Fassung“ weiter.", "Save your input or cancel it. Then continue at the top right with “New version”."),
                 )),
                 vec![
-                    knopf("Später", N::Spaeter, false),
-                    knopf("Zurück zur Eingabe", N::Zu, true),
+                    knopf(tr!("Später", "Later"), N::Spaeter, false),
+                    knopf(tr!("Zurück zur Eingabe", "Back to the input"), N::Zu, true),
                 ],
             ),
             None => (
                 kopf.push(t(
-                    "Die neue Fassung ist geladen. Hausgeschichte schließt sich kurz und startet neu.",
+                    tr!("Die neue Fassung ist geladen. Hausgeschichte schließt sich kurz und startet neu.", "The new version has been downloaded. Hausgeschichte closes briefly and restarts."),
                 )),
                 vec![
-                    knopf("Später", N::Spaeter, false),
-                    knopf("Jetzt neu starten", N::Jetzt, true),
+                    knopf(tr!("Später", "Later"), N::Spaeter, false),
+                    knopf(tr!("Jetzt neu starten", "Restart now"), N::Jetzt, true),
                 ],
             ),
         },

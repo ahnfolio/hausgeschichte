@@ -27,10 +27,18 @@ pub enum Ort {
     Setup,
 }
 
-const ANDERER_ORT: &str = "Hausgeschichte läuft hier nicht aus einer fertigen Installation und kann sich deshalb nicht selbst aktualisieren.";
-const MAC_ZIEHEN: &str =
-    "Hausgeschichte liegt nicht im Ordner „Programme“. Zieh es erst dorthin und starte es von da.";
-const KEIN_RECHT: &str = "Hausgeschichte darf in ihrem Ordner nichts ändern.";
+const ANDERER_ORT: sprache::Wort = sprache::Wort::neu(
+    "Hausgeschichte läuft hier nicht aus einer fertigen Installation und kann sich deshalb nicht selbst aktualisieren.",
+    "Hausgeschichte is not running from a regular installation here and therefore cannot update itself.",
+);
+const MAC_ZIEHEN: sprache::Wort = sprache::Wort::neu(
+    "Hausgeschichte liegt nicht im Ordner „Programme“. Zieh es erst dorthin und starte es von da.",
+    "Hausgeschichte is not in the “Applications” folder. Drag it there first and start it from there.",
+);
+const KEIN_RECHT: sprache::Wort = sprache::Wort::neu(
+    "Hausgeschichte darf in ihrem Ordner nichts ändern.",
+    "Hausgeschichte is not allowed to change anything in its folder.",
+);
 
 /// Der Ort der laufenden Hausgeschichte, oder warum es sich hier nicht aktualisieren kann.
 pub fn ort() -> Result<Ort, String> {
@@ -163,7 +171,10 @@ pub fn vorbereiten(
 ) -> Result<Einbau, String> {
     let sperre = Sperre::nehmen(ablage)
         .map_err(|e| e.to_string())?
-        .ok_or("Ein anderes Fenster von Hausgeschichte aktualisiert gerade.")?;
+        .ok_or(tr!(
+            "Ein anderes Fenster von Hausgeschichte aktualisiert gerade.",
+            "Another Hausgeschichte window is updating right now."
+        ))?;
     let datei = laden(f, ablage, abbrechen, melden)?;
     let art = match ort {
         Ort::Setup => Art::Setup(datei),
@@ -215,12 +226,19 @@ fn laden(
     let teil = ablage.join(format!("{}-{name}.teil", f.version));
     if !passt(&teil)? {
         netz::holen(&f.url, &teil, abbrechen, melden).map_err(|e| match e {
-            NetzFehler::Netz(grund) => format!("Laden nicht möglich ({grund})."),
+            NetzFehler::Netz(grund) => trf!(
+                "Laden nicht möglich ({grund}).",
+                "Download not possible ({grund})."
+            ),
             e => e.to_string(),
         })?;
         if !passt(&teil)? {
             let _ = std::fs::remove_file(&teil);
-            return Err("Die geladene Datei ist beschädigt und wurde gelöscht.".into());
+            return Err(tr!(
+                "Die geladene Datei ist beschädigt und wurde gelöscht.",
+                "The downloaded file is damaged and has been deleted."
+            )
+            .into());
         }
     }
     std::fs::rename(&teil, &datei).map_err(|e| e.to_string())?;
@@ -286,18 +304,30 @@ fn befehl(c: &mut Command) -> Result<String, String> {
     let grund = String::from_utf8_lossy(&aus.stderr);
     Err(format!(
         "{name}: {}",
-        grund.lines().last().unwrap_or("fehlgeschlagen").trim()
+        grund
+            .lines()
+            .last()
+            .unwrap_or(tr!("fehlgeschlagen", "failed"))
+            .trim()
     ))
 }
 
 /// Startet das neue Programm hier, und ist es die erwartete Fassung?
 fn nennt(programm: &Path, version: &str) -> Result<(), String> {
-    let aus = befehl(ohne_appimage(&mut Command::new(programm)).arg("--version"))
-        .map_err(|e| format!("Die neue Fassung startet hier nicht ({e})."))?;
+    let aus = befehl(ohne_appimage(&mut Command::new(programm)).arg("--version")).map_err(|e| {
+        trf!(
+            "Die neue Fassung startet hier nicht ({e}).",
+            "The new version does not start here ({e})."
+        )
+    })?;
     if aus.trim() == format!("Hausgeschichte {version}") {
         Ok(())
     } else {
-        Err("Die geladene Datei enthält eine andere Fassung.".into())
+        Err(tr!(
+            "Die geladene Datei enthält eine andere Fassung.",
+            "The downloaded file contains a different version."
+        )
+        .into())
     }
 }
 

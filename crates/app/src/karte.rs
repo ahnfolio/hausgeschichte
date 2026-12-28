@@ -17,6 +17,7 @@ use iced::{
 use kern::{FlaechenArt, PlanAnsicht, PlanFlaeche, PlanImport};
 
 use crate::app::{App, Message, ProjektTab, Workspace};
+use crate::shell::Teil;
 use crate::stil;
 use crate::ui::{self, halbfett, klein, pfad, symbol, t};
 
@@ -123,8 +124,11 @@ fn dialog() -> Task<Message> {
     Task::perform(
         async {
             rfd::AsyncFileDialog::new()
-                .set_title("Karte importieren")
-                .add_filter("Plan (SVG, PNG, JPG)", &["svg", "png", "jpg", "jpeg"])
+                .set_title(tr!("Karte importieren", "Import map"))
+                .add_filter(
+                    tr!("Plan (SVG, PNG, JPG)", "Plan (SVG, PNG, JPG)"),
+                    &["svg", "png", "jpg", "jpeg"],
+                )
                 .pick_file()
                 .await
                 .map(|h| h.path().to_path_buf())
@@ -138,9 +142,12 @@ fn jahr(wert: &str) -> Result<Option<i32>, String> {
     if wert.is_empty() {
         return Ok(None);
     }
-    wert.parse()
-        .map(Some)
-        .map_err(|_| format!("„{wert}“ ist kein Jahr. Bitte eine Zahl wie 1833 eingeben."))
+    wert.parse().map(Some).map_err(|_| {
+        trf!(
+            "„{wert}“ ist kein Jahr. Bitte eine Zahl wie 1833 eingeben.",
+            "“{wert}” is not a year. Please enter a number such as 1833."
+        )
+    })
 }
 
 fn starten(p: &mut ProjektTab, pfad: &Path) -> Result<(), String> {
@@ -149,7 +156,13 @@ fn starten(p: &mut ProjektTab, pfad: &Path) -> Result<(), String> {
     } else {
         std::fs::read_to_string(pfad).map(Grundlage::Svg)
     }
-    .map_err(|e| format!("{} lässt sich nicht lesen: {e}", pfad.display()))?;
+    .map_err(|e| {
+        trf!(
+            "{} lässt sich nicht lesen: {e}",
+            "{} cannot be read: {e}",
+            pfad.display()
+        )
+    })?;
     p.erfassung = None;
     p.tabellen_import = None;
     p.zaehlungen_offen = false;
@@ -171,9 +184,10 @@ fn starten(p: &mut ProjektTab, pfad: &Path) -> Result<(), String> {
 }
 
 fn plan_speichern(p: &mut ProjektTab, imp: &KartenImport) -> Result<PlanImport, String> {
-    let zaehlung = imp
-        .zaehlung
-        .ok_or("Bitte die Zählung wählen, in der die Hausnummern des Plans gelten.")?;
+    let zaehlung = imp.zaehlung.ok_or(tr!(
+        "Bitte die Zählung wählen, in der die Hausnummern des Plans gelten.",
+        "Please choose the numbering that the house numbers on the plan belong to."
+    ))?;
     let plan = kern::NeuerPlan {
         name: imp.name.clone(),
         zaehlung_id: zaehlung,
@@ -181,9 +195,11 @@ fn plan_speichern(p: &mut ProjektTab, imp: &KartenImport) -> Result<PlanImport, 
         herkunft: Some(imp.herkunft.clone()),
         ..Default::default()
     };
-    p.aendern("Karte importieren", |pr| match &imp.grundlage {
-        Grundlage::Svg(svg) => pr.plan_importieren_svg(&plan, svg),
-        Grundlage::Bild(bild) => pr.plan_importieren_bild(&plan, bild),
+    p.aendern(tr!("Karte importieren", "Import map"), |pr| {
+        match &imp.grundlage {
+            Grundlage::Svg(svg) => pr.plan_importieren_svg(&plan, svg),
+            Grundlage::Bild(bild) => pr.plan_importieren_bild(&plan, bild),
+        }
     })
 }
 
@@ -201,9 +217,10 @@ fn setzen(p: &mut ProjektTab, [x, y]: [f64; 2]) -> Result<(), String> {
         .take(fehlt.len().saturating_sub(1))
         .next()
         .cloned();
-    p.aendern("Haus auf die Karte setzen", |pr| {
-        pr.haus_setzen(plan, &nr, x, y)
-    })?;
+    p.aendern(
+        tr!("Haus auf die Karte setzen", "Place house on the map"),
+        |pr| pr.haus_setzen(plan, &nr, x, y),
+    )?;
     p.karte_setzen = naechste;
     p.neu_laden().map_err(|e| e.to_string())
 }
@@ -212,14 +229,20 @@ fn wegnehmen(p: &mut ProjektTab) -> Result<(), String> {
     let Some(f) = p.karte_auswahl else {
         return Ok(());
     };
-    p.aendern("Haus von der Karte nehmen", |pr| pr.von_karte_nehmen(f))?;
+    p.aendern(
+        tr!("Haus von der Karte nehmen", "Remove house from the map"),
+        |pr| pr.von_karte_nehmen(f),
+    )?;
     p.karte_auswahl = None;
     p.neu_laden().map_err(|e| e.to_string())
 }
 
 fn importieren(p: &mut ProjektTab) -> Result<String, String> {
     // für die Dauer der Änderung herausnehmen: ein Scan soll nicht kopiert werden
-    let imp = p.karten_import.take().ok_or("Kein Import offen.")?;
+    let imp = p
+        .karten_import
+        .take()
+        .ok_or(tr!("Kein Import offen.", "No import open."))?;
     let ergebnis = plan_speichern(p, &imp);
     let bild = matches!(imp.grundlage, Grundlage::Bild(_));
     if !bild || ergebnis.is_err() {
@@ -228,11 +251,13 @@ fn importieren(p: &mut ProjektTab) -> Result<String, String> {
     let e = ergebnis?;
     p.plan_bild = None;
     let text = if bild {
-        "Bild importiert. Rechts eine Hausnummer wählen und auf ihr Haus klicken. Strg+Z nimmt den Import zurück.".into()
+        tr!("Bild importiert. Rechts eine Hausnummer wählen und auf ihr Haus klicken. Strg+Z nimmt den Import zurück.", "Image imported. Choose a house number on the right and click its house. Ctrl+Z undoes the import.").into()
     } else {
-        format!(
+        trf!(
             "Karte importiert: {} von {} Hausnummern passen. Strg+Z nimmt den Import zurück.",
-            e.zugeordnet, e.nummern
+            "Map imported: {} of {} house numbers match. Ctrl+Z undoes the import.",
+            e.zugeordnet,
+            e.nummern
         )
     };
     p.plan_id = Some(e.plan_id);
@@ -248,7 +273,13 @@ fn importieren(p: &mut ProjektTab) -> Result<String, String> {
 pub fn update(app: &mut App, m: Message) -> Task<Message> {
     if let Message::KarteImportieren = m {
         if app.projekt().is_none() {
-            app.melden("Bitte zuerst ein Projekt öffnen oder anlegen.", true);
+            app.melden(
+                tr!(
+                    "Bitte zuerst ein Projekt öffnen oder anlegen.",
+                    "Please open or create a project first."
+                ),
+                true,
+            );
             return Task::none();
         }
         return dialog();
@@ -377,12 +408,21 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
         Message::KarteZuordnen => {
             if let Some(f) = p.karte_auswahl {
                 let nr = p.karte_nummer.clone();
-                match p.aendern("Fläche zuordnen", |pr| pr.flaeche_zuordnen_nummer(f, &nr)) {
+                match p.aendern(tr!("Fläche zuordnen", "Assign area"), |pr| {
+                    pr.flaeche_zuordnen_nummer(f, &nr)
+                }) {
                     Ok(_) => {
                         p.karte_auswahl = None;
                         p.karte_nummer.clear();
                         meldung = Some(match p.neu_laden() {
-                            Ok(()) => (format!("Fläche mit Haus {} verknüpft.", nr.trim()), false),
+                            Ok(()) => (
+                                trf!(
+                                    "Fläche mit Haus {} verknüpft.",
+                                    "Area linked to house {}.",
+                                    nr.trim()
+                                ),
+                                false,
+                            ),
                             Err(e) => (e.to_string(), true),
                         });
                     }
@@ -424,7 +464,10 @@ fn zeigen(p: &mut ProjektTab, flaeche: i64) -> Result<(), String> {
                     .flatten()
                     .is_some_and(|a| a.flaeche(flaeche).is_some())
             })
-            .ok_or("Diese Fläche gibt es in keinem Plan mehr.")?,
+            .ok_or(tr!(
+                "Diese Fläche gibt es in keinem Plan mehr.",
+                "This area is no longer on any plan."
+            ))?,
     };
     if p.plan_id != Some(plan_id) {
         p.plan_id = Some(plan_id);
@@ -874,30 +917,50 @@ impl canvas::Program<Message> for Kartenbild<'_> {
 /// Zeilen des Tooltips: Titel, Besitzer, Fundstellen.
 pub fn tooltip_zeilen(f: &PlanFlaeche) -> (String, String, String) {
     let titel = match (&f.nr, &f.name) {
-        (Some(nr), Some(name)) => format!("Haus {nr} · {name}"),
-        (Some(nr), None) => format!("Haus {nr}"),
+        (Some(nr), Some(name)) => trf!("Haus {nr} · {name}", "House {nr} · {name}"),
+        (Some(nr), None) => trf!("Haus {nr}", "House {nr}"),
         (None, Some(name)) => name.clone(),
-        (None, None) => "Fläche ohne Haus".into(),
+        (None, None) => tr!("Fläche ohne Haus", "Area without house").into(),
     };
     if f.haus_id.is_none() {
         let plan = match &f.beschriftung {
-            Some(b) if f.name.as_ref() != Some(b) => format!("Im Plan: {b}, im Projekt nicht"),
-            _ => "Keine Hausnummer zugeordnet".into(),
+            Some(b) if f.name.as_ref() != Some(b) => trf!(
+                "Im Plan: {b}, im Projekt nicht",
+                "On the plan: {b}, not in the project"
+            ),
+            _ => tr!("Keine Hausnummer zugeordnet", "No house number assigned").into(),
         };
-        return (titel, plan, "Klick ordnet eine Hausnummer zu".into());
+        return (
+            titel,
+            plan,
+            tr!(
+                "Klick ordnet eine Hausnummer zu",
+                "A click assigns a house number"
+            )
+            .into(),
+        );
     }
     let besitzer = match (&f.erste, &f.letzte) {
         (Some(a), Some(b)) if a != b => format!("{a} … {b}"),
         (Some(a), _) => a.clone(),
-        _ => "keine Besitzer genannt".into(),
+        _ => tr!("keine Besitzer genannt", "no owners named").into(),
     };
-    let fundstellen = format!(
+    let fundstellen = trf!(
         "{} Fundstelle{}{}{}",
+        "{} source entr{}{}{}",
         f.fundstellen,
-        if f.fundstellen == 1 { "" } else { "n" },
-        if f.pruefen { ", mit Prüfgrund" } else { "" },
+        if f.fundstellen == 1 {
+            tr!("", "y")
+        } else {
+            tr!("n", "ies")
+        },
+        if f.pruefen {
+            tr!(", mit Prüfgrund", ", needs review")
+        } else {
+            ""
+        },
         if f.von_hand() {
-            " · von Hand gesetzt"
+            tr!(" · von Hand gesetzt", " · placed by hand")
         } else {
             ""
         }
@@ -970,39 +1033,37 @@ fn tooltip(frame: &mut Frame, f: &PlanFlaeche, k: Rectangle) {
 // ---------- Ansicht ----------
 
 /// Werkzeuge der Karte in der Werkzeugleiste.
-pub fn werkzeuge(p: &ProjektTab) -> Element<'_, Message> {
+pub(crate) fn werkzeuge(p: &ProjektTab) -> Vec<Teil<'_>> {
     let plan = p.plan.is_some();
-    let mut r = row![
-        crate::shell::werkzeug(
+    let mut teile = vec![
+        Teil::Knopf(
             pfad::KARTE,
-            "Karte importieren",
-            Some(Message::KarteImportieren)
+            tr!("Karte importieren", "Import map"),
+            Some(Message::KarteImportieren),
         ),
-        ui::trenner(32.0),
-        crate::shell::werkzeug(
+        Teil::Strich,
+        Teil::Knopf(
             pfad::LUPE_MINUS,
-            "Verkleinern",
+            tr!("Verkleinern", "Zoom out"),
             plan.then_some(Message::KarteZoom {
                 faktor: 1.0 / 1.5,
-                um: None
-            })
+                um: None,
+            }),
         ),
-        crate::shell::werkzeug(
+        Teil::Knopf(
             pfad::LUPE_PLUS,
-            "Vergrößern",
+            tr!("Vergrößern", "Zoom in"),
             plan.then_some(Message::KarteZoom {
                 faktor: 1.5,
-                um: None
-            })
+                um: None,
+            }),
         ),
-        crate::shell::werkzeug(
+        Teil::Knopf(
             pfad::GANZ,
-            "Ganz zeigen",
-            plan.then_some(Message::KarteGanz)
+            tr!("Ganz zeigen", "Show all"),
+            plan.then_some(Message::KarteGanz),
         ),
-    ]
-    .spacing(4)
-    .align_y(Alignment::Center);
+    ];
     if p.plaene.len() > 1 {
         let liste: Vec<PlanWahl> = p
             .plaene
@@ -1016,15 +1077,22 @@ pub fn werkzeuge(p: &ProjektTab) -> Element<'_, Message> {
             })
             .collect();
         let gewaehlt = liste.iter().find(|w| Some(w.id) == p.plan_id).cloned();
-        r = r.push(ui::trenner(32.0)).push(
-            pick_list(liste, gewaehlt, |w: PlanWahl| Message::PlanWaehlen(w.id))
-                .font(stil::SANS)
-                .text_size(13)
-                .padding([5, 8])
-                .style(stil::auswahl),
-        );
+        let breite = crate::shell::auswahl_breite(liste.iter().map(|w| w.name.as_str()));
+        teile.extend([
+            Teil::Strich,
+            Teil::Auswahl(
+                pick_list(liste, gewaehlt, |w: PlanWahl| Message::PlanWaehlen(w.id))
+                    .font(stil::SANS)
+                    .text_size(13)
+                    .padding([5, 8])
+                    .width(breite)
+                    .style(stil::auswahl)
+                    .into(),
+                breite,
+            ),
+        ]);
     }
-    r.into()
+    teile
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1043,10 +1111,10 @@ fn leer() -> Element<'static, Message> {
     container(
         column![
             symbol(pfad::KARTE, 40.0, stil::GEDAEMPFT),
-            halbfett("Noch keine Karte", 22),
-            t("Ein nachgezeichneter Plan als SVG: Die Hausnummern werden erkannt und mit den Häusern der gewählten Zählung abgeglichen. Oder ein Scan als PNG oder JPG: Die Häuser kommen per Klick darauf.")
+            halbfett(tr!("Noch keine Karte", "No map yet"), 22),
+            t(tr!("Ein nachgezeichneter Plan als SVG: Die Hausnummern werden erkannt und mit den Häusern der gewählten Zählung abgeglichen. Oder ein Scan als PNG oder JPG: Die Häuser kommen per Klick darauf.", "A redrawn plan as SVG: the house numbers are detected and matched with the houses of the chosen numbering. Or a scan as PNG or JPG: you place the houses on it by clicking."))
                 .align_x(Alignment::Center),
-            button(t("Karte importieren …"))
+            button(t(tr!("Karte importieren …", "Import map …")))
                 .padding([7, 16])
                 .style(stil::knopf_primaer)
                 .on_press(Message::KarteImportieren),
@@ -1071,12 +1139,24 @@ fn feldchen(farbe: Color, rand: Color) -> Element<'static, Message> {
 
 fn legende(a: &PlanAnsicht) -> Element<'_, Message> {
     let zahl = |z: Zustand| a.flaechen.iter().filter(|f| zustand(f) == z).count();
-    let mut c = column![halbfett("Legende", 14)].spacing(7);
+    let mut c = column![halbfett(tr!("Legende", "Legend"), 14)].spacing(7);
     for (z, name) in [
-        (Zustand::Belegt, "Haus mit Fundstellen"),
-        (Zustand::Pruefen, "Fundstelle zu prüfen"),
-        (Zustand::OhneFundstelle, "Haus ohne Fundstelle"),
-        (Zustand::OhneZuordnung, "ohne Zuordnung"),
+        (
+            Zustand::Belegt,
+            tr!("Haus mit Fundstellen", "House with source entries"),
+        ),
+        (
+            Zustand::Pruefen,
+            tr!("Fundstelle zu prüfen", "Source entry needs review"),
+        ),
+        (
+            Zustand::OhneFundstelle,
+            tr!("Haus ohne Fundstelle", "House without source entry"),
+        ),
+        (
+            Zustand::OhneZuordnung,
+            tr!("ohne Zuordnung", "not assigned"),
+        ),
     ] {
         let n = zahl(z);
         if n == 0 && z == Zustand::OhneFundstelle {
@@ -1108,7 +1188,7 @@ fn legende(a: &PlanAnsicht) -> Element<'_, Message> {
                         ..Default::default()
                     }
                 }),
-                t("von Hand gesetzter Punkt").width(Length::Fill),
+                t(tr!("von Hand gesetzter Punkt", "point placed by hand")).width(Length::Fill),
                 klein(punkte.to_string())
             ]
             .spacing(10)
@@ -1119,7 +1199,7 @@ fn legende(a: &PlanAnsicht) -> Element<'_, Message> {
         c = c.push(
             row![
                 feldchen(stil::WASSER, stil::WASSER),
-                t("Wasser, Grundriss").width(Length::Fill)
+                t(tr!("Wasser, Grundriss", "Water, building outline")).width(Length::Fill)
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -1153,7 +1233,11 @@ fn setzliste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Message> 
     if !fehlt.is_empty() {
         c = c
             .push(halbfett(
-                format!("Noch nicht auf der Karte ({})", fehlt.len()),
+                trf!(
+                    "Noch nicht auf der Karte ({})",
+                    "Not on the map yet ({})",
+                    fehlt.len()
+                ),
                 14,
             ))
             .push(nummern_knoepfe(fehlt.iter().map(|nr| {
@@ -1175,7 +1259,10 @@ fn setzliste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Message> 
     });
     if !hand.is_empty() {
         c = c
-            .push(halbfett(format!("Von Hand gesetzt ({})", hand.len()), 14))
+            .push(halbfett(
+                trf!("Von Hand gesetzt ({})", "Placed by hand ({})", hand.len()),
+                14,
+            ))
             .push(nummern_knoepfe(hand.into_iter().map(|f| {
                 (
                     f.nr.as_deref().unwrap_or(""),
@@ -1209,20 +1296,24 @@ fn seitenleiste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Messag
     let mut unten = column![legende(a)].spacing(14);
     if let Some(ab) = &p.plan_abgleich {
         let zeilen = if a.bild {
-            column![t(format!(
+            column![t(trf!(
                 "{} von {} Häusern auf der Karte",
+                "{} of {} houses on the map",
                 ab.zugeordnet,
                 ab.zugeordnet + ab.nur_im_projekt.len()
             ))]
         } else {
             column![
-                halbfett("Abgleich", 14),
-                t(format!(
+                halbfett(tr!("Abgleich", "Comparison"), 14),
+                t(trf!(
                     "{} von {} Nummern passen",
-                    ab.zugeordnet, ab.nummern
+                    "{} of {} numbers match",
+                    ab.zugeordnet,
+                    ab.nummern
                 )),
-                klein(format!(
+                klein(trf!(
                     "{} nur im Plan, {} Häuser nur im Projekt",
+                    "only on the plan: {}, only in the project: {}",
                     ab.nur_im_plan.len(),
                     ab.nur_im_projekt.len()
                 )),
@@ -1234,9 +1325,9 @@ fn seitenleiste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Messag
     if let Some(nr) = &p.karte_setzen {
         c = c.push(kasten(
             column![
-                halbfett(format!("Haus {nr} setzen"), 14),
-                klein("Klick auf ein Haus: Die Nummer kommt dazu. Klick auf eine freie Stelle: Dort entsteht ein Punkt. Danach ist die nächste Nummer dran."),
-                button(t("Fertig"))
+                halbfett(trf!("Haus {nr} setzen", "Place house {nr}"), 14),
+                klein(tr!("Klick auf ein Haus: Die Nummer kommt dazu. Klick auf eine freie Stelle: Dort entsteht ein Punkt. Danach ist die nächste Nummer dran.", "Click a house: the number is added to it. Click an empty spot: a point is created there. Then it is the next number’s turn.")),
+                button(t(tr!("Fertig", "Done")))
                     .padding([6, 14])
                     .style(stil::knopf)
                     .on_press(Message::KarteSetzenEnde),
@@ -1247,18 +1338,21 @@ fn seitenleiste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Messag
         let nr = f.nr.as_deref().unwrap_or("");
         c = c.push(kasten(
             column![
-                halbfett(format!("Haus {nr}"), 14),
-                klein("Von Hand gesetzt. Zum Verschieben von der Karte nehmen und neu setzen."),
-                button(t("Von der Karte nehmen"))
+                halbfett(trf!("Haus {nr}", "House {nr}"), 14),
+                klein(tr!(
+                    "Von Hand gesetzt. Zum Verschieben von der Karte nehmen und neu setzen.",
+                    "Placed by hand. To move it, remove it from the map and place it again."
+                )),
+                button(t(tr!("Von der Karte nehmen", "Remove from the map")))
                     .padding([6, 14])
                     .style(stil::knopf_primaer)
                     .on_press(Message::KarteWegnehmen),
                 row![
-                    button(t("Haus öffnen"))
+                    button(t(tr!("Haus öffnen", "Open house")))
                         .padding([6, 14])
                         .style(stil::knopf)
                         .on_press(Message::KarteKlick(f.id)),
-                    button(t("Schließen"))
+                    button(t(tr!("Schließen", "Close")))
                         .padding([6, 14])
                         .style(stil::knopf)
                         .on_press(Message::KarteAuswahlWeg),
@@ -1268,28 +1362,39 @@ fn seitenleiste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Messag
             .spacing(8),
         ));
     } else if let Some(f) = auswahl {
-        let mut k = column![halbfett("Hausnummer zuordnen", 14)].spacing(8);
+        let mut k = column![halbfett(
+            tr!("Hausnummer zuordnen", "Assign house number"),
+            14
+        )]
+        .spacing(8);
         k = k.push(klein(match (&f.beschriftung, &f.name) {
-            (Some(b), _) => format!("Im Plan steht „{b}“."),
+            (Some(b), _) => trf!("Im Plan steht „{b}“.", "The plan says “{b}”."),
             (None, Some(n)) => n.clone(),
-            (None, None) => "Die Fläche hat im Plan keine Beschriftung.".into(),
+            (None, None) => tr!(
+                "Die Fläche hat im Plan keine Beschriftung.",
+                "The area has no label on the plan."
+            )
+            .into(),
         }));
         k = k.push(
-            text_input("Hausnummer, etwa 101 ½", &p.karte_nummer)
-                .on_input(Message::KarteNummer)
-                .on_submit(Message::KarteZuordnen)
-                .font(stil::SANS)
-                .size(14)
-                .padding([6, 10])
-                .style(stil::feld),
+            text_input(
+                tr!("Hausnummer, etwa 101 ½", "House number, e.g. 101 ½"),
+                &p.karte_nummer,
+            )
+            .on_input(Message::KarteNummer)
+            .on_submit(Message::KarteZuordnen)
+            .font(stil::SANS)
+            .size(14)
+            .padding([6, 10])
+            .style(stil::feld),
         );
         k = k.push(
             row![
-                button(t("Zuordnen"))
+                button(t(tr!("Zuordnen", "Assign")))
                     .padding([6, 14])
                     .style(stil::knopf_primaer)
                     .on_press(Message::KarteZuordnen),
-                button(t("Abbrechen"))
+                button(t(tr!("Abbrechen", "Cancel")))
                     .padding([6, 14])
                     .style(stil::knopf)
                     .on_press(Message::KarteAuswahlWeg),
@@ -1299,7 +1404,7 @@ fn seitenleiste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Messag
         c = c.push(kasten(k));
     }
     unten = unten.push(ui::linie()).push(setzliste(p, a)).push(klein(
-        "Mausrad zoomt, Ziehen verschiebt. Klick auf ein Haus öffnet es; Klick auf eine Fläche ohne Haus ordnet eine Nummer zu.",
+        tr!("Mausrad zoomt, Ziehen verschiebt. Klick auf ein Haus öffnet es; Klick auf eine Fläche ohne Haus ordnet eine Nummer zu.", "The mouse wheel zooms, dragging moves. A click on a house opens it; a click on an area without a house assigns a number."),
     ));
     c = c.push(
         scrollable(container(unten).padding(iced::Padding::ZERO.right(12)))
@@ -1379,11 +1484,14 @@ fn angaben<'a>(p: &'a ProjektTab, imp: &'a KartenImport) -> Element<'a, Message>
     let liste = crate::zaehlungen::wahl(&p.zaehlungen);
     let gewaehlt = liste.iter().find(|w| Some(w.id) == imp.zaehlung).cloned();
     let zaehlung = column![
-        klein("Zählung der Hausnummern im Plan"),
+        klein(tr!(
+            "Zählung der Hausnummern im Plan",
+            "Numbering of the houses on the plan"
+        )),
         pick_list(liste, gewaehlt, |w: crate::zaehlungen::ZaehlungWahl| {
             Message::KarteImpZaehlung(w.id)
         })
-        .placeholder("Zählung wählen")
+        .placeholder(tr!("Zählung wählen", "Choose numbering"))
         .font(stil::SANS)
         .text_size(14)
         .padding([6, 10])
@@ -1395,21 +1503,21 @@ fn angaben<'a>(p: &'a ProjektTab, imp: &'a KartenImport) -> Element<'a, Message>
     column![
         container(
             column![
-                halbfett("Plan", 16),
+                halbfett(tr!("Plan", "Plan"), 16),
                 text(match imp.grundlage {
-                    Grundlage::Svg(_) => "Die Hausnummern werden aus den Beschriftungen gelesen und der Fläche zugeordnet, in der sie stehen.",
-                    Grundlage::Bild(_) => "Das Bild kommt unverändert ins Projekt. Danach kommen die Häuser der gewählten Zählung per Klick darauf.",
+                    Grundlage::Svg(_) => tr!("Die Hausnummern werden aus den Beschriftungen gelesen und der Fläche zugeordnet, in der sie stehen.", "The house numbers are read from the labels and assigned to the area they are in."),
+                    Grundlage::Bild(_) => tr!("Das Bild kommt unverändert ins Projekt. Danach kommen die Häuser der gewählten Zählung per Klick darauf.", "The image goes into the project unchanged. You then place the houses of the chosen numbering on it by clicking."),
                 })
                     .size(13)
                     .font(stil::SANS)
                     .style(stil::text2),
                 row![
-                    feld("Name", &imp.name, Message::KarteImpName),
-                    feld("Jahr", &imp.jahr, Message::KarteImpJahr),
+                    feld(tr!("Name", "Name"), &imp.name, Message::KarteImpName),
+                    feld(tr!("Jahr", "Year"), &imp.jahr, Message::KarteImpJahr),
                 ]
                 .spacing(12),
                 row![
-                    feld("Quelle oder Herkunft", &imp.herkunft, Message::KarteImpHerkunft),
+                    feld(tr!("Quelle oder Herkunft", "Source or provenance"), &imp.herkunft, Message::KarteImpHerkunft),
                     zaehlung,
                 ]
                 .spacing(12),
@@ -1421,7 +1529,7 @@ fn angaben<'a>(p: &'a ProjektTab, imp: &'a KartenImport) -> Element<'a, Message>
         .style(stil::karte),
         row![
             Space::new().width(Length::Fill),
-            button(t("Importieren"))
+            button(t(tr!("Importieren", "Import")))
                 .padding([7, 16])
                 .style(stil::knopf_primaer)
                 .on_press(Message::KarteImpImportieren),
@@ -1471,17 +1579,20 @@ fn abgleich<'a>(p: &'a ProjektTab, e: &'a PlanImport) -> Element<'a, Message> {
         .map(|a| a.plan.zaehlung.as_str())
         .unwrap_or("");
     let mut kopf = column![halbfett(
-        format!(
+        trf!(
             "{} Flächen, {} Hausnummern erkannt ({zaehlung})",
-            e.flaechen, e.nummern
+            "{} areas, {} house numbers detected ({zaehlung})",
+            e.flaechen,
+            e.nummern
         ),
         17
     ),]
     .spacing(4);
     if !e.unklar.is_empty() {
         kopf = kopf.push(
-            text(format!(
+            text(trf!(
                 "Nicht als Hausnummer gelesen: {}",
+                "Not read as a house number: {}",
                 e.unklar.join(" · ")
             ))
             .size(13)
@@ -1491,22 +1602,35 @@ fn abgleich<'a>(p: &'a ProjektTab, e: &'a PlanImport) -> Element<'a, Message> {
     }
     let spalten = row![
         spalte(
-            "Passt",
+            tr!("Passt", "Matches"),
             e.zugeordnet,
-            "Nummer im Plan und Haus im Projekt: verknüpft.",
-            klein("Diese Flächen zeigen auf der Karte ihr Haus.").into()
+            tr!(
+                "Nummer im Plan und Haus im Projekt: verknüpft.",
+                "Number on the plan and house in the project: linked."
+            ),
+            klein(tr!(
+                "Diese Flächen zeigen auf der Karte ihr Haus.",
+                "These areas show their house on the map."
+            ))
+            .into()
         ),
         spalte(
-            "Nur im Plan",
+            tr!("Nur im Plan", "Only on the plan"),
             e.nur_im_plan.len(),
-            "Im Plan, aber kein Haus dieser Nummer in der Zählung.",
-            nummern(&e.nur_im_plan, "Keine.")
+            tr!(
+                "Im Plan, aber kein Haus dieser Nummer in der Zählung.",
+                "On the plan, but the numbering has no house with this number."
+            ),
+            nummern(&e.nur_im_plan, tr!("Keine.", "None."))
         ),
         spalte(
-            "Nur im Projekt",
+            tr!("Nur im Projekt", "Only in the project"),
             e.nur_im_projekt.len(),
-            "Häuser der Zählung ohne Fläche im Plan.",
-            nummern(&e.nur_im_projekt, "Keine.")
+            tr!(
+                "Häuser der Zählung ohne Fläche im Plan.",
+                "Houses of the numbering without an area on the plan."
+            ),
+            nummern(&e.nur_im_projekt, tr!("Keine.", "None."))
         ),
     ]
     .spacing(14);
@@ -1514,9 +1638,9 @@ fn abgleich<'a>(p: &'a ProjektTab, e: &'a PlanImport) -> Element<'a, Message> {
         kopf,
         scrollable(spalten).height(Length::Shrink),
         row![
-            klein("Flächen ohne Haus lassen sich auf der Karte per Klick zuordnen. Strg+Z nimmt den Import zurück.")
+            klein(tr!("Flächen ohne Haus lassen sich auf der Karte per Klick zuordnen. Strg+Z nimmt den Import zurück.", "Areas without a house can be assigned on the map by clicking. Ctrl+Z undoes the import."))
                 .width(Length::Fill),
-            button(t("Zur Karte"))
+            button(t(tr!("Zur Karte", "To the map")))
                 .padding([7, 16])
                 .style(stil::knopf_primaer)
                 .on_press(Message::KarteImpFertig),
@@ -1537,9 +1661,13 @@ pub fn import_ansicht<'a>(p: &'a ProjektTab, imp: &'a KartenImport) -> Element<'
         .unwrap_or_default();
     let mut kopf = row![
         column![
-            halbfett("Karte importieren", 22),
+            halbfett(tr!("Karte importieren", "Import map"), 22),
             klein(format!("{datei}, {} kB", imp.grundlage.groesse() / 1024)),
-            klein(format!("Neuer Plan im Projekt „{}“", p.name)),
+            klein(trf!(
+                "Neuer Plan im Projekt „{}“",
+                "New plan in the project “{}”",
+                p.name
+            )),
         ]
         .spacing(2)
         .width(Length::Fill),
@@ -1548,7 +1676,7 @@ pub fn import_ansicht<'a>(p: &'a ProjektTab, imp: &'a KartenImport) -> Element<'
     .align_y(Alignment::Center);
     if imp.ergebnis.is_none() {
         kopf = kopf.push(
-            button(t("Abbrechen"))
+            button(t(tr!("Abbrechen", "Cancel")))
                 .padding([6, 12])
                 .style(stil::knopf)
                 .on_press(Message::KarteImpAbbrechen),

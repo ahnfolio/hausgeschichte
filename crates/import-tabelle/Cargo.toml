@@ -6,6 +6,7 @@ license.workspace = true
 description = "Allgemeiner Import von Tabellen (.ods, .xlsx, .csv) in eine Hausgeschichte-Projektdatei"
 
 [dependencies]
+sprache = { path = "../sprache" }
 kern = { path = "../kern" }
 import-brandkataster = { path = "../import-brandkataster" }
 calamine = { version = "0.37.0", default-features = false }

@@ -79,7 +79,7 @@ impl Projekt {
             if da {
                 treffer.push(Treffer {
                     art: TrefferArt::Haus,
-                    text: format!("Haus {nr}"),
+                    text: trf!("Haus {nr}", "House {nr}"),
                     haus: nr,
                 });
             }

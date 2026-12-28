@@ -24,7 +24,11 @@ impl Projekt {
     pub fn abschrift_setzen(&mut self, quelle: i64, original: Option<i64>) -> Result<usize> {
         if original == Some(quelle) {
             return Err(Fehler::Ungueltig(
-                "Eine Quelle kann nicht Abschrift von sich selbst sein.".into(),
+                tr!(
+                    "Eine Quelle kann nicht Abschrift von sich selbst sein.",
+                    "A source cannot be a copy of itself."
+                )
+                .into(),
             ));
         }
         let gens = generationen(&self.conn)?;
@@ -36,7 +40,7 @@ impl Projekt {
                     .is_some())
             };
             if !da(quelle)? || original.is_some_and(|o| !da(o).unwrap_or(false)) {
-                return Err(Fehler::Ungueltig("Diese Quelle gibt es nicht.".into()));
+                return Err(Fehler::Ungueltig(tr!("Diese Quelle gibt es nicht.", "This source does not exist.").into()));
             }
             let aus_lesepult: bool = s.tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM lesepult_baende WHERE source_id = ?1 OR source_id = ?2)",
@@ -45,8 +49,8 @@ impl Projekt {
             )?;
             if original.is_some() && aus_lesepult {
                 return Err(Fehler::Ungueltig(
-                    "Bei Quellen aus dem Lesepult geht das nicht: Personen würden ohne Nachfrage \
-                     zusammengeführt."
+                    tr!("Bei Quellen aus dem Lesepult geht das nicht: Personen würden ohne Nachfrage \
+                     zusammengeführt.", "This does not work with sources from Lesepult: persons would be merged without asking.")
                         .into(),
                 ));
             }
@@ -56,7 +60,7 @@ impl Projekt {
             while let Some(o) = weiter {
                 if o == quelle || schritte > 100 {
                     return Err(Fehler::Ungueltig(
-                        "Die Vorlage ist schon eine Abschrift dieser Quelle.".into(),
+                        tr!("Die Vorlage ist schon eine Abschrift dieser Quelle.", "The original is already a copy of this source.").into(),
                     ));
                 }
                 weiter =

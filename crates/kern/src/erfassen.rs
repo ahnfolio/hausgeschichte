@@ -137,7 +137,13 @@ pub(crate) fn speichern_in(
     unklar: Option<&mut Vec<String>>,
 ) -> Result<i64> {
     let angabe = text(&e.angabe).ok_or_else(|| {
-        Fehler::Ungueltig("Bitte die Stelle in der Quelle angeben, etwa „S. 34“.".into())
+        Fehler::Ungueltig(
+            tr!(
+                "Bitte die Stelle in der Quelle angeben, etwa „S. 34“.",
+                "Please give the place in the source, e.g. “p. 34”."
+            )
+            .into(),
+        )
     })?;
     // Zählung des bisherigen Hauses, wenn die Fundstelle aus dem Lesepult kommt: Ein Band dort
     // kann über den Wechsel der Zählung reichen.
@@ -162,8 +168,9 @@ pub(crate) fn speichern_in(
         .collect();
     for (i, n) in e.nennungen.iter().enumerate() {
         if !ohne_namen(n) && !n.ist_leer() && n.nachname.trim().is_empty() {
-            return Err(Fehler::Ungueltig(format!(
+            return Err(Fehler::Ungueltig(trf!(
                 "In Zeile {} fehlt der Nachname.",
+                "The last name is missing in line {}.",
                 i + 1
             )));
         }
@@ -174,7 +181,9 @@ pub(crate) fn speichern_in(
         })
         .optional()?;
     if quelle_da.is_none() {
-        return Err(Fehler::Ungueltig("Bitte eine Quelle wählen.".into()));
+        return Err(Fehler::Ungueltig(
+            tr!("Bitte eine Quelle wählen.", "Please choose a source.").into(),
+        ));
     }
     let zaehlung = match aus_lesepult.flatten() {
         Some(z) => z,
@@ -205,7 +214,11 @@ pub(crate) fn speichern_in(
             )?;
             if n == 0 {
                 return Err(Fehler::Ungueltig(
-                    "Diese Fundstelle gibt es nicht mehr.".into(),
+                    tr!(
+                        "Diese Fundstelle gibt es nicht mehr.",
+                        "This source entry no longer exists."
+                    )
+                    .into(),
                 ));
             }
             s.tx.execute(
@@ -232,7 +245,11 @@ pub(crate) fn loeschen_in(s: &Schreiber, id: i64) -> Result<()> {
     )?;
     if s.tx.execute("DELETE FROM citations WHERE id = ?1", [id])? == 0 {
         return Err(Fehler::Ungueltig(
-            "Diese Fundstelle gibt es nicht mehr.".into(),
+            tr!(
+                "Diese Fundstelle gibt es nicht mehr.",
+                "This source entry no longer exists."
+            )
+            .into(),
         ));
     }
     Ok(())

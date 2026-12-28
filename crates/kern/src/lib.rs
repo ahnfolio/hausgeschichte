@@ -1,8 +1,12 @@
 //! Kern von Hausgeschichte: Projektdatei, Datenmodell, Prüfliste und Export.
 
+#[macro_use]
+extern crate sprache;
+
 pub mod abfragen;
 pub mod abschrift;
 pub mod ansicht;
+pub mod anzeige;
 pub mod bearbeiten;
 pub mod datum;
 pub mod durchgang;
@@ -42,6 +46,7 @@ pub use karte::{
     FlaechenArt, NeuerPlan, PlanAnsicht, PlanBeschriftung, PlanFlaeche, PlanImport, PlanInfo,
 };
 pub use kennung::{KennungPerson, PersonZuKennung};
+pub use lesepult::EigeneAngabe;
 pub use personen::{GruppenArt, NamensGruppe, NennungKurz, PersonKurz};
 pub use projekt::Projekt;
 pub use pruefarten::{
@@ -70,21 +75,17 @@ use std::path::PathBuf;
 /// Fehler des Kerns. Meldungen sind für Menschen geschrieben.
 #[derive(Debug, thiserror::Error)]
 pub enum Fehler {
-    #[error("Die Datei {0} gibt es schon. Bitte einen neuen Dateinamen wählen.")]
+    #[error("{}", trf!("Die Datei {0} gibt es schon. Bitte einen neuen Dateinamen wählen.", "The file {0} already exists. Please choose a new file name.", .0.display()))]
     DateiExistiert(PathBuf),
-    #[error("Die Projektdatei enthält schon Daten.")]
+    #[error("{}", tr!("Die Projektdatei enthält schon Daten.", "The project file already contains data."))]
     NichtLeer,
-    #[error("Datenbankfehler: {0}")]
+    #[error("{}", trf!("Datenbankfehler: {0}", "Database error: {0}", .0))]
     Datenbank(#[source] rusqlite::Error),
-    #[error(
-        "Die Projektdatei ist nur zum Lesen geöffnet (oder schreibgeschützt); \
-         Änderungen sind nicht möglich."
-    )]
+    #[error("{}", tr!("Die Projektdatei ist nur zum Lesen geöffnet (oder schreibgeschützt); \
+         Änderungen sind nicht möglich.", "The project file is open for reading only (or write-protected); changes are not possible."))]
     NurLesend,
-    #[error(
-        "Die Projektdatei wird gerade von einem anderen Programm geschrieben. Bitte gleich noch \
-         einmal versuchen."
-    )]
+    #[error("{}", tr!("Die Projektdatei wird gerade von einem anderen Programm geschrieben. Bitte gleich noch \
+         einmal versuchen.", "Another program is writing to the project file right now. Please try again in a moment."))]
     Belegt,
     #[error("{0}")]
     Ungueltig(String),

@@ -319,6 +319,22 @@ const FELDER: [(&str, &str); 3] = [
     ("beruf", "Beruf"),
 ];
 
+fn feld_anzeige(feld: &'static str) -> &'static str {
+    match feld {
+        "Vorname" => tr!("Vorname", "First name"),
+        "Familienname" => tr!("Familienname", "Family name"),
+        "Beruf" => tr!("Beruf", "Occupation"),
+        _ => feld,
+    }
+}
+
+impl Aenderung {
+    /// Name des Felds in der Sprache der Oberfläche.
+    pub fn feld_anzeige(&self) -> &'static str {
+        feld_anzeige(self.feld)
+    }
+}
+
 /// Was das Lesepult zum Feld `i` sagt; `None`, solange es dort offen oder nur erschlossen ist.
 fn geklaert(n: &Nennung, i: usize) -> Option<String> {
     let feld = FELDER[i].0;
@@ -367,7 +383,11 @@ fn zuruecknehmen_in(s: &Schreiber, u: &Uebergabe) -> Result<Rueckgabe> {
         .optional()?;
     let Some(titel) = titel else {
         return Err(Fehler::Ungueltig(
-            "Diese Ausleihe ist in dieser Projektdatei nicht bekannt.".into(),
+            tr!(
+                "Diese Ausleihe ist in dieser Projektdatei nicht bekannt.",
+                "This loan is not known in this project file."
+            )
+            .into(),
         ));
     };
     let bekannt = hier(s, herkunft)?;
@@ -424,8 +444,9 @@ fn zuruecknehmen_in(s: &Schreiber, u: &Uebergabe) -> Result<Rueckgabe> {
                     .entry((i, h.basis[i].clone(), neu.clone()))
                     .or_default() += 1;
             } else if h.jetzt[i] != neu {
-                aus.behalten.push(format!(
+                aus.behalten.push(trf!(
                     "Beruf von {}: hier „{}“, im Lesepult „{neu}“",
+                    "Occupation of {}: here “{}”, in Lesepult “{neu}”",
                     ganz(&h.jetzt[0], &h.jetzt[1]),
                     h.jetzt[i]
                 ));
@@ -437,13 +458,14 @@ fn zuruecknehmen_in(s: &Schreiber, u: &Uebergabe) -> Result<Rueckgabe> {
         let h = werte[0].1;
         let (jetzt, name) = (&h.jetzt[i], ganz(&h.jetzt[0], &h.jetzt[1]));
         let neu = &werte[0].2;
-        let feld = FELDER[i].1;
+        let feld = feld_anzeige(FELDER[i].1);
         if werte.iter().any(|w| w.2 != *neu) {
             let mut alle: Vec<&str> = werte.iter().map(|w| w.2.as_str()).collect();
             alle.sort_unstable();
             alle.dedup();
-            aus.behalten.push(format!(
+            aus.behalten.push(trf!(
                 "{feld} von {name}: im Lesepult verschieden ({})",
+                "{feld} of {name}: differs in Lesepult ({})",
                 alle.join(", ")
             ));
         } else if werte.iter().any(|w| w.1.basis[i] == *jetzt) {
@@ -460,8 +482,9 @@ fn zuruecknehmen_in(s: &Schreiber, u: &Uebergabe) -> Result<Rueckgabe> {
             )?;
             *zahl.entry((i, jetzt.clone(), neu.clone())).or_default() += 1;
         } else if jetzt != neu {
-            aus.behalten.push(format!(
-                "{feld} von {name}: hier „{jetzt}“, im Lesepult „{neu}“"
+            aus.behalten.push(trf!(
+                "{feld} von {name}: hier „{jetzt}“, im Lesepult „{neu}“",
+                "{feld} of {name}: here “{jetzt}”, in Lesepult “{neu}”"
             ));
         }
         for (kennung, _, wert) in &werte {
@@ -495,12 +518,22 @@ impl Projekt {
                     r.get(0)
                 })
                 .optional()?
-                .ok_or_else(|| Fehler::Ungueltig("Diese Quelle gibt es nicht mehr.".into()))?;
+                .ok_or_else(|| {
+                    Fehler::Ungueltig(
+                        tr!(
+                            "Diese Quelle gibt es nicht mehr.",
+                            "This source no longer exists."
+                        )
+                        .into(),
+                    )
+                })?;
             let stellen = stellen(s, quelle)?;
             if stellen.is_empty() {
-                return Err(Fehler::Ungueltig(format!(
+                return Err(Fehler::Ungueltig(trf!(
                     "In „{titel}“ steht nichts, was im Lesepult zu klären wäre: keine Fundstelle \
-                     mit Personen von hier."
+                     mit Personen von hier.",
+                    "“{titel}” holds nothing to resolve in Lesepult: no source entry with people \
+                     from here."
                 )));
             }
             let herkunft = format!("{}{ZEICHEN}", &neue_kennung(s)?[..24]);
@@ -522,8 +555,9 @@ impl Projekt {
                 nennungen += 1;
             }
             packen(ziel, &dateien(&herkunft, &titel, &stellen)).map_err(|e| {
-                Fehler::Ungueltig(format!(
+                Fehler::Ungueltig(trf!(
                     "{} lässt sich nicht schreiben: {e}",
+                    "{} cannot be written: {e}",
                     ziel.display()
                 ))
             })?;

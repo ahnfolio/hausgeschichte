@@ -188,12 +188,14 @@ pub(crate) fn durchgang_offen(conn: &Connection, id: i64) -> Result<()> {
         .optional()?;
     match zurueck {
         Some(false) => Ok(()),
-        Some(true) => Err(Fehler::Ungueltig(format!(
+        Some(true) => Err(Fehler::Ungueltig(trf!(
             "Durchgang {id} wurde in Hausgeschichte zurückgenommen. Nicht von selbst noch einmal \
-             eintragen, sondern nachfragen."
+             eintragen, sondern nachfragen.",
+            "Pass {id} was undone in Hausgeschichte. Do not enter it again automatically, ask first."
         ))),
-        None => Err(Fehler::Ungueltig(format!(
-            "Durchgang {id} gibt es nicht. Erst einen beginnen."
+        None => Err(Fehler::Ungueltig(trf!(
+            "Durchgang {id} gibt es nicht. Erst einen beginnen.",
+            "There is no pass {id}. Start one first."
         ))),
     }
 }
@@ -201,7 +203,11 @@ pub(crate) fn durchgang_offen(conn: &Connection, id: i64) -> Result<()> {
 fn schreibbar(e: &KiFundstelle) -> Result<()> {
     if e.erfassung.originaltext.trim().is_empty() {
         return Err(Fehler::Ungueltig(
-            "Der Wortlaut fehlt. Ohne ihn kann niemand die Fundstelle prüfen.".into(),
+            tr!(
+                "Der Wortlaut fehlt. Ohne ihn kann niemand die Fundstelle prüfen.",
+                "The wording is missing. Without it nobody can review the source entry."
+            )
+            .into(),
         ));
     }
     Ok(())
@@ -223,7 +229,11 @@ fn eintragen_in(
     )?;
     if aus_lesepult {
         return Err(Fehler::Ungueltig(
-            "Diese Quelle kommt aus dem Lesepult. Einträge darin bitte dort ergänzen.".into(),
+            tr!(
+                "Diese Quelle kommt aus dem Lesepult. Einträge darin bitte dort ergänzen.",
+                "This source comes from Lesepult. Please add entries to it there."
+            )
+            .into(),
         ));
     }
     let mut haus_neu = false;
@@ -352,7 +362,11 @@ impl Projekt {
         let beschreibung = beschreibung.trim();
         if beschreibung.is_empty() {
             return Err(Fehler::Ungueltig(
-                "Bitte beschreiben, was eingetragen wird.".into(),
+                tr!(
+                    "Bitte beschreiben, was eingetragen wird.",
+                    "Please describe what is being entered."
+                )
+                .into(),
             ));
         }
         self.transaktion(|s| {
@@ -526,7 +540,13 @@ impl Projekt {
     ) -> Result<i64> {
         let titel = q.titel.trim();
         if titel.is_empty() {
-            return Err(Fehler::Ungueltig("Der Titel darf nicht leer sein.".into()));
+            return Err(Fehler::Ungueltig(
+                tr!(
+                    "Der Titel darf nicht leer sein.",
+                    "The title must not be empty."
+                )
+                .into(),
+            ));
         }
         let gleich = self.quellen_info()?.into_iter().find(|x| {
             x.titel.trim() == titel
@@ -534,8 +554,9 @@ impl Projekt {
                     == q.signatur.as_deref().unwrap_or("").trim()
         });
         if let Some(x) = gleich {
-            return Err(Fehler::Ungueltig(format!(
+            return Err(Fehler::Ungueltig(trf!(
                 "Diese Quelle gibt es schon, sie hat die Nummer {}.",
+                "This source already exists, it has the number {}.",
                 x.id
             )));
         }
@@ -563,16 +584,18 @@ impl Projekt {
         liste: &[KiFundstelle],
     ) -> Result<Vec<Eingetragen>> {
         if liste.is_empty() || liste.len() > SCHUB {
-            return Err(Fehler::Ungueltig(format!(
-                "Es gehen 1 bis {SCHUB} Fundstellen auf einmal."
+            return Err(Fehler::Ungueltig(trf!(
+                "Es gehen 1 bis {SCHUB} Fundstellen auf einmal.",
+                "1 to {SCHUB} source entries can be added at once."
             )));
         }
         self.mit_sicherung(durchgang, |s| {
             let mut aus = Vec::new();
             for (i, f) in liste.iter().enumerate() {
                 aus.push(eintragen_in(s, durchgang, None, f).map_err(|e| match e {
-                    Fehler::Ungueltig(t) => Fehler::Ungueltig(format!(
+                    Fehler::Ungueltig(t) => Fehler::Ungueltig(trf!(
                         "Fundstelle {} von {}: {t} Es wurde keine eingetragen.",
+                        "Source entry {} of {}: {t} None was entered.",
                         i + 1,
                         liste.len()
                     )),
@@ -601,22 +624,22 @@ impl Projekt {
                 Some((_, false, true)) => {}
                 Some(_) => {
                     return Err(Fehler::Ungueltig(
-                        "Diese Fundstelle hat inzwischen ein Mensch geprüft oder geändert. Eine \
-                         Änderung bitte nur vorschlagen."
+                        tr!("Diese Fundstelle hat inzwischen ein Mensch geprüft oder geändert. Eine \
+                         Änderung bitte nur vorschlagen.", "A human has reviewed or changed this source entry in the meantime. Please only suggest a change.")
                             .into(),
                     ));
                 }
                 None => {
-                    return Err(Fehler::Ungueltig(format!(
+                    return Err(Fehler::Ungueltig(trf!(
                         "Fundstelle {fundstelle} gehört nicht zu Durchgang {durchgang}. Eine \
-                         Änderung bitte nur vorschlagen."
+                         Änderung bitte nur vorschlagen.", "Source entry {fundstelle} does not belong to pass {durchgang}. Please only suggest a change."
                     )));
                 }
             }
             if !namen_wie_geschrieben(&s.tx, fundstelle)? {
                 return Err(Fehler::Ungueltig(
-                    "Eine Person dieser Fundstelle wurde inzwischen umbenannt oder zusammengeführt. \
-                     Eine Änderung bitte nur vorschlagen."
+                    tr!("Eine Person dieser Fundstelle wurde inzwischen umbenannt oder zusammengeführt. \
+                     Eine Änderung bitte nur vorschlagen.", "A person in this source entry has since been renamed or merged. Please only suggest a change.")
                         .into(),
                 ));
             }

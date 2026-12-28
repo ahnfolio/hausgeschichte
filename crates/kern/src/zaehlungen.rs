@@ -184,7 +184,11 @@ impl Projekt {
         let name = name.trim();
         if name.is_empty() {
             return Err(Fehler::Ungueltig(
-                "Bitte der Zählung einen Namen geben.".into(),
+                tr!(
+                    "Bitte der Zählung einen Namen geben.",
+                    "Please give the numbering a name."
+                )
+                .into(),
             ));
         }
         if let Some(id) = self
@@ -233,7 +237,7 @@ impl Projekt {
                 })
                 .optional()?;
             if da.is_none() {
-                return Err(Fehler::Ungueltig("Diese Zählung gibt es nicht.".into()));
+                return Err(Fehler::Ungueltig(tr!("Diese Zählung gibt es nicht.", "This numbering does not exist.").into()));
             }
             let aus_lesepult: bool = s.tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM lesepult_baende WHERE source_id = ?1)",
@@ -242,8 +246,8 @@ impl Projekt {
             )?;
             if aus_lesepult {
                 return Err(Fehler::Ungueltig(
-                    "Diese Quelle kommt aus dem Lesepult. Dort steht bei jedem Eintrag, zu welcher \
-                     Zählung sein Haus gehört."
+                    tr!("Diese Quelle kommt aus dem Lesepult. Dort steht bei jedem Eintrag, zu welcher \
+                     Zählung sein Haus gehört.", "This source comes from Lesepult. There, every entry states which numbering its house belongs to.")
                         .into(),
                 ));
             }
@@ -348,7 +352,11 @@ impl Projekt {
     ) -> Result<()> {
         if haus == ziel {
             return Err(Fehler::Ungueltig(
-                "Ein Haus kann nicht sich selbst zugeordnet werden.".into(),
+                tr!(
+                    "Ein Haus kann nicht sich selbst zugeordnet werden.",
+                    "A house cannot be assigned to itself."
+                )
+                .into(),
             ));
         }
         self.conn.execute(
@@ -419,9 +427,9 @@ impl Projekt {
         let mut stmt = self.conn.prepare(
             "SELECT h.id, h.hausnummer, p.vorname, p.nachname FROM houses h \
              LEFT JOIN events e ON e.haus_id = h.id \
-             AND e.id NOT IN (SELECT id FROM lesepult_ereignisse) LEFT JOIN persons p ON p.id = e.person_id \
+             AND e.id NOT IN (SELECT id FROM lesepult_ereignisse_daneben) LEFT JOIN persons p ON p.id = e.person_id \
              WHERE h.zaehlung_id = ?1 AND EXISTS (SELECT 1 FROM citations c WHERE c.haus_id = h.id \
-             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen)) \
+             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen_daneben)) \
              ORDER BY h.sortierung, h.hausnummer, h.id",
         )?;
         let mut folge: Vec<Glied> = Vec::new();

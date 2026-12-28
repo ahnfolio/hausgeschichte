@@ -1,4 +1,4 @@
--- Übergabe aus dem Lesepult (`lesepult-aufbereitung/1`). Eine Zeile je Lesepult-Projekt.
+-- Übergabe aus dem Lesepult (`lesepult-aufbereitung/1` und `/2`). Eine Zeile je Lesepult-Projekt.
 -- `automatisch`: spätere Änderungen ohne Nachfrage übernehmen.
 CREATE TABLE lesepult_projekte (
     herkunft    TEXT PRIMARY KEY,
@@ -31,7 +31,9 @@ CREATE TABLE lesepult_baende (
 -- Ein Eintrag der Abschrift und seine Fundstelle hier. Wurde sie hier gelöscht, bleibt die Zeile
 -- mit `citation_id` NULL, damit der Eintrag nicht von selbst wiederkommt.
 -- `platz`: Reihenfolge in der Datei. `stand`: zuletzt übernommener Inhalt als JSON.
--- `entfallen`: im Lesepult weg, hier auf Wunsch behalten.
+-- `entfallen`: im Lesepult weg, hier auf Wunsch behalten. `zaehlt`: nennt Besitzer oder Gebäude
+-- (eigene Eintragsart) und ein sicheres Haus; dann steht die Fundstelle in Besitzerfolge,
+-- Wertgeschichte und Export wie jede andere.
 CREATE TABLE lesepult_eintraege (
     kennung       TEXT PRIMARY KEY,
     herkunft      TEXT NOT NULL REFERENCES lesepult_projekte(herkunft) ON DELETE CASCADE,
@@ -41,13 +43,15 @@ CREATE TABLE lesepult_eintraege (
     platz         INTEGER NOT NULL,
     haus_vermutet INTEGER NOT NULL DEFAULT 0,
     haus_grund    TEXT,
+    zaehlt        INTEGER NOT NULL DEFAULT 0,
     entfallen     INTEGER NOT NULL DEFAULT 0,
     stand         TEXT NOT NULL
 );
 CREATE INDEX lesepult_eintraege_herkunft ON lesepult_eintraege(herkunft);
 
--- Eine Nennung darin. `wohnt`: 'ja', 'nein', 'zur_trauung_genannt', 'offen'. `namenshilfe`: Der
--- Name wurde mit Hilfe dieser Projektdatei gelesen und ist kein eigener Beleg. `nach_regel`: nur
+-- Eine Nennung darin. `wohnt`: 'ja', 'nein', 'zur_trauung_genannt', 'offen' (im Lesepult ist
+-- danach gefragt), 'unbekannt' (die Quelle sagt es nicht). `platz`: Reihenfolge im Eintrag.
+-- `namenshilfe`: Der Name wurde mit Hilfe dieser Projektdatei gelesen und ist kein eigener Beleg. `nach_regel`: nur
 -- von Regeln, nicht von einem Menschen mit anderen Nennungen zusammengefasst. `vater_gesetzt`,
 -- `mutter_gesetzt`: Den Elternteil an der Person hat das Einlesen eingetragen.
 CREATE TABLE lesepult_nennungen (
@@ -59,10 +63,22 @@ CREATE TABLE lesepult_nennungen (
     nach_regel     INTEGER NOT NULL DEFAULT 0,
     vater_gesetzt  INTEGER NOT NULL DEFAULT 0,
     mutter_gesetzt INTEGER NOT NULL DEFAULT 0,
+    platz          INTEGER NOT NULL DEFAULT 0,
     entfallen      INTEGER NOT NULL DEFAULT 0,
     stand          TEXT NOT NULL
 );
 CREATE INDEX lesepult_nennungen_eintrag ON lesepult_nennungen(eintrag);
+
+-- Eine Gebäudezeile darin und das Gebäude hier; `building_id` ist NULL, wenn es hier gelöscht
+-- wurde. Hat eine Zeile mehrere Werte, folgt der Kennung ab dem zweiten „/“ und das Feld.
+CREATE TABLE lesepult_zeilen (
+    kennung     TEXT PRIMARY KEY,
+    eintrag     TEXT NOT NULL REFERENCES lesepult_eintraege(kennung) ON DELETE CASCADE,
+    building_id INTEGER UNIQUE REFERENCES buildings(id) ON DELETE SET NULL,
+    entfallen   INTEGER NOT NULL DEFAULT 0,
+    stand       TEXT NOT NULL
+);
+CREATE INDEX lesepult_zeilen_eintrag ON lesepult_zeilen(eintrag);
 
 -- Was nur ein Mensch entscheiden kann. `inhalt`: JSON.
 CREATE TABLE lesepult_fragen (
@@ -121,3 +137,13 @@ CREATE VIEW lesepult_fundstellen AS
 CREATE VIEW lesepult_ereignisse AS
     SELECT ec.event_id AS id FROM event_citations ec
     JOIN lesepult_eintraege l ON l.citation_id = ec.citation_id;
+
+-- Davon, was nicht in Besitzerfolge, Wertgeschichte und Export gehört: Kirchenbücher, Einträge mit
+-- vermutetem Haus und an den übrigen Fundstellen alle, die dort nicht Besitzer sind.
+CREATE VIEW lesepult_fundstellen_daneben AS
+    SELECT citation_id AS id FROM lesepult_eintraege WHERE citation_id IS NOT NULL AND zaehlt = 0;
+CREATE VIEW lesepult_ereignisse_daneben AS
+    SELECT ec.event_id AS id FROM event_citations ec
+    JOIN lesepult_eintraege l ON l.citation_id = ec.citation_id
+    JOIN events e ON e.id = ec.event_id
+    WHERE l.zaehlt = 0 OR e.typ NOT IN ('Besitzer', 'Eintritt', 'Austritt');

@@ -1,6 +1,7 @@
 //! Bildschirmfotos aller Ansichten zum Vergleich mit den Artboards.
 //! Von Hand: `cargo test -p hausgeschichte-app --test bildschirmfotos -- --ignored`
 //! Ausgabe: `target/bildschirmfotos/*.png`
+//! Mit `HAUSGESCHICHTE_ENGLISCH=1` davor: auf Englisch, nach `target/bildschirmfotos-en/`.
 
 mod gemeinsam;
 
@@ -13,7 +14,12 @@ use iced::Theme;
 use iced_test::simulator::Simulator;
 
 fn ordner() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/bildschirmfotos")
+    let ziel = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target");
+    if std::env::var_os("HAUSGESCHICHTE_ENGLISCH").is_some() {
+        ziel.join("bildschirmfotos-en")
+    } else {
+        ziel.join("bildschirmfotos")
+    }
 }
 
 pub fn foto(app: &App, name: &str) {
@@ -22,6 +28,9 @@ pub fn foto(app: &App, name: &str) {
 
 /// Bildschirmfoto in einer bestimmten Fenstergröße.
 pub fn foto_in(app: &App, name: &str, groesse: (f32, f32)) {
+    if std::env::var_os("HAUSGESCHICHTE_ENGLISCH").is_some() {
+        sprache::setzen(sprache::Sprache::Englisch);
+    }
     let settings = iced::Settings {
         fonts: stil::SCHRIFTEN.iter().map(|f| Cow::Borrowed(*f)).collect(),
         default_font: stil::SANS,
@@ -518,6 +527,36 @@ fn neue_fassung() {
     foto(&app, "19c-laedt");
 }
 
+/// Start, „Datei“, Einstellungen, Tastenkürzel, Menüs und schmale Fenster.
+/// `cargo test -p hausgeschichte-app --test bildschirmfotos aussehen -- --ignored`
+#[test]
+#[ignore]
+fn aussehen() {
+    use hausgeschichte_app::app::{Menue, Message, Workspace};
+    let (_d, mut app) = gemeinsam::haselbronn();
+    let _ = app.update(Message::DateiAnsicht);
+    foto(&app, "24a-datei");
+    let _ = app.update(Message::ZurueckZumProjekt);
+    let _ = app.update(Message::MenueUmschalten(Menue::Workspace));
+    foto(&app, "24b-bereiche");
+    let _ = app.update(Message::MenueUmschalten(Menue::Ansicht));
+    foto_in(&app, "24c-ansicht-schmal", (800.0, 600.0));
+    let _ = app.update(Message::MenueSchliessen);
+    let _ = app.update(Message::EinstellungenZeigen);
+    foto(&app, "24d-einstellungen");
+    let _ = app.update(Message::TastenkuerzelZeigen);
+    foto(&app, "24e-tastenkuerzel");
+    let _ = app.update(Message::DialogSchliessen);
+    for ws in Workspace::ALLE {
+        let _ = app.update(Message::WorkspaceWaehlen(ws));
+        for breite in [800.0, 1024.0] {
+            foto_in(&app, &format!("24f-{ws:?}-{breite}"), (breite, 600.0));
+        }
+    }
+    let _ = app.update(Message::TabWaehlen(0));
+    foto(&app, "24g-start");
+}
+
 /// Prüfen › Von KI: Durchgang, Vorschläge, Rückfrage und das Kennzeichen im Haus.
 #[test]
 #[ignore]
@@ -698,6 +737,42 @@ fn aus_dem_lesepult() {
     foto(&app, "21h-familiennamen");
 }
 
+/// `cargo test -p hausgeschichte-app --test bildschirmfotos brandkataster_aus -- --ignored`
+#[test]
+#[ignore]
+fn brandkataster_aus_dem_lesepult() {
+    use hausgeschichte_app::app::{Message, Workspace};
+    let (_d, mut app) = gemeinsam::haselbronn();
+    let i = gemeinsam::brandkataster(&app.projekt().unwrap().projekt.projekt_kennung().unwrap());
+    let u: kern::lesepult::Uebergabe = {
+        let datei = _d.path().join("x.aufbereitung.json");
+        let text = serde_json::json!({
+            "format": "lesepult-aufbereitung/2", "nummer": 1, "erzeugt": "2027-01-10T14:05:00",
+            "pruefsumme": kern::lesepult::pruefsumme(&i), "inhalt": i,
+        });
+        std::fs::write(&datei, text.to_string()).unwrap();
+        kern::lesepult::lesen(&datei).unwrap()
+    };
+    let p = app.projekt_mut().unwrap();
+    let z = p.projekt.lesepult_vorschau(&u).unwrap().zuordnung();
+    p.aendern("Einlesen", |pr| pr.lesepult_uebernehmen(&u, Some(&z)))
+        .unwrap();
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Haeuser));
+    let _ = app.update(Message::HausOeffnen("102".into()));
+    foto_in(&app, "23a-brandkataster-haus", (1440.0, 1100.0));
+    let (n, f) = {
+        let h = app.projekt().unwrap().haus.as_ref().unwrap();
+        let mut f = h.quellen.iter().flat_map(|q| &q.fundstellen);
+        let f = f.find(|f| f.zaehlt() && f.lesepult.is_some()).unwrap();
+        (f.nennungen[1].ereignis_id, f.id)
+    };
+    let _ = app.update(Message::NennungWaehlen(n));
+    foto_in(&app, "23b-brandkataster-herkunft", (1440.0, 1100.0));
+    let _ = app.update(Message::HerkunftSchliessen);
+    let _ = app.update(Message::FundstelleBearbeiten(f));
+    foto_in(&app, "23c-brandkataster-maske", (1440.0, 1400.0));
+}
+
 /// `cargo test -p hausgeschichte-app --test bildschirmfotos quelle_geklaert -- --ignored`
 #[test]
 #[ignore]
@@ -735,7 +810,12 @@ fn quelle_geklaert() {
                 zeile("Vorname", "Joh.", "Johann", 9),
                 zeile("Beruf", "Schuhm.", "Schuhmacher", 1),
             ],
-            behalten: vec!["Beruf von Adam Rein: hier „Müller“, im Lesepult „Bäcker“".into()],
+            behalten: vec![sprache::trf!(
+                "Beruf von Adam Rein: hier „{}“, im Lesepult „{}“",
+                "Occupation of Adam Rein: here “{}”, in Lesepult “{}”",
+                "Müller",
+                "Bäcker"
+            )],
             offen: 2,
             unbekannt: 1,
         },

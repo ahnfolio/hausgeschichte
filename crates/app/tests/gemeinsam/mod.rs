@@ -29,3 +29,19 @@ pub fn haselbronn() -> (tempfile::TempDir, App) {
     let _ = app.update(Message::MeldungSchliessen);
     (dir, app)
 }
+
+/// Inhalt einer Übergabe im Format 2, vom Code des Lesepults geschrieben: Taufe und
+/// Brandkataster zu einem Haus, das hier „102“ heißt. Das Haus der Taufe ist vermutet.
+pub fn brandkataster(ziel: &str) -> serde_json::Value {
+    let text = include_str!("../../../kern/tests/daten/lesepult-arten-2.aufbereitung.json");
+    let mut d: serde_json::Value = serde_json::from_str(text).unwrap();
+    let mut i = d["inhalt"].take();
+    i["ziel"] = ziel.into();
+    i["zaehlungen"][0]["name"] = "Hausnummern".into();
+    for e in i["eintraege"].as_array_mut().unwrap() {
+        e["haus"]["nummer"] = "102".into();
+        e["haus"]["zaehlung"] = "Hausnummern".into();
+    }
+    i["eintraege"][0]["haus"]["vermutet"] = true.into();
+    i
+}

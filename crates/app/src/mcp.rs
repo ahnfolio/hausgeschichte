@@ -213,7 +213,7 @@ fn werkzeuge() -> Value {
         w(
             "haus_lesen",
             "Haus lesen",
-            "Ein Haus: fortlaufende Besitzerfolge mit Belegen, Gebäude und ihre Werte in Gulden, dasselbe Haus in anderen Zählungen, alle Fundstellen. Fundstellen mit aus_lesepult (Taufe, Trauung, Tod …) belegen keinen Besitz; mit haus_vermutet steht die Hausnummer nicht in der Quelle.",
+            "Ein Haus: fortlaufende Besitzerfolge mit Belegen, Gebäude und ihre Werte in Gulden, dasselbe Haus in anderen Zählungen, alle Fundstellen. Fundstellen mit aus_lesepult belegen Besitz nur, wenn zaehlt_bei_besitzern_und_werten wahr ist (Taufe, Trauung, Tod … tun es nicht); offen_im_lesepult heißt, dort ist noch etwas zu klären; mit haus_vermutet steht die Hausnummer nicht in der Quelle.",
             json!({
                 "nummer": {"type": "string", "description": "Hausnummer, z. B. „102“ oder „101 ½“"},
                 "zaehlung": zaehlung,
@@ -540,6 +540,7 @@ fn besitzer(b: &Besitzer) -> Value {
                 "haus_dort": x.als,
                 "name_dort": x.name_original,
                 "von_ki_ungeprueft": x.ki_offen.then_some(true),
+                "offen_im_lesepult": x.lesepult_offen.then_some(true),
             })
         })
         .collect();
@@ -575,6 +576,7 @@ fn werte(h: &HausAnsicht) -> Vec<Value> {
                             "wortlaut": s.text,
                             "jahr": s.jahr,
                             "von_ki_ungeprueft": s.ki_offen.then_some(true),
+                            "offen_im_lesepult": s.lesepult_offen.then_some(true),
                         })
                     })
                 })
@@ -722,8 +724,8 @@ fn quelle_lesen(p: &Projekt, a: &Value) -> Antwort {
             "fundstelle": f.id,
             "angabe": f.angabe,
             "haus": f.haus,
-            "besitzer": Some(&f.besitzer).filter(|b| !b.is_empty() && !f.aus_lesepult),
-            "genannt": Some(&f.besitzer).filter(|b| !b.is_empty() && f.aus_lesepult),
+            "besitzer": Some(&f.besitzer).filter(|b| !b.is_empty() && f.zaehlt),
+            "genannt": Some(&f.besitzer).filter(|b| !b.is_empty() && !f.zaehlt),
             "aus_lesepult": f.aus_lesepult.then_some(true),
             "zu_pruefen": f.pruefen,
             "von_ki": f.von_ki.then_some(true),
@@ -734,12 +736,22 @@ fn quelle_lesen(p: &Projekt, a: &Value) -> Antwort {
     Ok(Value::Object(m))
 }
 
-/// Einträge aus Kirchenbüchern und Listen; sie stehen nicht in der Besitzerfolge.
+fn angaben(liste: &[kern::EigeneAngabe]) -> Option<Vec<Value>> {
+    let liste: Vec<Value> = liste
+        .iter()
+        .map(|a| json!({"name": a.name, "wert": a.wert}))
+        .collect();
+    Some(liste).filter(|l| !l.is_empty())
+}
+
+/// Kirchenbücher und Einträge mit vermutetem Haus stehen nicht in der Besitzerfolge.
 fn aus_lesepult(l: &kern::LesepultFundstelle) -> Value {
     json!({
         "art": l.art,
         "haus_vermutet": l.haus_vermutet.then_some(true),
         "haus_grund": l.haus_grund,
+        "zaehlt_bei_besitzern_und_werten": l.zaehlt,
+        "eigene_angaben": angaben(&l.angaben),
     })
 }
 
@@ -770,7 +782,8 @@ fn fundstelle_lesen(p: &Projekt, a: &Value) -> Antwort {
                 }),
                 "aus_lesepult": n.lesepult.as_ref().map(|l| json!({
                     "rolle": l.rolle,
-                    "wohnt_im_haus": l.wohnt,
+                    "wohnt_im_haus": (!l.wohnt_unbekannt).then_some(l.wohnt),
+                    "eigene_angaben": angaben(&l.angaben),
                     "stand": l.stand,
                     "herkunftsort": l.herkunftsort,
                     "erschlossen": l.erschlossen,

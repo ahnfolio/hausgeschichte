@@ -127,8 +127,8 @@ impl Projekt {
     fn kennungen_dauerhaft(&self) -> Result<()> {
         if self.kennungen_fluechtig {
             return Err(Fehler::Ungueltig(
-                "Diese Projektdatei hat noch keine dauerhaften Kennungen. Bitte sie einmal in \
-                 Hausgeschichte öffnen."
+                tr!("Diese Projektdatei hat noch keine dauerhaften Kennungen. Bitte sie einmal in \
+                 Hausgeschichte öffnen.", "This project file does not have permanent identifiers yet. Please open it once in Hausgeschichte.")
                     .into(),
             ));
         }

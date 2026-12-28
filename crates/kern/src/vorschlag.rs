@@ -70,10 +70,10 @@ fn person_id(conn: &Connection, kennung: &str) -> Result<Option<i64>> {
 
 fn person_text(conn: &Connection, id: i64) -> Result<String> {
     Ok(conn.query_row(
-        "SELECT trim(vorname || ' ' || nachname) || coalesce((SELECT ' (Haus ' || \
+        "SELECT trim(vorname || ' ' || nachname) || coalesce((SELECT ' (' || ?2 || ' ' || \
          group_concat(DISTINCT h.hausnummer) || ')' FROM events e JOIN houses h ON h.id = e.haus_id \
          WHERE e.person_id = p.id), '') FROM persons p WHERE id = ?1",
-        [id],
+        params![id, tr!("Haus", "house")],
         |r| r.get(0),
     )?)
 }
@@ -126,13 +126,31 @@ fn hindernis(conn: &Connection, v: &VorschlagInhalt, vorher: &str) -> Result<Opt
     };
     if aus_lesepult {
         return Ok(Some(
-            "Das kommt aus dem Lesepult und wird dort berichtigt.".into(),
+            tr!(
+                "Das kommt aus dem Lesepult und wird dort berichtigt.",
+                "This comes from Lesepult and is corrected there."
+            )
+            .into(),
         ));
     }
     match stand(conn, v)? {
-        None => return Ok(Some("Das gibt es inzwischen nicht mehr.".into())),
+        None => {
+            return Ok(Some(
+                tr!(
+                    "Das gibt es inzwischen nicht mehr.",
+                    "This no longer exists."
+                )
+                .into(),
+            ));
+        }
         Some(s) if s != vorher => {
-            return Ok(Some("Das wurde inzwischen geändert.".into()));
+            return Ok(Some(
+                tr!(
+                    "Das wurde inzwischen geändert.",
+                    "This has been changed in the meantime."
+                )
+                .into(),
+            ));
         }
         Some(_) => {}
     }
@@ -147,7 +165,13 @@ fn hindernis(conn: &Connection, v: &VorschlagInhalt, vorher: &str) -> Result<Opt
             |r| r.get(0),
         )?;
         if verschieden {
-            return Ok(Some("Diese Personen sind als verschieden markiert.".into()));
+            return Ok(Some(
+                tr!(
+                    "Diese Personen sind als verschieden markiert.",
+                    "These persons are marked as different."
+                )
+                .into(),
+            ));
         }
     }
     Ok(None)
@@ -160,9 +184,11 @@ fn ausfuehren(s: &Schreiber, v: &VorschlagInhalt) -> Result<()> {
             for k in personen {
                 ids.extend(person_id(&s.tx, k)?);
             }
-            let (erste, andere) = ids
-                .split_first()
-                .ok_or_else(|| Fehler::Ungueltig("Es braucht zwei Personen.".into()))?;
+            let (erste, andere) = ids.split_first().ok_or_else(|| {
+                Fehler::Ungueltig(
+                    tr!("Es braucht zwei Personen.", "Two persons are needed.").into(),
+                )
+            })?;
             personen_zusammenfuehren_in(s, *erste, andere)?;
         }
         VorschlagInhalt::Zuordnung {
@@ -214,8 +240,11 @@ fn nennungen_text(e: &Erfassung) -> String {
             t.push_str(&format!(", {j}"));
         }
         let folge = match n.folge {
-            Some(crate::Folge::Gemeinsam) => ", gemeinsam mit voriger",
-            Some(crate::Folge::Nachfolger) => ", Nachfolger",
+            Some(crate::Folge::Gemeinsam) => tr!(
+                ", gemeinsam mit voriger",
+                ", together with the previous one"
+            ),
+            Some(crate::Folge::Nachfolger) => tr!(", Nachfolger", ", successor"),
             None => "",
         };
         format!("{}: {t}{folge}", n.rolle.trim())
@@ -235,11 +264,17 @@ impl Projekt {
         let ungueltig = |t: &str| Err(Fehler::Ungueltig(t.into()));
         let grund = grund.trim();
         if grund.is_empty() {
-            return ungueltig("Ein Vorschlag braucht eine Begründung.");
+            return ungueltig(tr!(
+                "Ein Vorschlag braucht eine Begründung.",
+                "A suggestion needs a reason."
+            ));
         }
         durchgang_offen(&self.conn, durchgang)?;
         let Some(vorher) = stand(&self.conn, inhalt)? else {
-            return ungueltig("Das, worum es geht, gibt es nicht.");
+            return ungueltig(tr!(
+                "Das, worum es geht, gibt es nicht.",
+                "What this is about does not exist."
+            ));
         };
         if let Some(h) = hindernis(&self.conn, inhalt, &vorher)? {
             return ungueltig(&h);
@@ -251,7 +286,10 @@ impl Projekt {
                     n.ereignis.is_some() && !da.nennungen.iter().any(|d| d.ereignis == n.ereignis)
                 });
                 if fremd {
-                    return ungueltig("Eine der Nennungen gehört nicht zu dieser Fundstelle.");
+                    return ungueltig(tr!(
+                        "Eine der Nennungen gehört nicht zu dieser Fundstelle.",
+                        "One of the mentions does not belong to this source entry."
+                    ));
                 }
                 // Neu angelegt verlöre eine bestehende Nennung still ihr Datum und ihre Notizen
                 let dazu = neu.nennungen.iter().any(|n| n.ereignis.is_none());
@@ -265,10 +303,11 @@ impl Projekt {
                     })
                     .collect();
                 if dazu && !weg.is_empty() {
-                    return ungueltig(&format!(
+                    return ungueltig(&trf!(
                         "Bei Personen, die schon dastehen, gehört die Nummer ihrer Nennung dazu \
                          („nennung“). Es fehlt: {}. Soll eine wegfallen und eine andere \
                          dazukommen, bitte nacheinander vorschlagen.",
+                        "For persons already listed, the number of their mention is required (“nennung”). Missing: {}. If one is to go and another to be added, please suggest one after the other.",
                         weg.join(", ")
                     ));
                 }
@@ -278,7 +317,10 @@ impl Projekt {
                 einzeln.sort();
                 einzeln.dedup();
                 if einzeln.len() < 2 || einzeln.len() != personen.len() {
-                    return ungueltig("Zum Zusammenführen braucht es verschiedene Personen.");
+                    return ungueltig(tr!(
+                        "Zum Zusammenführen braucht es verschiedene Personen.",
+                        "Merging needs different persons."
+                    ));
                 }
             }
             _ => {}
@@ -301,10 +343,16 @@ impl Projekt {
                 continue;
             }
             if status != "offen" {
-                return ungueltig("Dieser Vorschlag wurde schon abgelehnt.");
+                return ungueltig(tr!(
+                    "Dieser Vorschlag wurde schon abgelehnt.",
+                    "This suggestion has already been rejected."
+                ));
             }
             if hindernis(&self.conn, &alt, &damals)?.is_none() {
-                return ungueltig("Dieser Vorschlag liegt schon vor.");
+                return ungueltig(tr!(
+                    "Dieser Vorschlag liegt schon vor.",
+                    "This suggestion already exists."
+                ));
             }
             veraltet.push(id);
         }
@@ -316,12 +364,19 @@ impl Projekt {
             };
             ausfuehren(&probe, inhalt)?;
             if stand(&probe.tx, inhalt)?.is_some_and(|s| s == vorher) {
-                return ungueltig("Der Vorschlag ändert nichts.");
+                return ungueltig(tr!(
+                    "Der Vorschlag ändert nichts.",
+                    "The suggestion does not change anything."
+                ));
             }
             // ohne `commit` bleibt nichts davon
         }
-        let json = serde_json::to_string(inhalt)
-            .map_err(|e| Fehler::Ungueltig(format!("Vorschlag nicht speicherbar: {e}")))?;
+        let json = serde_json::to_string(inhalt).map_err(|e| {
+            Fehler::Ungueltig(trf!(
+                "Vorschlag nicht speicherbar: {e}",
+                "Suggestion cannot be saved: {e}"
+            ))
+        })?;
         self.transaktion(|s| {
             durchgang_offen(&s.tx, durchgang)?;
             for id in veraltet {
@@ -380,10 +435,13 @@ impl Projekt {
         let wo = |id: i64| -> Result<String> {
             Ok(match self.fundstelle(id)? {
                 Some(f) => {
-                    let haus = f.haus.map(|h| format!(", Haus {h}")).unwrap_or_default();
+                    let haus = f
+                        .haus
+                        .map(|h| trf!(", Haus {h}", ", house {h}"))
+                        .unwrap_or_default();
                     format!("{}, {}{haus}", f.quelle_titel, f.angabe)
                 }
-                None => "gelöschte Fundstelle".into(),
+                None => tr!("gelöschte Fundstelle", "deleted source entry").into(),
             })
         };
         let anders = |paare: Vec<(&str, String, String)>| {
@@ -399,7 +457,13 @@ impl Projekt {
                 let mut zeilen = Vec::new();
                 for k in personen {
                     let Some(id) = person_id(&self.conn, k)? else {
-                        namen.push("eine Person, die es nicht mehr gibt".into());
+                        namen.push(
+                            tr!(
+                                "eine Person, die es nicht mehr gibt",
+                                "a person who no longer exists"
+                            )
+                            .into(),
+                        );
                         continue;
                     };
                     let name = person_text(&self.conn, id)?;
@@ -410,8 +474,17 @@ impl Projekt {
                         .flat_map(|h| h.nennungen)
                         .map(|n| {
                             let jahr = n.jahr.map(|j| format!(" {j}")).unwrap_or_default();
-                            let ki = if n.ki_offen { " (KI, zu prüfen)" } else { "" };
-                            format!("{}, {}: {}{jahr}{ki}", n.quelle, n.angabe, n.rolle)
+                            let ki = if n.ki_offen {
+                                tr!(" (KI, zu prüfen)", " (AI, needs review)")
+                            } else {
+                                ""
+                            };
+                            format!(
+                                "{}, {}: {}{jahr}{ki}",
+                                n.quelle,
+                                n.angabe,
+                                crate::anzeige::rolle(&n.rolle)
+                            )
                         })
                         .collect();
                     let mut text = nennungen
@@ -421,12 +494,23 @@ impl Projekt {
                         .collect::<Vec<_>>()
                         .join("\n");
                     if nennungen.len() > BELEGE {
-                        text.push_str(&format!("\nund {} weitere", nennungen.len() - BELEGE));
+                        text.push_str(&trf!(
+                            "\nund {} weitere",
+                            "\nand {} more",
+                            nennungen.len() - BELEGE
+                        ));
                     }
                     zeilen.push((name.clone(), String::new(), text));
                     namen.push(name);
                 }
-                (format!("Zusammenführen: {}", namen.join(" und ")), zeilen)
+                (
+                    trf!(
+                        "Zusammenführen: {}",
+                        "Merge: {}",
+                        namen.join(tr!(" und ", " and "))
+                    ),
+                    zeilen,
+                )
             }
             VorschlagInhalt::Zuordnung {
                 zuordnung,
@@ -435,25 +519,37 @@ impl Projekt {
                 let haeuser: Option<String> = self
                     .conn
                     .query_row(
-                        "SELECT 'Nr. ' || a.hausnummer || ' (' || za.name || ') und Nr. ' || \
+                        "SELECT ?2 || a.hausnummer || ' (' || za.name || ?3 || \
                          b.hausnummer || ' (' || zb.name || ')' FROM haus_zuordnungen z \
                          JOIN houses a ON a.id = z.haus_id JOIN zaehlungen za ON za.id = a.zaehlung_id \
                          JOIN houses b ON b.id = z.ziel_id JOIN zaehlungen zb ON zb.id = b.zaehlung_id \
                          WHERE z.id = ?1",
-                        [zuordnung],
+                        params![
+                            zuordnung,
+                            tr!("Nr. ", "no. "),
+                            tr!(") und Nr. ", ") and no. ")
+                        ],
                         |r| r.get(0),
                     )
                     .optional()?;
-                let haeuser = haeuser.unwrap_or_else(|| "gelöschte Zuordnung".into());
+                let haeuser = haeuser
+                    .unwrap_or_else(|| tr!("gelöschte Zuordnung", "deleted assignment").into());
                 let titel = if *bestaetigen {
-                    format!("Dasselbe Haus: {haeuser}")
+                    trf!("Dasselbe Haus: {haeuser}", "The same house: {haeuser}")
                 } else {
-                    format!("Nicht dasselbe Haus: {haeuser}")
+                    trf!(
+                        "Nicht dasselbe Haus: {haeuser}",
+                        "Not the same house: {haeuser}"
+                    )
                 };
                 (titel, Vec::new())
             }
             VorschlagInhalt::FundstelleLoeschen { fundstelle } => (
-                format!("Fundstelle löschen: {}", wo(*fundstelle)?),
+                trf!(
+                    "Fundstelle löschen: {}",
+                    "Delete source entry: {}",
+                    wo(*fundstelle)?
+                ),
                 Vec::new(),
             ),
             VorschlagInhalt::FundstelleAendern { fundstelle, neu } => {
@@ -467,34 +563,69 @@ impl Projekt {
                         .unwrap_or_default())
                 };
                 (
-                    format!("Fundstelle ändern: {}", wo(*fundstelle)?),
+                    trf!(
+                        "Fundstelle ändern: {}",
+                        "Change source entry: {}",
+                        wo(*fundstelle)?
+                    ),
                     anders(vec![
-                        ("Quelle", titel_von(a.quelle)?, titel_von(neu.quelle)?),
-                        ("Angabe", a.angabe.clone(), neu.angabe.clone()),
-                        ("Haus", a.haus.clone(), neu.haus.clone()),
-                        ("Wortlaut", a.originaltext.clone(), neu.originaltext.clone()),
-                        ("Bemerkung", a.bemerkung.clone(), neu.bemerkung.clone()),
-                        ("Personen", nennungen_text(&a), nennungen_text(neu)),
+                        (
+                            tr!("Quelle", "Source"),
+                            titel_von(a.quelle)?,
+                            titel_von(neu.quelle)?,
+                        ),
+                        (tr!("Angabe", "Place"), a.angabe.clone(), neu.angabe.clone()),
+                        (tr!("Haus", "House"), a.haus.clone(), neu.haus.clone()),
+                        (
+                            tr!("Wortlaut", "Wording"),
+                            a.originaltext.clone(),
+                            neu.originaltext.clone(),
+                        ),
+                        (
+                            tr!("Bemerkung", "Remark"),
+                            a.bemerkung.clone(),
+                            neu.bemerkung.clone(),
+                        ),
+                        (
+                            tr!("Personen", "Persons"),
+                            nennungen_text(&a),
+                            nennungen_text(neu),
+                        ),
                     ]),
                 )
             }
             VorschlagInhalt::QuelleAendern { quelle, neu } => {
                 let q = self.quellen_info()?.into_iter().find(|q| q.id == *quelle);
                 let Some(q) = q else {
-                    return Ok(("Quelle ändern: gelöschte Quelle".into(), Vec::new()));
+                    return Ok((
+                        tr!(
+                            "Quelle ändern: gelöschte Quelle",
+                            "Change source: deleted source"
+                        )
+                        .into(),
+                        Vec::new(),
+                    ));
                 };
                 let t = |x: &Option<String>| x.clone().unwrap_or_default();
                 let j = |x: Option<i32>| x.map(|j| j.to_string()).unwrap_or_default();
                 (
-                    format!("Quelle ändern: {}", q.titel),
+                    trf!("Quelle ändern: {}", "Change source: {}", q.titel),
                     anders(vec![
-                        ("Titel", q.titel.clone(), neu.titel.clone()),
-                        ("Art", t(&q.typ), t(&neu.typ)),
-                        ("Signatur", t(&q.signatur), t(&neu.signatur)),
-                        ("Archiv", t(&q.archiv), t(&neu.archiv)),
-                        ("Von", j(q.von), j(neu.von)),
-                        ("Bis", j(q.bis), j(neu.bis)),
-                        ("Bearbeitung", t(&q.bearbeitung), t(&neu.bearbeitung)),
+                        (tr!("Titel", "Title"), q.titel.clone(), neu.titel.clone()),
+                        (tr!("Art", "Kind"), t(&q.typ), t(&neu.typ)),
+                        (
+                            tr!("Signatur", "Shelfmark"),
+                            t(&q.signatur),
+                            t(&neu.signatur),
+                        ),
+                        (tr!("Archiv", "Archive"), t(&q.archiv), t(&neu.archiv)),
+                        (tr!("Von", "From"), j(q.von), j(neu.von)),
+                        (tr!("Bis", "To"), j(q.bis), j(neu.bis)),
+                        (
+                            tr!("Bearbeitung", "Transcribed by"),
+                            t(&q.bearbeitung),
+                            t(&neu.bearbeitung),
+                        ),
                     ]),
                 )
             }
@@ -513,11 +644,19 @@ impl Projekt {
                 .optional()?;
             let Some((inhalt, vorher)) = da else {
                 return Err(Fehler::Ungueltig(
-                    "Dieser Vorschlag ist nicht mehr offen.".into(),
+                    tr!(
+                        "Dieser Vorschlag ist nicht mehr offen.",
+                        "This suggestion is no longer open."
+                    )
+                    .into(),
                 ));
             };
-            let inhalt: VorschlagInhalt = serde_json::from_str(&inhalt)
-                .map_err(|e| Fehler::Ungueltig(format!("Vorschlag nicht lesbar: {e}")))?;
+            let inhalt: VorschlagInhalt = serde_json::from_str(&inhalt).map_err(|e| {
+                Fehler::Ungueltig(trf!(
+                    "Vorschlag nicht lesbar: {e}",
+                    "Suggestion cannot be read: {e}"
+                ))
+            })?;
             if let Some(h) = hindernis(&s.tx, &inhalt, &vorher)? {
                 return Err(Fehler::Ungueltig(h));
             }

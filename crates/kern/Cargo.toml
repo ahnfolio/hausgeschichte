@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+sprache = { path = "../sprache" }
 regex = "1.13.1"
 # SVG-Pläne lesen: dieselben Versionen, die iced über usvg schon mitbringt
 roxmltree = "0.20.0"

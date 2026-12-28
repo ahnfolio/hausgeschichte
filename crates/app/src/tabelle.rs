@@ -9,6 +9,7 @@ use iced::{Alignment, Element, Length};
 use import_tabelle::{Beginn, Spalte, buchstabe};
 use kern::NeueQuelle;
 
+use crate::anzeige;
 use crate::app::{
     App, ImportSchritt, Message, ProjektTab, QuelleEntwurf, QuellenFeld, TabellenImport, Workspace,
 };
@@ -21,9 +22,10 @@ const EINTRAEGE_SICHTBAR: usize = 60;
 
 /// Liest die Tabelle und öffnet den Assistenten im aktiven Projekt.
 pub fn starten(app: &mut App, pfad: &Path) -> Result<(), String> {
-    let p = app
-        .projekt_mut()
-        .ok_or("Bitte zuerst ein Projekt öffnen oder anlegen.")?;
+    let p = app.projekt_mut().ok_or(tr!(
+        "Bitte zuerst ein Projekt öffnen oder anlegen.",
+        "Please open or create a project first."
+    ))?;
     let tabelle = import_tabelle::lesen(pfad)?;
     let titel = pfad
         .file_stem()
@@ -52,14 +54,21 @@ fn jahr(feld: &str, wert: &str) -> Result<Option<i32>, String> {
     if wert.is_empty() {
         return Ok(None);
     }
-    wert.parse::<i32>()
-        .map(Some)
-        .map_err(|_| format!("„{wert}“ ist kein Jahr ({feld}). Bitte eine Zahl wie 1820 eingeben."))
+    wert.parse::<i32>().map(Some).map_err(|_| {
+        trf!(
+            "„{wert}“ ist kein Jahr ({feld}). Bitte eine Zahl wie 1820 eingeben.",
+            "“{wert}” is not a year ({feld}). Please enter a number such as 1820."
+        )
+    })
 }
 
 fn neue_quelle(e: &QuelleEntwurf) -> Result<NeueQuelle, String> {
     if e.titel.trim().is_empty() {
-        return Err("Bitte der Quelle einen Titel geben.".into());
+        return Err(tr!(
+            "Bitte der Quelle einen Titel geben.",
+            "Please give the source a title."
+        )
+        .into());
     }
     let leer = |t: &str| Some(t.trim().to_string()).filter(|t| !t.is_empty());
     Ok(NeueQuelle {
@@ -67,8 +76,8 @@ fn neue_quelle(e: &QuelleEntwurf) -> Result<NeueQuelle, String> {
         typ: None,
         signatur: leer(&e.signatur),
         archiv: leer(&e.archiv),
-        von: jahr("von", &e.von)?,
-        bis: jahr("bis", &e.bis)?,
+        von: jahr(tr!("von", "from"), &e.von)?,
+        bis: jahr(tr!("bis", "to"), &e.bis)?,
         bearbeitung: leer(&e.bearbeitung),
     })
 }
@@ -120,7 +129,14 @@ pub fn update(app: &mut App, m: Message) {
             ImportSchritt::Spalten => {
                 match import_tabelle::eintraege_mit(&imp.tabelle, &imp.zuordnung, &regeln) {
                     Ok(e) if e.is_empty() => {
-                        meldung = Some(("Die Tabelle ergibt keine Einträge.".into(), true));
+                        meldung = Some((
+                            tr!(
+                                "Die Tabelle ergibt keine Einträge.",
+                                "The table does not contain any entries."
+                            )
+                            .into(),
+                            true,
+                        ));
                     }
                     Ok(e) => {
                         imp.eintraege = e;
@@ -142,7 +158,10 @@ pub fn update(app: &mut App, m: Message) {
 }
 
 fn importieren(p: &mut ProjektTab) -> Result<(String, bool), String> {
-    let imp = p.tabellen_import.as_ref().ok_or("Kein Import offen.")?;
+    let imp = p
+        .tabellen_import
+        .as_ref()
+        .ok_or(tr!("Kein Import offen.", "No import open."))?;
     let quelle = neue_quelle(&imp.quelle)?;
     let zaehlung = imp.zaehlung;
     let eintraege = if imp.eintraege.is_empty() {
@@ -151,7 +170,7 @@ fn importieren(p: &mut ProjektTab) -> Result<(String, bool), String> {
     } else {
         imp.eintraege.clone()
     };
-    let z = p.aendern("Tabelle importieren", |pr| {
+    let z = p.aendern(tr!("Tabelle importieren", "Import table"), |pr| {
         import_tabelle::speichern(pr, &quelle, zaehlung, &eintraege)
     })?;
     p.tabellen_import = None;
@@ -161,13 +180,14 @@ fn importieren(p: &mut ProjektTab) -> Result<(String, bool), String> {
     p.fundstellen_nur_pruefen = false;
     p.neu_laden().map_err(|e| e.to_string())?;
     Ok((
-        format!(
+        trf!(
             "Importiert: {} Fundstellen, {} Personen, {} Häuser{}. {} Fundstellen sind zu prüfen.",
+            "Imported: {} source entries, {} persons, {} houses{}. {} source entries need review.",
             z.fundstellen,
             z.personen,
             z.haeuser,
             if z.gebaeude > 0 {
-                format!(", {} Gebäudewerte", z.gebaeude)
+                trf!(", {} Gebäudewerte", ", {} building values", z.gebaeude)
             } else {
                 String::new()
             },
@@ -197,7 +217,7 @@ fn gebaeude_zeile(gebaeude: &[kern::ErfasstesGebaeude]) -> String {
             s
         })
         .collect();
-    format!("Gebäude: {}", teile.join(", "))
+    trf!("Gebäude: {}", "Buildings: {}", teile.join(", "))
 }
 
 fn schritte(aktuell: ImportSchritt) -> Element<'static, Message> {
@@ -207,9 +227,14 @@ fn schritte(aktuell: ImportSchritt) -> Element<'static, Message> {
         ImportSchritt::Vorschau => n.cmp(&4),
     };
     let mut zeile = row![].spacing(18).align_y(Alignment::Center);
-    for (i, name) in ["Datei", "Quelle", "Spalten", "Vorschau und Prüfgründe"]
-        .into_iter()
-        .enumerate()
+    for (i, name) in [
+        tr!("Datei", "File"),
+        tr!("Quelle", "Source"),
+        tr!("Spalten", "Columns"),
+        tr!("Vorschau und Prüfgründe", "Preview and reasons for review"),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let lage = nummer(i + 1);
         let fertig = lage == std::cmp::Ordering::Less;
@@ -276,7 +301,7 @@ fn knoepfe<'a>(zurueck: bool, weiter: &'a str, nachricht: Message) -> Element<'a
     let mut r = row![Space::new().width(Length::Fill)].spacing(10);
     if zurueck {
         r = r.push(
-            button(t("Zurück"))
+            button(t(tr!("Zurück", "Back")))
                 .padding([7, 16])
                 .style(stil::knopf)
                 .on_press(Message::ImpZurueck),
@@ -297,7 +322,10 @@ fn quelle_schritt<'a>(p: &'a ProjektTab, imp: &'a TabellenImport) -> Element<'a,
         let liste = crate::zaehlungen::wahl(&p.zaehlungen);
         let gewaehlt = liste.iter().find(|w| Some(w.id) == imp.zaehlung).cloned();
         column![
-            klein("Zählung der Hausnummern in dieser Tabelle"),
+            klein(tr!(
+                "Zählung der Hausnummern in dieser Tabelle",
+                "Numbering of the houses in this table"
+            )),
             pick_list(liste, gewaehlt, |w: crate::zaehlungen::ZaehlungWahl| {
                 Message::ImpZaehlung(w.id)
             })
@@ -314,21 +342,32 @@ fn quelle_schritt<'a>(p: &'a ProjektTab, imp: &'a TabellenImport) -> Element<'a,
     column![
         container(
             column![
-                halbfett("Quelle", 16),
-                text("Die Tabelle wird eine neue Quelle; jeder Eintrag darin eine Fundstelle.")
-                    .size(13)
-                    .font(stil::SANS)
-                    .style(stil::text2),
+                halbfett(tr!("Quelle", "Source"), 16),
+                text(tr!(
+                    "Die Tabelle wird eine neue Quelle; jeder Eintrag darin eine Fundstelle.",
+                    "The table becomes a new source, and each entry in it a source entry."
+                ))
+                .size(13)
+                .font(stil::SANS)
+                .style(stil::text2),
                 row![
-                    feld("Titel", &e.titel, QuellenFeld::Titel),
-                    feld("Signatur", &e.signatur, QuellenFeld::Signatur),
-                    feld("Archiv", &e.archiv, QuellenFeld::Archiv)
+                    feld(tr!("Titel", "Title"), &e.titel, QuellenFeld::Titel),
+                    feld(
+                        tr!("Signatur", "Shelfmark"),
+                        &e.signatur,
+                        QuellenFeld::Signatur
+                    ),
+                    feld(tr!("Archiv", "Archive"), &e.archiv, QuellenFeld::Archiv)
                 ]
                 .spacing(12),
                 row![
-                    feld("Von", &e.von, QuellenFeld::Von),
-                    feld("Bis", &e.bis, QuellenFeld::Bis),
-                    feld("Bearbeitung", &e.bearbeitung, QuellenFeld::Bearbeitung)
+                    feld(tr!("Von", "From"), &e.von, QuellenFeld::Von),
+                    feld(tr!("Bis", "To"), &e.bis, QuellenFeld::Bis),
+                    feld(
+                        tr!("Bearbeitung", "Transcribed by"),
+                        &e.bearbeitung,
+                        QuellenFeld::Bearbeitung
+                    )
                 ]
                 .spacing(12),
                 zaehlung,
@@ -338,7 +377,7 @@ fn quelle_schritt<'a>(p: &'a ProjektTab, imp: &'a TabellenImport) -> Element<'a,
         .padding([16, 18])
         .width(Length::Fill)
         .style(stil::karte),
-        knoepfe(false, "Weiter", Message::ImpWeiter),
+        knoepfe(false, tr!("Weiter", "Next"), Message::ImpWeiter),
     ]
     .spacing(16)
     .into()
@@ -362,8 +401,8 @@ struct BeginnWahl(Beginn);
 impl std::fmt::Display for BeginnWahl {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self.0 {
-            Beginn::JedeZeile => "jeder Zeile",
-            Beginn::Hausnummer => "einer Zeile mit Hausnummer",
+            Beginn::JedeZeile => tr!("jeder Zeile", "every line"),
+            Beginn::Hausnummer => tr!("einer Zeile mit Hausnummer", "a line with a house number"),
         })
     }
 }
@@ -385,9 +424,13 @@ fn spalten_schritt(imp: &TabellenImport) -> Element<'_, Message> {
     let z = &imp.zuordnung;
     let n = imp.tabelle.spalten();
     let einstellungen = row![
-        halbfett("Was steht in welcher Spalte?", 17).width(Length::Fill),
+        halbfett(
+            tr!("Was steht in welcher Spalte?", "What is in which column?"),
+            17
+        )
+        .width(Length::Fill),
         row![
-            t("Daten ab Zeile"),
+            t(tr!("Daten ab Zeile", "Data from line")),
             pick_list(
                 imp.tabelle
                     .zeilen
@@ -410,7 +453,7 @@ fn spalten_schritt(imp: &TabellenImport) -> Element<'_, Message> {
         .spacing(8)
         .align_y(Alignment::Center),
         row![
-            t("Ein Eintrag beginnt bei"),
+            t(tr!("Ein Eintrag beginnt bei", "An entry begins at")),
             pick_list(
                 [
                     BeginnWahl(Beginn::JedeZeile),
@@ -427,7 +470,7 @@ fn spalten_schritt(imp: &TabellenImport) -> Element<'_, Message> {
         .spacing(8)
         .align_y(Alignment::Center),
         row![
-            t("Rolle ohne Angabe"),
+            t(tr!("Rolle ohne Angabe", "Role if not given")),
             text_input(import_tabelle::STANDARD_ROLLE, &z.standard_rolle)
                 .on_input(Message::ImpRolle)
                 .font(stil::SANS)
@@ -445,7 +488,7 @@ fn spalten_schritt(imp: &TabellenImport) -> Element<'_, Message> {
     // Kopf: Bedeutung je Spalte, darunter die Buchstaben
     let mut wahl = row![Space::new().width(NUMMERBREITE)].spacing(0);
     let mut buchstaben = row![
-        container(klein("Zeile"))
+        container(klein(tr!("Zeile", "Line")))
             .width(NUMMERBREITE)
             .padding([4, 8])
     ];
@@ -536,19 +579,27 @@ fn spalten_schritt(imp: &TabellenImport) -> Element<'_, Message> {
     .style(stil::karte)
     .width(Length::Fill)
     .height(Length::Fill);
-    let mut hinweis = String::from("Die blaue Linie zeigt, wo ein neuer Eintrag beginnt.");
+    let mut hinweis = String::from(tr!(
+        "Die blaue Linie zeigt, wo ein neuer Eintrag beginnt.",
+        "The blue line shows where a new entry begins."
+    ));
     if rest > 0 {
-        hinweis.push_str(&format!(
+        hinweis.push_str(&trf!(
             " Gezeigt sind die ersten {ZEILEN_SICHTBAR} Zeilen; importiert werden alle {}.",
+            " Shown are the first {ZEILEN_SICHTBAR} lines; all {} are imported.",
             imp.tabelle.zeilen.len()
         ));
     }
     column![
-        klein(format!("Quelle: {}", imp.quelle.titel.trim())),
+        klein(trf!("Quelle: {}", "Source: {}", imp.quelle.titel.trim())),
         einstellungen,
         tabelle,
         klein(hinweis),
-        knoepfe(true, "Weiter zur Vorschau", Message::ImpWeiter),
+        knoepfe(
+            true,
+            tr!("Weiter zur Vorschau", "Continue to preview"),
+            Message::ImpWeiter
+        ),
     ]
     .spacing(12)
     .into()
@@ -568,15 +619,15 @@ fn vorschau_schritt(imp: &TabellenImport) -> Element<'_, Message> {
             .into()
     };
     let mut kopf = row![
-        zahl(e.len(), "Fundstellen"),
-        zahl(nennungen, "Personen-Nennungen"),
-        zahl(haeuser.len(), "Häuser"),
+        zahl(e.len(), tr!("Fundstellen", "Source entries")),
+        zahl(nennungen, tr!("Personen-Nennungen", "Mentions of persons")),
+        zahl(haeuser.len(), tr!("Häuser", "Houses")),
     ]
     .spacing(36);
     if gebaeude > 0 {
-        kopf = kopf.push(zahl(gebaeude, "Gebäude"));
+        kopf = kopf.push(zahl(gebaeude, tr!("Gebäude", "Buildings")));
     }
-    let kopf = kopf.push(zahl(pruefen, "zu prüfen"));
+    let kopf = kopf.push(zahl(pruefen, tr!("zu prüfen", "to review")));
 
     // zuerst die Einträge mit Prüfgründen, damit sie nicht untergehen
     let mut reihenfolge: Vec<&import_tabelle::Eintrag> = e.iter().collect();
@@ -584,7 +635,7 @@ fn vorschau_schritt(imp: &TabellenImport) -> Element<'_, Message> {
     let mut liste = column![].spacing(0);
     for eintrag in reihenfolge.into_iter().take(EINTRAEGE_SICHTBAR) {
         let wo = match &eintrag.haus {
-            Some(nr) => format!("{}, Haus {nr}", eintrag.stelle),
+            Some(nr) => trf!("{}, Haus {nr}", "{}, house {nr}", eintrag.stelle),
             None => eintrag.stelle.clone(),
         };
         let namen: Vec<String> = eintrag
@@ -593,7 +644,7 @@ fn vorschau_schritt(imp: &TabellenImport) -> Element<'_, Message> {
             .map(|n| {
                 let mut s = format!(
                     "{}: {}",
-                    n.rolle,
+                    anzeige::rolle(&n.rolle),
                     format!("{} {}", n.vorname, n.nachname).trim()
                 );
                 if let Some(b) = &n.beruf {
@@ -609,13 +660,18 @@ fn vorschau_schritt(imp: &TabellenImport) -> Element<'_, Message> {
             row![
                 halbfett(wo, 14).width(Length::Fill),
                 klein(if eintrag.zeilen.0 == eintrag.zeilen.1 {
-                    format!("Zeile {}", eintrag.zeilen.0)
+                    trf!("Zeile {}", "Line {}", eintrag.zeilen.0)
                 } else {
-                    format!("Zeilen {}–{}", eintrag.zeilen.0, eintrag.zeilen.1)
+                    trf!(
+                        "Zeilen {}–{}",
+                        "Lines {}–{}",
+                        eintrag.zeilen.0,
+                        eintrag.zeilen.1
+                    )
                 })
             ],
             text(if namen.is_empty() {
-                "keine Person".to_string()
+                tr!("keine Person", "no person").to_string()
             } else {
                 namen.join(" · ")
             })
@@ -634,7 +690,7 @@ fn vorschau_schritt(imp: &TabellenImport) -> Element<'_, Message> {
         }
         for g in &eintrag.pruefgruende {
             spalte = spalte.push(
-                text(g.clone())
+                text(anzeige::pruefgrund(g))
                     .size(12)
                     .font(stil::SANS)
                     .style(stil::bernstein),
@@ -654,17 +710,18 @@ fn vorschau_schritt(imp: &TabellenImport) -> Element<'_, Message> {
     .spacing(8)
     .height(Length::Fill);
     if rest > 0 {
-        unten = unten.push(klein(format!(
+        unten = unten.push(klein(trf!(
             "Gezeigt sind {EINTRAEGE_SICHTBAR} von {} Einträgen, die mit Prüfgründen zuerst.",
+            "Shown are {EINTRAEGE_SICHTBAR} of {} entries, those with reasons for review first.",
             e.len()
         )));
     }
     column![
-        klein(format!("Quelle: {}", imp.quelle.titel.trim())),
+        klein(trf!("Quelle: {}", "Source: {}", imp.quelle.titel.trim())),
         kopf,
         unten,
-        klein("Einträge mit Prüfgründen werden importiert und stehen danach unter Prüfen. Nichts wird geraten."),
-        knoepfe(true, "Importieren", Message::ImpImportieren),
+        klein(tr!("Einträge mit Prüfgründen werden importiert und stehen danach unter Prüfen. Nichts wird geraten.", "Entries with reasons for review are imported and then appear under Review. Nothing is guessed.")),
+        knoepfe(true, tr!("Importieren", "Import"), Message::ImpImportieren),
     ]
     .spacing(14)
     .into()
@@ -680,17 +737,22 @@ pub fn ansicht<'a>(p: &'a ProjektTab, imp: &'a TabellenImport) -> Element<'a, Me
     let kopf = container(
         row![
             column![
-                halbfett("Tabelle importieren", 22),
-                klein(format!(
+                halbfett(tr!("Tabelle importieren", "Import table"), 22),
+                klein(trf!(
                     "{datei}, {} Zeilen mit Inhalt",
+                    "{datei}, {} lines with content",
                     imp.tabelle.zeilen.len()
                 )),
-                klein(format!("Neue Quelle im Projekt „{}“", p.name)),
+                klein(trf!(
+                    "Neue Quelle im Projekt „{}“",
+                    "New source in the project “{}”",
+                    p.name
+                )),
             ]
             .spacing(2)
             .width(Length::Fill),
             schritte(imp.schritt),
-            button(t("Abbrechen"))
+            button(t(tr!("Abbrechen", "Cancel")))
                 .padding([6, 12])
                 .style(stil::knopf)
                 .on_press(Message::ImpAbbrechen),

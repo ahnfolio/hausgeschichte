@@ -69,16 +69,16 @@ impl Umfeld {
         };
         let mut aus = Vec::new();
         if let Some(n) = treffer(&self.ehepartner, &b.ehepartner) {
-            aus.push(format!("beide mit {n} verheiratet"));
+            aus.push(trf!("beide mit {n} verheiratet", "both married to {n}"));
         }
         if let Some(n) = treffer(&self.kinder, &b.kinder) {
-            aus.push(format!("beide mit einem Kind {n}"));
+            aus.push(trf!("beide mit einem Kind {n}", "both with a child {n}"));
         }
         if let Some(n) = eins(&self.vater, &b.vater) {
-            aus.push(format!("beide mit Vater {n}"));
+            aus.push(trf!("beide mit Vater {n}", "both with father {n}"));
         }
         if let Some(n) = eins(&self.mutter, &b.mutter) {
-            aus.push(format!("beide mit Mutter {n}"));
+            aus.push(trf!("beide mit Mutter {n}", "both with mother {n}"));
         }
         aus
     }
@@ -92,7 +92,7 @@ impl Umfeld {
         self.berufe
             .iter()
             .find(gleich)
-            .map(|n| format!("beide {n}"))
+            .map(|n| trf!("beide {n}", "both {n}"))
     }
 
     /// Familie und Beruf zusammen.

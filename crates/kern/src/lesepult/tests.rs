@@ -209,7 +209,7 @@ fn beschaedigte_und_fremde_dateien() {
         art(anders.as_bytes()),
         Lesefehler::Unvollstaendig(_)
     ));
-    let neuer = BEISPIEL.replace("aufbereitung/1", "aufbereitung/2");
+    let neuer = BEISPIEL.replace("aufbereitung/1", "aufbereitung/3");
     assert!(matches!(art(neuer.as_bytes()), Lesefehler::Format(..)));
     // unbekannte Felder werden überlesen
     let mut v: Value = serde_json::from_str(BEISPIEL).unwrap();

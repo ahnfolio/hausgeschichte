@@ -4,6 +4,7 @@ mod gemeinsam;
 
 use gemeinsam::haselbronn;
 use hausgeschichte_app::app::{Menue, Message};
+use hausgeschichte_app::titel;
 use iced_test::simulator;
 
 #[test]
@@ -101,7 +102,10 @@ fn bearbeiten_menue_nennt_den_schritt() {
     let _ = app.update(Message::AlsGeprueft);
     let _ = app.update(Message::MenueUmschalten(Menue::Bearbeiten));
     let mut ui = simulator(app.view());
-    assert!(ui.find("Als geprüft markieren").is_ok());
+    assert_eq!(
+        titel::verlauf_tipp("Rückgängig", Some("Als geprüft markieren"), "Strg+Z"),
+        "Rückgängig: Als geprüft markieren (Strg+Z)"
+    );
     ui.click("Rückgängig").unwrap();
     assert!(
         ui.into_messages()

@@ -97,14 +97,15 @@ pub fn update(app: &mut App, n: Nachricht) {
         Nachricht::Schreiben => {
             let formen: Vec<String> = z.gewaehlt.iter().cloned().collect();
             let ziel = z.ziel.trim().to_string();
-            let ergebnis = p.aendern("Familienname vereinheitlichen", |pr| {
-                pr.familienname_vereinheitlichen(&formen, &ziel)
-            });
+            let ergebnis = p.aendern(
+                tr!("Familienname vereinheitlichen", "Unify family name"),
+                |pr| pr.familienname_vereinheitlichen(&formen, &ziel),
+            );
             let geladen = p.neu_laden();
             match (ergebnis, geladen) {
                 (Ok(n), Ok(())) => app.melden(
-                    format!(
-                        "{} heißen jetzt „{ziel}“. Die Schreibweise der Quelle bleibt an jeder Nennung. Strg+Z nimmt es zurück.",
+                    trf!(
+                        "{} heißen jetzt „{ziel}“. Die Schreibweise der Quelle bleibt an jeder Nennung. Strg+Z nimmt es zurück.", "{} are now called “{ziel}”. The spelling of the source is kept with every mention. Ctrl+Z undoes it.",
                         personen(n)
                     ),
                     false,
@@ -118,8 +119,8 @@ pub fn update(app: &mut App, n: Nachricht) {
 
 fn personen(n: usize) -> String {
     match n {
-        1 => "1 Person".into(),
-        n => format!("{n} Personen"),
+        1 => tr!("1 Person", "1 person").into(),
+        n => trf!("{n} Personen", "{n} persons"),
     }
 }
 
@@ -149,8 +150,9 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
     }
     if sichtbar.len() > LISTE_MAX {
         l = l.push(
-            container(klein(format!(
+            container(klein(trf!(
                 "und {} weitere, bitte suchen",
+                "and {} more, please search",
                 sichtbar.len() - LISTE_MAX
             )))
             .padding([10, 14]),
@@ -160,7 +162,7 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
         container(crate::namen::umschalter(p)).padding(12),
         ui::linie(),
         container(
-            text_input("Name suchen", &p.familien.suche)
+            text_input(tr!("Name suchen", "Search name"), &p.familien.suche)
                 .on_input(|s| Message::Familien(Nachricht::Suche(s)))
                 .font(stil::SANS)
                 .size(14)
@@ -179,14 +181,22 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
 
 fn form<'a>(z: &'a Zustand, f: &'a Namensform) -> Element<'a, Message> {
     let name = f.name.clone();
-    let mut angaben = format!(
+    let mut angaben = trf!(
+        "{} in {} {}",
         "{} in {} {}",
         personen(f.personen),
         f.haeuser,
-        if f.haeuser == 1 { "Haus" } else { "Häusern" }
+        if f.haeuser == 1 {
+            tr!("Haus", "House")
+        } else {
+            tr!("Häusern", "houses")
+        }
     );
     if f.nur_aehnlich {
-        angaben.push_str(" · nur ähnlich, vielleicht eine andere Familie");
+        angaben.push_str(tr!(
+            " · nur ähnlich, vielleicht eine andere Familie",
+            " · only similar, perhaps another family"
+        ));
     }
     row![
         checkbox(z.gewaehlt.contains(&f.name))
@@ -198,12 +208,16 @@ fn form<'a>(z: &'a Zustand, f: &'a Namensform) -> Element<'a, Message> {
             .style(stil::kaestchen)
             .width(Length::FillPortion(2)),
         klein(angaben).size(13).width(Length::FillPortion(4)),
-        button(text("diesen Namen nehmen").size(13).font(stil::SANS))
-            .padding([4, 10])
-            .style(stil::knopf)
-            .on_press_maybe(
-                (z.ziel != f.name).then(|| Message::Familien(Nachricht::Ziel(f.name.clone())))
-            ),
+        button(
+            text(tr!("diesen Namen nehmen", "use this name"))
+                .size(13)
+                .font(stil::SANS)
+        )
+        .padding([4, 10])
+        .style(stil::knopf)
+        .on_press_maybe(
+            (z.ziel != f.name).then(|| Message::Familien(Nachricht::Ziel(f.name.clone())))
+        ),
     ]
     .spacing(12)
     .align_y(Alignment::Center)
@@ -216,8 +230,11 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     let mitte: Element<'_, Message> = match sichtbar.get(z.pos) {
         None => container(
             column![
-                halbfett("Nichts zu vereinheitlichen", 22),
-                t("Kein Familienname ist hier verschieden geschrieben.")
+                halbfett(tr!("Nichts zu vereinheitlichen", "Nothing to unify"), 22),
+                t(tr!(
+                    "Kein Familienname ist hier verschieden geschrieben.",
+                    "No family name is spelled in different ways here."
+                ))
             ]
             .spacing(6),
         )
@@ -242,8 +259,8 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
             scrollable(
                 column![
                     column![
-                        halbfett("Derselbe Familienname?", 22),
-                        text("Angehakte Schreibungen bekommen in allen Häusern denselben Familiennamen. Was in der Quelle steht, bleibt an jeder Nennung. Zusammengeführt wird dabei niemand.")
+                        halbfett(tr!("Derselbe Familienname?", "The same family name?"), 22),
+                        text(tr!("Angehakte Schreibungen bekommen in allen Häusern denselben Familiennamen. Was in der Quelle steht, bleibt an jeder Nennung. Zusammengeführt wird dabei niemand.", "Ticked spellings get the same family name in all houses. What the source says is kept with every mention. Nobody is merged by this."))
                             .size(13)
                             .font(stil::SANS)
                             .style(stil::text2),
@@ -254,8 +271,8 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                         .width(Length::Fill)
                         .style(stil::karte),
                     row![
-                        t("Gemeinsamer Name"),
-                        text_input("Familienname", &z.ziel)
+                        t(tr!("Gemeinsamer Name", "Shared name")),
+                        text_input(tr!("Familienname", "Family name"), &z.ziel)
                             .on_input(|s| Message::Familien(Nachricht::Ziel(s)))
                             .font(stil::SANS)
                             .size(14)
@@ -263,9 +280,9 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                             .width(240)
                             .style(stil::feld),
                         button(t(if bereit {
-                            format!("{} so schreiben", personen(betroffen))
+                            trf!("{} so schreiben", "Spell {} this way", personen(betroffen))
                         } else {
-                            "So schreiben".into()
+                            tr!("So schreiben", "Spell this way").into()
                         }))
                         .padding([7, 14])
                         .style(stil::knopf_primaer)

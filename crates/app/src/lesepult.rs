@@ -17,6 +17,7 @@ use kern::lesepult::{
 };
 use kern::{FundstelleDetail, HausAnsicht, NennungDetail};
 
+use crate::anzeige;
 use crate::app::{App, Message, ProjektTab, PruefArt, Tab, Workspace};
 use crate::stil;
 use crate::ui::{self, halbfett, klein, t};
@@ -43,7 +44,7 @@ pub enum Dateizustand {
     /// Unvollständig: ab dann noch einmal.
     Warten(Instant),
     /// Gemeldet; erst eine neue Fassung wird wieder gelesen.
-    Aufgegeben,
+    Aufgegeben(String),
 }
 
 /// Eine Übergabe, die auf den Menschen wartet.
@@ -205,12 +206,20 @@ impl ProjektTab {
         u: &Uebergabe,
         zuordnung: Option<&Zuordnung>,
     ) -> Result<Bericht, String> {
-        self.projekt
-            .lesepult_sichern(u.herkunft())
-            .map_err(|e| format!("Keine Sicherung möglich, deshalb nichts übernommen: {e}"))?;
-        let bericht = self.aendern(&format!("Aus Lesepult übernehmen ({})", u.titel()), |pr| {
-            pr.lesepult_uebernehmen(u, zuordnung)
+        self.projekt.lesepult_sichern(u.herkunft()).map_err(|e| {
+            trf!(
+                "Keine Sicherung möglich, deshalb nichts übernommen: {e}",
+                "No backup possible, so nothing was taken over: {e}"
+            )
         })?;
+        let bericht = self.aendern(
+            &trf!(
+                "Aus Lesepult übernehmen ({})",
+                "Take over from Lesepult ({})",
+                u.titel()
+            ),
+            |pr| pr.lesepult_uebernehmen(u, zuordnung),
+        )?;
         self.neu_laden_mit_stellen()?;
         Ok(bericht)
     }
@@ -254,8 +263,9 @@ impl ProjektTab {
                         Err(e) => {
                             self.lesepult.gescheitert.insert(u.pruefsumme.clone());
                             meldungen.push((
-                                format!(
+                                trf!(
                                     "{}: Übernahme aus dem Lesepult gescheitert. {e}",
+                                    "{}: taking over from Lesepult failed. {e}",
                                     self.name
                                 ),
                                 true,
@@ -267,13 +277,16 @@ impl ProjektTab {
                     if self.lesepult.gemeldet.insert(u.pruefsumme.clone()) =>
                 {
                     let was = if lage == Lage::NichtNeuer {
-                        "ist nicht neuer als das schon Eingelesene"
+                        tr!(
+                            "ist nicht neuer als das schon Eingelesene",
+                            "is not newer than what has already been read in"
+                        )
                     } else {
-                        "liegt zum Einlesen bereit"
+                        tr!("liegt zum Einlesen bereit", "is ready to be read in")
                     };
                     meldungen.push((
-                        format!(
-                            "{}: „{}“ aus dem Lesepult {was}. Ansehen unter „Prüfen › Aus Lesepult“.",
+                        trf!(
+                            "{}: „{}“ aus dem Lesepult {was}. Ansehen unter „Prüfen › Aus Lesepult“.", "{}: “{}” from Lesepult {was}. View under “Review › From Lesepult”.",
                             self.name,
                             u.titel()
                         ),
@@ -282,8 +295,9 @@ impl ProjektTab {
                 }
                 Lage::Rueckgabe if self.lesepult.gemeldet.insert(u.pruefsumme.clone()) => {
                     meldungen.push((
-                        format!(
+                        trf!(
                             "{}: Aus dem Lesepult kommt „{}“ zurück. Ansehen unter „Prüfen › Aus Lesepult“.",
+                            "{}: “{}” comes back from Lesepult. See “Review › From Lesepult”.",
                             self.name,
                             u.titel()
                         ),
@@ -310,21 +324,42 @@ impl ProjektTab {
         }
         let mut teile = Vec::new();
         if b.neu > 0 {
-            teile.push(anzahl(b.neu, "neuer Eintrag", "neue Einträge"));
+            teile.push(anzahl(
+                b.neu,
+                tr!("neuer Eintrag", "new entry"),
+                tr!("neue Einträge", "new entries"),
+            ));
         }
         if b.geaendert > 0 {
-            teile.push(anzahl(b.geaendert, "geänderter", "geänderte"));
+            teile.push(anzahl(
+                b.geaendert,
+                tr!("geänderter", "changed"),
+                tr!("geänderte", "changed"),
+            ));
         }
         let mut s = format!("{}: ", self.name);
         s.push_str(&if teile.is_empty() {
-            "Aus dem Lesepult nichts Neues.".to_string()
+            tr!(
+                "Aus dem Lesepult nichts Neues.",
+                "Nothing new from Lesepult."
+            )
+            .to_string()
         } else {
-            format!("{} aus dem Lesepult übernommen.", teile.join(", "))
+            trf!(
+                "{} aus dem Lesepult übernommen.",
+                "{} taken over from Lesepult.",
+                teile.join(", ")
+            )
         });
         if b.fragen > 0 {
-            s.push_str(&format!(
+            s.push_str(&trf!(
                 " {} unter „Prüfen › Aus Lesepult“.",
-                anzahl(b.fragen, "Frage", "Fragen")
+                " {} under “Review › From Lesepult”.",
+                anzahl(
+                    b.fragen,
+                    tr!("Frage", "question"),
+                    tr!("Fragen", "questions")
+                )
             ));
         }
         Some(s)
@@ -483,8 +518,13 @@ fn ablegen(
             Dateizustand::Warten(Instant::now() + WARTEN)
         }
         Err(e) => {
-            meldung = Some(format!("{name}: {e}"));
-            Dateizustand::Aufgegeben
+            // Das Lesepult schreibt nach jeder Änderung neu; am Format ändert das nichts.
+            let schon =
+                matches!(e, Lesefehler::Format(..)) && !p.lesepult.gemeldet.insert(e.to_string());
+            if !schon {
+                meldung = Some(format!("{name}: {e}"));
+            }
+            Dateizustand::Aufgegeben(e.to_string())
         }
     };
     match meldung {
@@ -501,13 +541,18 @@ fn von_hand_oeffnen(
 ) -> Result<Option<String>, String> {
     let lage = p.projekt.lesepult_lage(&u).map_err(|e| e.to_string())?;
     match lage {
-        Lage::AnderesZiel => Err(format!(
+        Lage::AnderesZiel => Err(trf!(
             "„{}“ ist im Lesepult für eine andere Projektdatei bestimmt, nicht für „{}“. Bitte das richtige Dorf öffnen oder im Lesepult dieses auswählen.",
+            "In Lesepult, “{}” is meant for another project file, not for “{}”. Please open the right village or choose this one in Lesepult.",
             u.titel(),
             p.name
         )),
         Lage::FremdeAusleihe => Err(fremde_ausleihe(&u)),
-        Lage::Unveraendert => Ok(Some(format!("„{}“ ist schon eingelesen.", u.titel()))),
+        Lage::Unveraendert => Ok(Some(trf!(
+            "„{}“ ist schon eingelesen.",
+            "“{}” has already been read in.",
+            u.titel()
+        ))),
         Lage::Rueckgabe => {
             rueckgabe_ansehen(p, u)?;
             zeigen(p);
@@ -536,15 +581,16 @@ fn von_hand_oeffnen(
         Lage::Uebernehmen { .. } => {
             let b = p.lesepult_uebernehmen(&u, None)?;
             Ok(Some(p.bericht_text(&b).unwrap_or_else(|| {
-                format!("„{}“: nichts Neues.", u.titel())
+                trf!("„{}“: nichts Neues.", "“{}”: nothing new.", u.titel())
             })))
         }
     }
 }
 
 fn fremde_ausleihe(u: &Uebergabe) -> String {
-    format!(
+    trf!(
         "„{}“ ist eine ausgeliehene Quelle, aber dieses Projekt weiß davon nichts. Gehört sie zu einem anderen Dorf, bitte dort öffnen. Ist das Ausleihen rückgängig gemacht worden, bitte neu ausleihen.",
+        "“{}” is a source on loan, but this project knows nothing about it. If it belongs to another village, please open it there. If the loan was undone, please lend it again.",
         u.titel()
     )
 }
@@ -606,8 +652,14 @@ pub fn update(app: &mut App, n: Nachricht) -> Task<Message> {
             return Task::perform(
                 async {
                     rfd::AsyncFileDialog::new()
-                        .set_title("Übergabedatei aus dem Lesepult wählen")
-                        .add_filter("Übergabe aus dem Lesepult", &["json"])
+                        .set_title(tr!(
+                            "Übergabedatei aus dem Lesepult wählen",
+                            "Choose handover file from Lesepult"
+                        ))
+                        .add_filter(
+                            tr!("Übergabe aus dem Lesepult", "Handover from Lesepult"),
+                            &["json"],
+                        )
                         .pick_file()
                         .await
                         .map(|h| h.path().to_path_buf())
@@ -621,7 +673,13 @@ pub fn update(app: &mut App, n: Nachricht) -> Task<Message> {
             };
             let projekt = p.pfad.clone();
             app.datei_offen = false;
-            app.melden("Die Übergabedatei wird gelesen …", false);
+            app.melden(
+                tr!(
+                    "Die Übergabedatei wird gelesen …",
+                    "Reading the handover file …"
+                ),
+                false,
+            );
             return lesen_lassen(projekt, datei, true);
         }
         Nachricht::Ausleihen(quelle) => {
@@ -635,9 +693,12 @@ pub fn update(app: &mut App, n: Nachricht) -> Task<Message> {
             return Task::perform(
                 async move {
                     rfd::AsyncFileDialog::new()
-                        .set_title("Quelle für das Lesepult speichern")
+                        .set_title(tr!(
+                            "Quelle für das Lesepult speichern",
+                            "Save source for Lesepult"
+                        ))
                         .set_file_name(vorschlag)
-                        .add_filter("Lesepult-Projekt", &["lesepult"])
+                        .add_filter(tr!("Lesepult-Projekt", "Lesepult project"), &["lesepult"])
                         .save_file()
                         .await
                         .map(|h| h.path().to_path_buf())
@@ -710,10 +771,14 @@ fn klick(p: &mut ProjektTab, n: Nachricht) -> Result<Option<String>, String> {
             let b = p.lesepult_uebernehmen(&u, Some(&z))?;
             p.lesepult.vorschau = None;
             zeigen(p);
-            return Ok(Some(format!(
+            return Ok(Some(trf!(
                 "{} Strg+Z nimmt es zurück.",
-                p.bericht_text(&b)
-                    .unwrap_or_else(|| "Eingelesen, die Datei enthält noch keine Einträge.".into())
+                "{} Ctrl+Z undoes it.",
+                p.bericht_text(&b).unwrap_or_else(|| tr!(
+                    "Eingelesen, die Datei enthält noch keine Einträge.",
+                    "Read in; the file does not contain any entries yet."
+                )
+                .into())
             )));
         }
         Nachricht::Uebernehmen(summe) => {
@@ -721,15 +786,23 @@ fn klick(p: &mut ProjektTab, n: Nachricht) -> Result<Option<String>, String> {
                 p.lesepult.gescheitert.remove(&summe);
                 let b = p.lesepult_uebernehmen(&a.uebergabe, None)?;
                 return Ok(Some(p.bericht_text(&b).unwrap_or_else(|| {
-                    "Übernommen, geändert hat sich nichts.".into()
+                    tr!(
+                        "Übernommen, geändert hat sich nichts.",
+                        "Taken over, nothing has changed."
+                    )
+                    .into()
                 })));
             }
         }
         Nachricht::Uebergehen(summe) => {
             if let Some(a) = angebot(p, &summe) {
-                p.aendern("Übergabe aus dem Lesepult übergehen", |pr| {
-                    pr.lesepult_uebergehen(&a.uebergabe)
-                })?;
+                p.aendern(
+                    tr!(
+                        "Übergabe aus dem Lesepult übergehen",
+                        "Skip handover from Lesepult"
+                    ),
+                    |pr| pr.lesepult_uebergehen(&a.uebergabe),
+                )?;
                 p.lesepult_laden().map_err(kern)?;
             }
         }
@@ -741,9 +814,13 @@ fn klick(p: &mut ProjektTab, n: Nachricht) -> Result<Option<String>, String> {
         }
         Nachricht::Antworten(frage, antwort) => {
             let projekt = p.projekt.lesepult_frage_herkunft(frage).map_err(kern)?;
-            let erneut = p.aendern("Frage aus dem Lesepult beantworten", |pr| {
-                pr.lesepult_antworten(frage, &antwort)
-            })?;
+            let erneut = p.aendern(
+                tr!(
+                    "Frage aus dem Lesepult beantworten",
+                    "Answer question from Lesepult"
+                ),
+                |pr| pr.lesepult_antworten(frage, &antwort),
+            )?;
             p.neu_laden_mit_stellen()?;
             if erneut {
                 return erneut_uebernehmen(p, projekt.as_deref());
@@ -767,25 +844,40 @@ fn klick(p: &mut ProjektTab, n: Nachricht) -> Result<Option<String>, String> {
                 .find(|x| x.herkunft == herkunft)
                 .map(|x| x.titel.clone())
                 .unwrap_or_default();
-            let e = p.aendern(&format!("Lesepult-Projekt entfernen ({titel})"), |pr| {
-                pr.lesepult_entfernen(&herkunft)
-            })?;
+            let e = p.aendern(
+                &trf!(
+                    "Lesepult-Projekt entfernen ({titel})",
+                    "Remove Lesepult project ({titel})"
+                ),
+                |pr| pr.lesepult_entfernen(&herkunft),
+            )?;
             p.neu_laden_mit_stellen()?;
-            return Ok(Some(format!(
+            return Ok(Some(trf!(
                 "„{titel}“ entfernt: {}. Strg+Z holt es zurück.",
-                anzahl(e.fundstellen, "Fundstelle", "Fundstellen")
+                "“{titel}” removed: {}. Ctrl+Z brings it back.",
+                anzahl(
+                    e.fundstellen,
+                    tr!("Fundstelle", "source entry"),
+                    tr!("Fundstellen", "source entries")
+                )
             )));
         }
         Nachricht::AusleihenNach(quelle, Some(ziel)) => {
             let ziel = als_lesepult(ziel);
-            let a = p.aendern("Quelle ans Lesepult ausleihen", |pr| {
-                pr.quelle_ausleihen(quelle, &ziel)
-            })?;
+            let a = p.aendern(
+                tr!("Quelle ans Lesepult ausleihen", "Lend source to Lesepult"),
+                |pr| pr.quelle_ausleihen(quelle, &ziel),
+            )?;
             p.lesepult_laden().map_err(kern)?;
-            return Ok(Some(format!(
+            return Ok(Some(trf!(
                 "„{}“ mit {} liegt unter {}. Im Lesepult öffnen, Abkürzungen klären und wieder übergeben. Hier bleibt alles, wie es ist.",
+                "“{}” with {} is at {}. Open it in Lesepult, resolve the abbreviations and hand it over again. Everything here stays as it is.",
                 a.titel,
-                anzahl(a.fundstellen, "Fundstelle", "Fundstellen"),
+                anzahl(
+                    a.fundstellen,
+                    tr!("Fundstelle", "source entry"),
+                    tr!("Fundstellen", "source entries")
+                ),
                 ziel.display()
             )));
         }
@@ -795,18 +887,31 @@ fn klick(p: &mut ProjektTab, n: Nachricht) -> Result<Option<String>, String> {
                 return Ok(None);
             };
             let u = u.clone();
-            p.projekt
-                .lesepult_sichern(u.herkunft())
-                .map_err(|e| format!("Keine Sicherung möglich, deshalb nichts übernommen: {e}"))?;
-            let r = p.aendern(&format!("Geklärtes übernehmen ({})", u.titel()), |pr| {
-                pr.ausleihe_zuruecknehmen(&u)
+            p.projekt.lesepult_sichern(u.herkunft()).map_err(|e| {
+                trf!(
+                    "Keine Sicherung möglich, deshalb nichts übernommen: {e}",
+                    "No backup possible, so nothing was taken over: {e}"
+                )
             })?;
+            let r = p.aendern(
+                &trf!(
+                    "Geklärtes übernehmen ({})",
+                    "Take over resolved names ({})",
+                    u.titel()
+                ),
+                |pr| pr.ausleihe_zuruecknehmen(&u),
+            )?;
             p.neu_laden_mit_stellen()?;
             let n: usize = r.aenderungen.iter().map(|a| a.anzahl).sum();
-            return Ok(Some(format!(
+            return Ok(Some(trf!(
                 "„{}“: {} übernommen. Strg+Z nimmt es zurück.",
+                "“{}”: {} taken over. Ctrl+Z reverts it.",
                 r.titel,
-                anzahl(n, "geklärte Angabe", "geklärte Angaben")
+                anzahl(
+                    n,
+                    tr!("geklärte Angabe", "resolved detail"),
+                    tr!("geklärte Angaben", "resolved details")
+                )
             )));
         }
         _ => {}
@@ -825,7 +930,7 @@ fn erneut_uebernehmen(
     });
     let Some(u) = u else {
         return Ok(Some(
-            "Gemerkt. Die Einträge kommen mit der nächsten Übergabe aus dem Lesepult; oder über „Datei › Aus Lesepult einlesen …“ die Datei noch einmal wählen."
+            tr!("Gemerkt. Die Einträge kommen mit der nächsten Übergabe aus dem Lesepult; oder über „Datei › Aus Lesepult einlesen …“ die Datei noch einmal wählen.", "Noted. The entries come with the next handover from Lesepult; or choose the file once more with “File › Read in from Lesepult …”.")
                 .into(),
         ));
     };
@@ -838,9 +943,9 @@ fn erneut_uebernehmen(
 /// Kennzeichen einer Fundstelle aus dem Lesepult.
 pub fn marke<'a>(offen: bool) -> Element<'a, Message> {
     let name = if offen {
-        "offen im Lesepult"
+        tr!("offen im Lesepult", "open in Lesepult")
     } else {
-        "aus Lesepult"
+        tr!("aus Lesepult", "from Lesepult")
     };
     container(text(name).size(12).font(stil::SANS_HALBFETT))
         .padding([2, 8])
@@ -893,13 +998,21 @@ fn seitenleiste(p: &ProjektTab) -> Element<'_, Message> {
         projekte = projekte.push(
             column![
                 halbfett(x.titel.as_str(), 14),
-                klein(format!(
+                klein(trf!(
                     "{} · zuletzt {}",
-                    anzahl(x.fundstellen, "Fundstelle", "Fundstellen"),
+                    "{} · last {}",
+                    anzahl(
+                        x.fundstellen,
+                        tr!("Fundstelle", "source entry"),
+                        tr!("Fundstellen", "source entries")
+                    ),
                     crate::ki::zeit(&x.eingelesen)
                 )),
                 checkbox(x.automatisch)
-                    .label("Änderungen von selbst übernehmen")
+                    .label(tr!(
+                        "Änderungen von selbst übernehmen",
+                        "Take over changes automatically"
+                    ))
                     .on_toggle(move |an| {
                         Message::Lesepult(Nachricht::Schalter(herkunft.clone(), an))
                     })
@@ -907,25 +1020,37 @@ fn seitenleiste(p: &ProjektTab) -> Element<'_, Message> {
                     .text_size(14)
                     .size(16)
                     .style(stil::kaestchen),
-                button(text("Wieder entfernen …").size(13).font(stil::SANS))
-                    .padding([4, 8])
-                    .style(stil::knopf)
-                    .on_press(Message::Lesepult(Nachricht::EntfernenFragen(Some(
-                        x.herkunft.clone()
-                    )))),
+                button(
+                    text(tr!("Wieder entfernen …", "Remove again …"))
+                        .size(13)
+                        .font(stil::SANS)
+                )
+                .padding([4, 8])
+                .style(stil::knopf)
+                .on_press(Message::Lesepult(Nachricht::EntfernenFragen(Some(
+                    x.herkunft.clone()
+                )))),
             ]
             .spacing(6),
         );
     }
     if p.lesepult.projekte.is_empty() {
-        projekte = projekte.push(klein("Noch nichts eingelesen."));
+        projekte = projekte.push(klein(tr!(
+            "Noch nichts eingelesen.",
+            "Nothing read in yet."
+        )));
     }
     container(column![
         container(crate::namen::umschalter(p)).padding(12),
         ui::linie(),
         scrollable(projekte.padding([14, 14])).height(Length::Fill),
         ui::linie(),
-        container(knopf("Datei einlesen …", false, Nachricht::Waehlen)).padding(12),
+        container(knopf(
+            tr!("Datei einlesen …", "Read in file …"),
+            false,
+            Nachricht::Waehlen
+        ))
+        .padding(12),
     ])
     .width(300)
     .height(Length::Fill)
@@ -938,33 +1063,62 @@ fn angebot_karte<'a>(a: &'a Angebot) -> Element<'a, Message> {
     let summe = || u.pruefsumme.clone();
     let (erklaerung, knoepfe) = match a.lage {
         Lage::Neu { .. } => (
-            "Noch nie hier eingelesen. Die Vorschau zeigt, was hineinkommt und wohin.",
-            row![knopf("Ansehen …", true, Nachricht::Ansehen(summe()))],
+            tr!(
+                "Noch nie hier eingelesen. Die Vorschau zeigt, was hineinkommt und wohin.",
+                "Never read in here. The preview shows what comes in and where it goes."
+            ),
+            row![knopf(
+                tr!("Ansehen …", "View …"),
+                true,
+                Nachricht::Ansehen(summe())
+            )],
         ),
         Lage::NichtNeuer => (
-            "Diese Datei ist älter als das schon Eingelesene, oder sie kommt von einem anderen Rechner mit anderem Stand. Beim Übernehmen kann Neueres wieder auf den älteren Stand kommen.",
+            tr!(
+                "Diese Datei ist älter als das schon Eingelesene, oder sie kommt von einem anderen Rechner mit anderem Stand. Beim Übernehmen kann Neueres wieder auf den älteren Stand kommen.",
+                "This file is older than what has already been read in, or it comes from another computer with a different state. Taking it over may return newer data to the older state."
+            ),
             row![
-                knopf("So lassen", true, Nachricht::Uebergehen(summe())),
                 knopf(
-                    "Trotzdem übernehmen",
+                    tr!("So lassen", "Leave as is"),
+                    true,
+                    Nachricht::Uebergehen(summe())
+                ),
+                knopf(
+                    tr!("Trotzdem übernehmen", "Take over anyway"),
                     false,
                     Nachricht::Uebernehmen(summe())
                 ),
             ],
         ),
         Lage::Rueckgabe => (
-            "Eine Quelle von hier, im Lesepult geklärt. Zurück kommen nur Namen und Berufe.",
-            row![knopf("Ansehen …", true, Nachricht::Ansehen(summe()))],
+            tr!(
+                "Eine Quelle von hier, im Lesepult geklärt. Zurück kommen nur Namen und Berufe.",
+                "A source from here, resolved in Lesepult. Only names and occupations come back."
+            ),
+            row![knopf(
+                tr!("Ansehen …", "View …"),
+                true,
+                Nachricht::Ansehen(summe())
+            )],
         ),
         _ => (
-            "Neuer als das Eingelesene.",
-            row![knopf("Übernehmen", true, Nachricht::Uebernehmen(summe()))],
+            tr!(
+                "Neuer als das Eingelesene.",
+                "Newer than what has been read in."
+            ),
+            row![knopf(
+                tr!("Übernehmen", "Take over"),
+                true,
+                Nachricht::Uebernehmen(summe())
+            )],
         ),
     };
     karte(column![
         column![
-            klein(format!(
+            klein(trf!(
                 "Übergabe {} vom {}",
+                "Handover {} of {}",
                 u.nummer,
                 crate::ki::zeit(u.erzeugt.get(..16).unwrap_or(&u.erzeugt))
             )),
@@ -984,12 +1138,12 @@ fn rueckgabe_karte(r: &Rueckgabe) -> Element<'_, Message> {
     let n: usize = r.aenderungen.iter().map(|a| a.anzahl).sum();
     let mut c = column![
         column![
-            klein("Aus dem Lesepult zurück"),
+            klein(tr!("Aus dem Lesepult zurück", "Back from Lesepult")),
             halbfett(r.titel.as_str(), 22),
             absatz(if n == 0 {
-                "Es ist nichts Neues geklärt.".to_string()
+                tr!("Es ist nichts Neues geklärt.", "Nothing new has been resolved.").to_string()
             } else {
-                "Häuser, Fundstellen, Daten und Zusammenführungen bleiben, wie sie sind. Die Schreibweise der Quelle steht weiter an jeder Nennung.".into()
+                tr!("Häuser, Fundstellen, Daten und Zusammenführungen bleiben, wie sie sind. Die Schreibweise der Quelle steht weiter an jeder Nennung.", "Houses, source entries, dates and merges stay as they are. The spelling of the source remains with every mention.").into()
             }),
         ]
         .spacing(3)
@@ -997,15 +1151,23 @@ fn rueckgabe_karte(r: &Rueckgabe) -> Element<'_, Message> {
     let mut liste = column![].spacing(6);
     for a in r.aenderungen.iter().take(ZEILEN_MAX) {
         let bei = if a.feld == "Beruf" {
-            anzahl(a.anzahl, "Nennung", "Nennungen")
+            anzahl(
+                a.anzahl,
+                tr!("Nennung", "mention"),
+                tr!("Nennungen", "mentions"),
+            )
         } else {
-            anzahl(a.anzahl, "Person", "Personen")
+            anzahl(
+                a.anzahl,
+                tr!("Person", "person"),
+                tr!("Personen", "persons"),
+            )
         };
         liste = liste.push(
             row![
-                klein(a.feld).size(13).width(110),
+                klein(a.feld_anzeige()).size(13).width(110),
                 t(if a.alt.is_empty() {
-                    "(leer)"
+                    tr!("(leer)", "(empty)")
                 } else {
                     a.alt.as_str()
                 })
@@ -1017,8 +1179,9 @@ fn rueckgabe_karte(r: &Rueckgabe) -> Element<'_, Message> {
         );
     }
     if r.aenderungen.len() > ZEILEN_MAX {
-        liste = liste.push(klein(format!(
+        liste = liste.push(klein(trf!(
             "und {} weitere",
+            "and {} more",
             r.aenderungen.len() - ZEILEN_MAX
         )));
     }
@@ -1026,39 +1189,58 @@ fn rueckgabe_karte(r: &Rueckgabe) -> Element<'_, Message> {
         c = c.push(liste);
     }
     if !r.behalten.is_empty() {
-        let mut b = column![t("Bleibt, wie es hier ist:")].spacing(3);
+        let mut b = column![t(tr!("Bleibt, wie es hier ist:", "Stays as it is here:"))].spacing(3);
         for z in r.behalten.iter().take(ZEILEN_MAX) {
             b = b.push(klein(z.as_str()));
         }
         if r.behalten.len() > ZEILEN_MAX {
-            b = b.push(klein(format!(
+            b = b.push(klein(trf!(
                 "und {} weitere",
+                "and {} more",
                 r.behalten.len() - ZEILEN_MAX
             )));
         }
         c = c.push(b);
     }
     if r.offen > 0 {
-        c = c.push(klein(format!(
+        c = c.push(klein(trf!(
             "{} im Lesepult noch offen.",
-            anzahl(r.offen, "Angabe ist", "Angaben sind")
+            "{} still open in Lesepult.",
+            anzahl(
+                r.offen,
+                tr!("Angabe ist", "detail is"),
+                tr!("Angaben sind", "details are")
+            )
         )));
     }
     if r.unbekannt > 0 {
-        c = c.push(klein(format!(
+        c = c.push(klein(trf!(
             "Im Lesepult neu und hier nicht angelegt: {}.",
-            anzahl(r.unbekannt, "Person", "Personen")
+            "New in Lesepult and not created here: {}.",
+            anzahl(
+                r.unbekannt,
+                tr!("Person", "person"),
+                tr!("Personen", "persons")
+            )
         )));
     }
     karte(
         c.push(
             row![
                 knopf(
-                    if n == 0 { "Erledigt" } else { "Übernehmen" },
+                    if n == 0 {
+                        tr!("Erledigt", "Done")
+                    } else {
+                        tr!("Übernehmen", "Take over")
+                    },
                     true,
                     Nachricht::Zuruecknehmen
                 ),
-                knopf("Später", false, Nachricht::RueckgabeSchliessen),
+                knopf(
+                    tr!("Später", "Later"),
+                    false,
+                    Nachricht::RueckgabeSchliessen
+                ),
             ]
             .spacing(8),
         ),
@@ -1099,7 +1281,7 @@ fn frage_karte<'a>(p: &'a ProjektTab, f: &'a Frage) -> Element<'a, Message> {
         && p.projekt.fundstelle(id).is_ok_and(|x| x.is_some())
     {
         knoepfe = knoepfe.push(
-            button(t("Fundstelle ansehen"))
+            button(t(tr!("Fundstelle ansehen", "View source entry")))
                 .padding([6, 12])
                 .style(stil::flach)
                 .on_press(Message::FundstelleBearbeiten(id)),
@@ -1118,16 +1300,25 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
         && let Some(x) = l.projekte.iter().find(|x| x.herkunft == *herkunft)
     {
         let mut c = column![
-            halbfett(format!("„{}“ wieder entfernen?", x.titel), 16),
-            absatz(format!(
+            halbfett(
+                trf!("„{}“ wieder entfernen?", "Remove “{}” again?", x.titel),
+                16
+            ),
+            absatz(trf!(
                 "Alles daraus verschwindet aus {}: {}. Quellen, die nie im Lesepult waren, bleiben.",
+                "Everything from it disappears from {}: {}. Sources that were never in Lesepult stay.",
                 p.name,
-                anzahl(e.fundstellen, "Fundstelle", "Fundstellen")
+                anzahl(
+                    e.fundstellen,
+                    tr!("Fundstelle", "source entry"),
+                    tr!("Fundstellen", "source entries")
+                )
             )),
         ];
         if !e.geaendert.is_empty() {
-            let mut liste = column![t(format!(
+            let mut liste = column![t(trf!(
                 "Hier von Hand geändert, geht mit verloren ({}):",
+                "Changed here by hand, will be lost too ({}):",
                 e.geaendert.len()
             ))]
             .spacing(3);
@@ -1135,15 +1326,27 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                 liste = liste.push(klein(g.as_str()));
             }
             if e.geaendert.len() > 12 {
-                liste = liste.push(klein(format!("und {} weitere", e.geaendert.len() - 12)));
+                liste = liste.push(klein(trf!(
+                    "und {} weitere",
+                    "and {} more",
+                    e.geaendert.len() - 12
+                )));
             }
             c = c.push(liste);
         }
         mitte = mitte.push(karte(
             c.push(
                 row![
-                    knopf("Entfernen", true, Nachricht::Entfernen(herkunft.clone())),
-                    knopf("Abbrechen", false, Nachricht::EntfernenFragen(None)),
+                    knopf(
+                        tr!("Entfernen", "Remove"),
+                        true,
+                        Nachricht::Entfernen(herkunft.clone())
+                    ),
+                    knopf(
+                        tr!("Abbrechen", "Cancel"),
+                        false,
+                        Nachricht::EntfernenFragen(None)
+                    ),
                 ]
                 .spacing(8),
             ),
@@ -1151,6 +1354,19 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     }
     if let Some((_, r)) = &l.rueckgabe {
         mitte = mitte.push(rueckgabe_karte(r));
+    }
+    let mut nicht_gelesen = false;
+    for d in l.dateien.values() {
+        if let Dateizustand::Aufgegeben(warum) = &d.zustand {
+            nicht_gelesen = true;
+            mitte = mitte.push(karte(
+                column![
+                    halbfett(tr!("Nicht eingelesen", "Not read in"), 16),
+                    absatz(warum.as_str())
+                ]
+                .spacing(3),
+            ));
+        }
     }
     // was gerade angesehen wird, steht schon darüber
     let offen = l.rueckgabe.as_ref().map(|(u, _)| u.pruefsumme.as_str());
@@ -1161,31 +1377,42 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     if !l.fragen.is_empty() {
         mitte = mitte
             .push(halbfett(
-                anzahl(l.fragen.len(), "Frage", "Fragen"),
+                anzahl(l.fragen.len(), tr!("Frage", "question"), tr!("Fragen", "questions")),
                 22,
             ))
             .push(absatz(
-                "Bis zur Antwort bleibt alles, wie es ist. Eine Antwort gilt, bis sich die Angabe im Lesepult wieder ändert.",
+                tr!("Bis zur Antwort bleibt alles, wie es ist. Eine Antwort gilt, bis sich die Angabe im Lesepult wieder ändert.", "Until you answer, everything stays as it is. An answer holds until the detail changes again in Lesepult."),
             ));
         for f in l.fragen.iter().take(FRAGEN_MAX) {
             mitte = mitte.push(frage_karte(p, f));
         }
         if l.fragen.len() > FRAGEN_MAX {
-            mitte = mitte.push(klein(format!(
+            mitte = mitte.push(klein(trf!(
                 "{} weitere folgen danach.",
+                "{} more follow after this.",
                 l.fragen.len() - FRAGEN_MAX
             )));
         }
-    } else if l.angebote.is_empty() && l.entfernen.is_none() && l.rueckgabe.is_none() {
+    } else if l.angebote.is_empty()
+        && l.entfernen.is_none()
+        && l.rueckgabe.is_none()
+        && !nicht_gelesen
+    {
         let (kopf, satz) = if l.projekte.is_empty() {
             (
-                "Noch nichts aus dem Lesepult",
-                "Liegt eine Übergabedatei neben der Projektdatei, erscheint sie hier. Sonst lässt sie sich unten links wählen.",
+                tr!("Noch nichts aus dem Lesepult", "Nothing from Lesepult yet"),
+                tr!(
+                    "Liegt eine Übergabedatei neben der Projektdatei, erscheint sie hier. Sonst lässt sie sich unten links wählen.",
+                    "If there is a handover file next to the project file, it appears here. Otherwise you can choose it at the bottom left."
+                ),
             )
         } else {
             (
-                "Keine Fragen",
-                "Alles aus dem Lesepult ist übernommen. Was dort noch unsicher ist, trägt hier den Vermerk „offen im Lesepult“ und wird dort geklärt.",
+                tr!("Keine Fragen", "No questions"),
+                tr!(
+                    "Alles aus dem Lesepult ist übernommen. Was dort noch unsicher ist, trägt hier den Vermerk „offen im Lesepult“ und wird dort geklärt.",
+                    "Everything from Lesepult has been taken over. What is still uncertain there carries the note “open in Lesepult” here and is settled there."
+                ),
             )
         };
         mitte = mitte.push(halbfett(kopf, 22)).push(absatz(satz));
@@ -1244,13 +1471,16 @@ pub fn vorschau<'a>(p: &'a ProjektTab, e: &'a Einlesen) -> Element<'a, Message> 
     let zeitraum = |von: Option<i32>, bis: Option<i32>| match (von, bis) {
         (Some(a), Some(b)) if a == b => a.to_string(),
         (Some(a), Some(b)) => format!("{a}–{b}"),
-        (Some(a), None) => format!("ab {a}"),
-        (None, Some(b)) => format!("bis {b}"),
-        _ => "ohne Jahr".into(),
+        (Some(a), None) => trf!("ab {a}", "from {a}"),
+        (None, Some(b)) => trf!("bis {b}", "until {b}"),
+        _ => tr!("ohne Jahr", "no year").into(),
     };
     let mut baende = column![
-        halbfett("Bände", 16),
-        klein("Jeder Band wird hier eine Quelle.")
+        halbfett(tr!("Bände", "Volumes"), 16),
+        klein(tr!(
+            "Jeder Band wird hier eine Quelle.",
+            "Each volume becomes a source here."
+        ))
     ]
     .spacing(8);
     for b in &v.baende {
@@ -1263,12 +1493,16 @@ pub fn vorschau<'a>(p: &'a ProjektTab, e: &'a Einlesen) -> Element<'a, Message> 
                     klein(format!(
                         "{} · {}",
                         zeitraum(b.von, b.bis),
-                        anzahl(b.eintraege, "Eintrag", "Einträge")
+                        anzahl(
+                            b.eintraege,
+                            tr!("Eintrag", "entry"),
+                            tr!("Einträge", "entries")
+                        )
                     ))
                 ]
                 .width(Length::FillPortion(2)),
                 container(wahl_feld(
-                    "Neue Quelle anlegen",
+                    tr!("Neue Quelle anlegen", "Create new source"),
                     p.quellen.iter().map(|q| (q.id, q.titel.clone())),
                     gewaehlt,
                     move |id| Nachricht::Quelle(band.clone(), id)
@@ -1285,10 +1519,10 @@ pub fn vorschau<'a>(p: &'a ProjektTab, e: &'a Einlesen) -> Element<'a, Message> 
             .filter(|q| q.fundstellen > 0);
         if let Some(q) = eigene {
             baende = baende.push(
-                text(format!(
-                    "„{}“ hat schon {} von hier. Sind es dieselben Einträge, stehen ihre Angaben danach doppelt da. Ersetzt wird nichts.",
+                text(trf!(
+                    "„{}“ hat schon {} von hier. Sind es dieselben Einträge, stehen ihre Angaben danach doppelt da. Ersetzt wird nichts.", "“{}” already has {} from here. If they are the same entries, their details will be there twice. Nothing is replaced.",
                     q.titel,
-                    anzahl(q.fundstellen as usize, "Fundstelle", "Fundstellen")
+                    anzahl(q.fundstellen as usize, tr!("Fundstelle", "source entry"), tr!("Fundstellen", "source entries"))
                 ))
                 .size(13)
                 .font(stil::SANS)
@@ -1297,8 +1531,14 @@ pub fn vorschau<'a>(p: &'a ProjektTab, e: &'a Einlesen) -> Element<'a, Message> 
         }
     }
     let mut zaehlungen = column![
-        halbfett("Zählungen der Hausnummern", 16),
-        klein("Dieselbe Nummer kann in zwei Zählungen verschiedene Häuser meinen.")
+        halbfett(
+            tr!("Zählungen der Hausnummern", "Numberings of the houses"),
+            16
+        ),
+        klein(tr!(
+            "Dieselbe Nummer kann in zwei Zählungen verschiedene Häuser meinen.",
+            "The same number can mean different houses in two numberings."
+        ))
     ]
     .spacing(8);
     for z in &v.zaehlungen {
@@ -1307,7 +1547,7 @@ pub fn vorschau<'a>(p: &'a ProjektTab, e: &'a Einlesen) -> Element<'a, Message> 
             row![
                 t(z.name.as_str()).width(Length::FillPortion(2)),
                 container(wahl_feld(
-                    "Neu anlegen",
+                    tr!("Neu anlegen", "Create new"),
                     p.zaehlungen.iter().map(|x| (x.id, x.name.clone())),
                     e.zuordnung.zaehlungen.get(&z.name).copied().flatten(),
                     move |id| Nachricht::Zaehlung(name.clone(), id)
@@ -1319,14 +1559,14 @@ pub fn vorschau<'a>(p: &'a ProjektTab, e: &'a Einlesen) -> Element<'a, Message> 
         );
     }
     let mut kopf = column![
-        klein("Aus Lesepult einlesen"),
-        halbfett(format!("„{}“ nach „{}“", v.titel, p.name), 24),
+        klein(tr!("Aus Lesepult einlesen", "Read in from Lesepult")),
+        halbfett(trf!("„{}“ nach „{}“", "“{}” to “{}”", v.titel, p.name), 24),
     ]
     .spacing(4);
     if e.ohne_ziel {
         kopf = kopf.push(
-            text(format!(
-                "Die Datei sagt nicht, für welches Dorf sie bestimmt ist. Bitte prüfen, ob „{}“ stimmt. Spätere Änderungen fragen deshalb jedes Mal nach.",
+            text(trf!(
+                "Die Datei sagt nicht, für welches Dorf sie bestimmt ist. Bitte prüfen, ob „{}“ stimmt. Spätere Änderungen fragen deshalb jedes Mal nach.", "The file does not say which village it is meant for. Please check whether “{}” is right. Later changes will therefore ask every time.",
                 p.name
             ))
             .size(13)
@@ -1337,13 +1577,13 @@ pub fn vorschau<'a>(p: &'a ProjektTab, e: &'a Einlesen) -> Element<'a, Message> 
     let mut seite = column![
         kopf,
         row![
-            zahl(v.eintraege, "Einträge"),
-            zahl(v.nennungen, "Nennungen"),
-            zahl(v.haus_vermutet, "Häuser erschlossen"),
-            zahl(v.offen, "noch offen im Lesepult"),
+            zahl(v.eintraege, tr!("Einträge", "entries")),
+            zahl(v.nennungen, tr!("Nennungen", "Mentions")),
+            zahl(v.haus_vermutet, tr!("Häuser erschlossen", "Houses inferred")),
+            zahl(v.offen, tr!("noch offen im Lesepult", "still open in Lesepult")),
         ]
         .spacing(36),
-        absatz("Vorhandene Quellen, Personen und die Besitzerfolge der Häuser ändern sich nicht. Was hier schon steht, wird mit niemandem von selbst verbunden, außer du hast es im Lesepult so entschieden."),
+        absatz(tr!("Vorhandene Quellen, Personen und die Besitzerfolge der Häuser ändern sich nicht. Was hier schon steht, wird mit niemandem von selbst verbunden, außer du hast es im Lesepult so entschieden.", "Existing sources, persons and the succession of owners do not change. What is already here is not linked to anyone automatically, unless you decided so in Lesepult.")),
         container(baende)
             .padding([16, 18])
             .width(Length::Fill)
@@ -1361,20 +1601,24 @@ pub fn vorschau<'a>(p: &'a ProjektTab, e: &'a Einlesen) -> Element<'a, Message> 
     seite = seite
         .push(
             checkbox(e.zuordnung.automatisch)
-                .label("Spätere Änderungen von selbst übernehmen, solange das Projekt offen ist")
+                .label(tr!(
+                    "Spätere Änderungen von selbst übernehmen, solange das Projekt offen ist",
+                    "Take over later changes automatically while the project is open"
+                ))
                 .on_toggle(|an| Message::Lesepult(Nachricht::Automatisch(an)))
                 .font(stil::SANS)
                 .text_size(14)
                 .size(16)
                 .style(stil::kaestchen),
         )
-        .push(klein(
+        .push(klein(tr!(
             "Vorher entsteht eine Kopie der Projektdatei im selben Ordner.",
-        ))
+            "Before that, a copy of the project file is made in the same folder."
+        )))
         .push(
             row![
-                knopf("Einlesen", true, Nachricht::Einlesen),
-                knopf("Abbrechen", false, Nachricht::Abbrechen),
+                knopf(tr!("Einlesen", "Read in"), true, Nachricht::Einlesen),
+                knopf(tr!("Abbrechen", "Cancel"), false, Nachricht::Abbrechen),
                 Space::new().width(Length::Fill),
             ]
             .spacing(8),
@@ -1388,10 +1632,32 @@ pub fn vorschau<'a>(p: &'a ProjektTab, e: &'a Einlesen) -> Element<'a, Message> 
 /// „Eva Beispiel“, bei einem Kind ohne Namen „ohne Namen“.
 fn name(n: &NennungDetail) -> String {
     let s = n.name();
-    if s.is_empty() { "ohne Namen".into() } else { s }
+    if s.is_empty() {
+        tr!("ohne Namen", "no name").into()
+    } else {
+        s
+    }
 }
 
-/// Abschnitt im Haus: wer dort laut den Kirchenbüchern genannt ist. `None` ohne Einträge.
+/// Steht, was hier nicht mitzählt, nur in Kirchenbüchern?
+pub fn nur_kirchenbuecher(h: &HausAnsicht) -> bool {
+    const ARTEN: [&str; 6] = [
+        "Taufe",
+        "Trauung",
+        "Tod",
+        "Konfirmation",
+        "Jahrtag",
+        "Notiz",
+    ];
+    h.quellen
+        .iter()
+        .flat_map(|q| &q.fundstellen)
+        .filter(|f| !f.zaehlt())
+        .filter_map(|f| f.lesepult.as_ref())
+        .all(|l| ARTEN.contains(&l.art.as_str()))
+}
+
+/// Abschnitt im Haus: wer dort genannt ist, ohne mitzuzählen. `None` ohne Einträge.
 pub fn genannt<'a>(h: &'a HausAnsicht, gewaehlt: Option<i64>) -> Option<Element<'a, Message>> {
     let mut eintraege: Vec<(&FundstelleDetail, &str)> = h
         .quellen
@@ -1401,7 +1667,7 @@ pub fn genannt<'a>(h: &'a HausAnsicht, gewaehlt: Option<i64>) -> Option<Element<
                 .iter()
                 .map(|f| (f, q.als.as_deref().unwrap_or_default()))
         })
-        .filter(|(f, _)| f.lesepult.is_some())
+        .filter(|(f, _)| !f.zaehlt())
         .collect();
     if eintraege.is_empty() {
         return None;
@@ -1410,9 +1676,19 @@ pub fn genannt<'a>(h: &'a HausAnsicht, gewaehlt: Option<i64>) -> Option<Element<
     eintraege.sort_by_key(|(f, _)| jahr(f).unwrap_or(i32::MAX));
     let mut c = column![
         row![
-            halbfett("Genannt in Kirchenbüchern", 17),
-            klein("Wer hier wohnte oder genannt ist, muss das Haus nicht besessen haben")
-                .width(Length::Fill),
+            halbfett(
+                if nur_kirchenbuecher(h) {
+                    tr!("Genannt in Kirchenbüchern", "Named in church registers")
+                } else {
+                    tr!("Außerdem im Lesepult genannt", "Also named in Lesepult")
+                },
+                17
+            ),
+            klein(tr!(
+                "Wer hier wohnte oder genannt ist, muss das Haus nicht besessen haben",
+                "Whoever lived or is named here did not necessarily own the house"
+            ))
+            .width(Length::Fill),
         ]
         .spacing(14)
         .align_y(Alignment::Center)
@@ -1423,14 +1699,17 @@ pub fn genannt<'a>(h: &'a HausAnsicht, gewaehlt: Option<i64>) -> Option<Element<
         let mut personen = row![].spacing(6).align_y(Alignment::Center);
         for n in &f.nennungen {
             let aktiv = gewaehlt == Some(n.person_id);
-            let wohnt = n.lesepult.as_ref().is_none_or(|x| x.wohnt);
+            let wohnt = n
+                .lesepult
+                .as_ref()
+                .is_none_or(|x| x.wohnt || x.wohnt_unbekannt);
             let mut zusatz: Vec<String> = Vec::new();
             if n.rolle != l.art {
-                zusatz.push(n.rolle.clone());
+                zusatz.push(anzeige::rolle(&n.rolle).into());
             }
             zusatz.extend(n.beruf.clone());
             if !wohnt {
-                zusatz.push("wohnt nicht hier".into());
+                zusatz.push(tr!("wohnt nicht hier", "does not live here").into());
             }
             let mut inhalt = row![text(name(n)).size(14).font(stil::SANS)]
                 .spacing(6)
@@ -1456,12 +1735,24 @@ pub fn genannt<'a>(h: &'a HausAnsicht, gewaehlt: Option<i64>) -> Option<Element<
         let mut rechts = column![personen.wrap().vertical_spacing(6)].spacing(4);
         if l.haus_vermutet {
             rechts = rechts.push(klein(match &l.haus_grund {
-                Some(g) => format!("Haus erschlossen: {g}"),
-                None => "Haus erschlossen, steht nicht im Eintrag".into(),
+                Some(g) => trf!("Haus erschlossen: {g}", "House inferred: {g}"),
+                None => tr!(
+                    "Haus erschlossen, steht nicht im Eintrag",
+                    "House inferred, not stated in the entry"
+                )
+                .into(),
             }));
+            if f.gebaeude.iter().any(|g| g.zeile.is_some())
+                || f.nennungen.iter().any(|n| n.rolle == "Besitzer")
+            {
+                rechts = rechts.push(klein(tr!(
+                    "Zählt bei Besitzern und Werten mit, sobald das Haus im Lesepult bestätigt ist",
+                    "Counts towards owners and values once the house is confirmed in Lesepult"
+                )));
+            }
         }
         if !als.is_empty() {
-            rechts = rechts.push(klein(format!("als {als}")));
+            rechts = rechts.push(klein(trf!("als {als}", "as {als}")));
         }
         c = c.push(ui::linie()).push(
             row![
@@ -1470,7 +1761,7 @@ pub fn genannt<'a>(h: &'a HausAnsicht, gewaehlt: Option<i64>) -> Option<Element<
                     14
                 )
                 .width(48),
-                t(l.art.as_str()).width(92),
+                t(anzeige::rolle(&l.art)).width(92),
                 rechts.width(Length::Fill),
                 marke(f.status_pruefen),
             ]
@@ -1490,11 +1781,11 @@ pub fn genannt<'a>(h: &'a HausAnsicht, gewaehlt: Option<i64>) -> Option<Element<
 /// Was an einer Fundstelle aus dem Lesepult steht, statt eines Wortlauts.
 pub fn angaben<'a>(f: &'a FundstelleDetail, person: i64) -> Element<'a, Message> {
     let mut c = column![].spacing(3);
-    let mut zeile = |titel: &'static str, wert: String| {
+    let mut zeile = |titel: &str, wert: String| {
         let alt = std::mem::replace(&mut c, column![]);
         c = alt.push(
             row![
-                klein(titel).width(96),
+                klein(titel.to_string()).width(96),
                 text(wert).size(13).font(stil::SANS).width(Length::Fill)
             ]
             .spacing(8),
@@ -1504,43 +1795,53 @@ pub fn angaben<'a>(f: &'a FundstelleDetail, person: i64) -> Element<'a, Message>
     for n in da {
         let Some(l) = &n.lesepult else { continue };
         zeile(
-            "Genannt als",
-            l.rolle.clone().unwrap_or_else(|| n.rolle.clone()),
+            tr!("Genannt als", "Named as"),
+            anzeige::rolle(l.rolle.as_deref().unwrap_or(&n.rolle)).into(),
         );
         if let Some(d) = &n.datum_text {
-            zeile("Datum", d.clone());
+            zeile(tr!("Datum", "Date"), d.clone());
         }
         if let Some(o) = &n.name_original {
-            zeile("Geschrieben", o.clone());
+            zeile(tr!("Geschrieben", "Written"), o.clone());
         }
         if let Some(s) = &l.stand {
-            zeile("Stand", s.clone());
+            zeile(tr!("Stand", "Status"), s.clone());
+        }
+        if let Some(z) = &n.zusatz {
+            zeile(tr!("Zusatz", "Addition"), z.clone());
+        }
+        for a in &l.angaben {
+            zeile(&a.name, a.wert.clone());
         }
         if let Some(o) = &l.herkunftsort {
-            zeile("Aus", o.clone());
+            zeile(tr!("Aus", "From"), o.clone());
         }
         if let Some(e) = &l.erschlossen {
-            zeile("Erschlossen", e.clone());
+            zeile(tr!("Erschlossen", "Inferred"), e.clone());
         }
     }
     if let Some(l) = &f.lesepult
         && l.haus_vermutet
     {
         zeile(
-            "Haus",
-            l.haus_grund
-                .clone()
-                .map_or_else(|| "erschlossen".into(), |g| format!("erschlossen: {g}")),
+            tr!("Haus", "House"),
+            l.haus_grund.clone().map_or_else(
+                || "erschlossen".into(),
+                |g| trf!("erschlossen: {g}", "inferred: {g}"),
+            ),
         );
+    }
+    for a in f.lesepult.iter().flat_map(|l| &l.angaben) {
+        zeile(&a.name, a.wert.clone());
     }
     let andere: Vec<String> = f
         .nennungen
         .iter()
         .filter(|n| n.person_id != person)
-        .map(|n| format!("{} ({})", name(n), n.rolle))
+        .map(|n| format!("{} ({})", name(n), anzeige::rolle(&n.rolle)))
         .collect();
     if !andere.is_empty() {
-        zeile("Mit genannt", andere.join(", "));
+        zeile(tr!("Mit genannt", "Also named"), andere.join(", "));
     }
     let mut hinweise = column![].spacing(2);
     for n in f.nennungen.iter().filter(|n| n.person_id == person) {
@@ -1553,7 +1854,10 @@ pub fn angaben<'a>(f: &'a FundstelleDetail, person: i64) -> Element<'a, Message>
     column![
         c,
         hinweise,
-        klein("Der Wortlaut steht im Lesepult, dort nach Band, Seite und Zeile."),
+        klein(tr!(
+            "Der Wortlaut steht im Lesepult, dort nach Band, Seite und Zeile.",
+            "The wording is in Lesepult, there by volume, page and line."
+        )),
     ]
     .spacing(6)
     .into()

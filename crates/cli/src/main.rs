@@ -385,7 +385,11 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
                 werte
                     .iter()
                     .map(|s| {
-                        let ki = if s.ki_offen { " (KI)" } else { "" };
+                        let ki = match (s.ki_offen, s.lesepult_offen) {
+                            (true, _) => " (KI)",
+                            (_, true) => " (offen im Lesepult)",
+                            _ => "",
+                        };
                         match (s.wert, &s.text) {
                             (Some(w), _) => format!("{w}{ki}"),
                             (None, Some(t)) => format!("„{t}“{ki}"),
@@ -470,6 +474,9 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
                         if x.ki_offen {
                             s.push_str(KI_OFFEN);
                         }
+                        if x.lesepult_offen {
+                            s.push_str(" (offen im Lesepult)");
+                        }
                         s
                     })
                     .collect();
@@ -490,7 +497,7 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
             for g in &gruppen {
                 let regeln: Vec<&str> = kern::PruefRegel::fuer(&g.art)
                     .iter()
-                    .map(|r| r.name())
+                    .map(|r| r.name().de)
                     .collect();
                 println!(
                     "{:>5}  {} ({} Untergruppen; Regeln: {})",
