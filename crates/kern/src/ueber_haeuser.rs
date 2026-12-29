@@ -148,7 +148,7 @@ pub struct PersonAnsicht {
 /// Abstand in Jahren, ab dem zwei Nennungen eher Vater und Sohn als dieselbe Person sind:
 /// Höfe gingen meist bei der Heirat des Sohnes über, also gut eine Generation (25–30 Jahre)
 /// nach dem Vater. Darunter kann es noch dieselbe Person sein.
-const GENERATION: i32 = 25;
+pub(crate) const GENERATION: i32 = 25;
 
 /// Größte Lücke, bei der zwei Zeiträume noch „aneinander anschließen“: Die Quellen sind
 /// Momentaufnahmen mit Lücken (B VII 1–3 enden 1817, B VII 4 endet 1871, die Bürgerbücher

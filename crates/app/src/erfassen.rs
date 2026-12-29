@@ -117,6 +117,7 @@ fn entwurf_von(p: &ProjektTab, id: i64) -> Result<Option<ErfassungsEntwurf>, Str
     }
     let fundstelle = p.projekt.fundstelle(id).map_err(|e| e.to_string())?;
     let aus_lesepult = fundstelle.as_ref().is_some_and(|f| f.lesepult.is_some());
+    let lesepult_angaben = fundstelle.as_ref().map(eigene_angaben).unwrap_or_default();
     let pruefgruende = fundstelle
         .filter(|f| f.status_pruefen)
         .map(|f| f.pruefgruende)
@@ -124,6 +125,7 @@ fn entwurf_von(p: &ProjektTab, id: i64) -> Result<Option<ErfassungsEntwurf>, Str
     Ok(Some(ErfassungsEntwurf {
         aus_pruefen: false,
         aus_lesepult,
+        lesepult_angaben,
         pruefgruende,
         vorher,
         id: Some(id),
@@ -136,6 +138,18 @@ fn entwurf_von(p: &ProjektTab, id: i64) -> Result<Option<ErfassungsEntwurf>, Str
         gebaeude: e.gebaeude,
         gebaeude_arten: gebaeude_arten(p),
     }))
+}
+
+fn eigene_angaben(f: &kern::FundstelleDetail) -> Vec<kern::EigeneAngabe> {
+    let eintrag = f.lesepult.iter().flat_map(|l| l.angaben.clone());
+    let personen = f.nennungen.iter().flat_map(|n| {
+        let angaben = n.lesepult.iter().flat_map(|l| &l.angaben);
+        angaben.map(|a| kern::EigeneAngabe {
+            name: format!("{}, {}", a.name, n.name()),
+            wert: a.wert.clone(),
+        })
+    });
+    eintrag.chain(personen).collect()
 }
 
 /// Fehler, wenn ein anderes Programm die offene Fundstelle geändert oder gelöscht hat.
@@ -183,6 +197,7 @@ pub fn update(app: &mut App, m: Message) {
                     aus_pruefen: false,
                     pruefgruende: Vec::new(),
                     aus_lesepult: false,
+                    lesepult_angaben: Vec::new(),
                     vorher: None,
                 });
             }
@@ -860,6 +875,29 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
         spalte = spalte.push(klein(
             tr!("Aus dem Lesepult. Was du hier änderst, bleibt hier und ändert die Abschrift nicht. Ändert sich dieselbe Angabe später auch im Lesepult, wirst du gefragt.", "From Lesepult. What you change here stays here and does not change the transcription. If the same detail later changes in Lesepult too, you will be asked."),
         ).size(13));
+    }
+    if !e.lesepult_angaben.is_empty() {
+        let mut angaben = column![halbfett(
+            tr!(
+                "Weitere Angaben aus dem Lesepult",
+                "Further details from Lesepult"
+            ),
+            14
+        )]
+        .spacing(4);
+        for a in &e.lesepult_angaben {
+            angaben = angaben.push(
+                text(format!("{}: {}", a.name, a.wert))
+                    .size(13)
+                    .font(stil::SANS),
+            );
+        }
+        spalte = spalte.push(
+            container(angaben)
+                .padding([12, 16])
+                .width(Length::Fill)
+                .style(stil::karte),
+        );
     }
     // Die Knöpfe stehen fest unter dem Scrollbereich, damit Speichern auch bei vielen
     // Personen und Gebäuden oder in kleinen Fenstern immer erreichbar ist.
