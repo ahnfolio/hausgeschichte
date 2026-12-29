@@ -28,8 +28,9 @@ pub struct Beleg {
     /// Hausnummer einer anderen Zählung, etwa „Nr. 179 ½ (Zählung 1796)“.
     pub als: Option<String>,
     pub name_original: Option<String>,
-    /// Von einer KI eingetragen und noch von keinem Menschen bestätigt.
-    pub ki_offen: bool,
+    pub pruefstand: crate::Pruefstand,
+    /// Zeitraum der Quelle.
+    pub(crate) zeitraum: Option<(i32, i32)>,
     /// Aus dem Lesepult, und dort ist an der Fundstelle noch etwas offen.
     pub lesepult_offen: bool,
 }
@@ -54,6 +55,27 @@ pub struct Besitzer {
     /// Erster Eintrag einer Stufe, die ausdrücklich als Nachfolger genannt ist („nun“, neue
     /// Zeile nach einer Gebäudezeile); ein Jahr steht dafür nicht in der Quelle.
     pub nachfolger: bool,
+    /// Mindestens ein Beleg zählt. Sonst stammen auch die Jahre aus Unsicherem.
+    pub gesichert: bool,
+}
+
+impl Besitzer {
+    /// Jahre und Zeitraum aus den Belegen, die zählen; gibt es keinen, aus allen.
+    fn zeiten_bestimmen(&mut self) {
+        self.gesichert = self.belege.iter().any(|b| b.pruefstand.zaehlt());
+        (self.ab, self.bis, self.genannt, self.zeitraum_quellen) = (None, None, None, None);
+        for b in &self.belege {
+            if self.gesichert && !b.pruefstand.zaehlt() {
+                continue;
+            }
+            match b.rolle.as_str() {
+                EINTRITT => self.ab = kleiner(self.ab, b.jahr),
+                AUSTRITT => self.bis = groesser(self.bis, b.jahr),
+                _ => self.genannt = spanne(self.genannt, b.jahr.map(|j| (j, j))),
+            }
+            self.zeitraum_quellen = spanne(self.zeitraum_quellen, b.zeitraum);
+        }
+    }
 }
 
 /// Die Folge in Stufen: gemeinsame Besitzer bilden eine Stufe.
@@ -115,10 +137,6 @@ impl Knoten {
                 a.berufe.push(beruf);
             }
         }
-        a.ab = kleiner(a.ab, b.ab);
-        a.bis = groesser(a.bis, b.bis);
-        a.genannt = spanne(a.genannt, b.genannt);
-        a.zeitraum_quellen = spanne(a.zeitraum_quellen, b.zeitraum_quellen);
         let mut belege: Vec<(usize, Beleg)> = self
             .positionen
             .drain(..)
@@ -127,6 +145,7 @@ impl Knoten {
             .collect();
         belege.sort_by_key(|(i, _)| *i);
         (self.positionen, a.belege) = belege.into_iter().unzip();
+        a.zeiten_bestimmen();
         self.erstes = self.erstes.min(anderer.erstes);
         self.nachfolger |= anderer.nachfolger;
     }
@@ -208,6 +227,7 @@ impl HausAnsicht {
                                 belege: Vec::new(),
                                 gemeinsam: false,
                                 nachfolger: false,
+                                gesichert: false,
                             },
                             schluessel: (schluessel(&n.vorname), schluessel(&n.nachname)),
                             erstes: pos,
@@ -219,23 +239,15 @@ impl HausAnsicht {
                     });
                     let kn = &mut knoten[k];
                     let b = &mut kn.besitzer;
-                    match n.rolle.as_str() {
-                        EINTRITT => b.ab = kleiner(b.ab, n.jahr),
-                        AUSTRITT => b.bis = groesser(b.bis, n.jahr),
-                        _ => {
-                            if kn.name_von.is_none() {
-                                b.name = n.name();
-                                kn.name_von = Some(pos);
-                            }
-                            b.genannt = spanne(b.genannt, n.jahr.map(|j| (j, j)));
-                        }
+                    if !ist_uebergang(&n.rolle) && kn.name_von.is_none() {
+                        b.name = n.name();
+                        kn.name_von = Some(pos);
                     }
                     if let Some(beruf) = &n.beruf
                         && !b.berufe.contains(beruf)
                     {
                         b.berufe.push(beruf.clone());
                     }
-                    b.zeitraum_quellen = spanne(b.zeitraum_quellen, zeitraum);
                     b.belege.push(Beleg {
                         ereignis_id: n.ereignis_id,
                         fundstelle_id: f.id,
@@ -246,9 +258,11 @@ impl HausAnsicht {
                         jahr: n.jahr,
                         als: q.als.clone(),
                         name_original: n.name_original.clone(),
-                        ki_offen: f.von_ki && f.status_pruefen,
+                        pruefstand: f.pruefstand,
+                        zeitraum,
                         lesepult_offen: f.lesepult_offen(),
                     });
+                    b.zeiten_bestimmen();
                     kn.positionen.push(pos);
                     pos += 1;
                     if ist_uebergang(&n.rolle) {

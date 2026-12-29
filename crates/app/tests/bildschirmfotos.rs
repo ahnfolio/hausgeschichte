@@ -624,7 +624,11 @@ fn von_ki() {
                 }],
                 ..Default::default()
             },
-            unsicher: vec!["Neu oder Neun".into()],
+            unsicher: if i > 16 {
+                vec!["Neu oder Neun".into()]
+            } else {
+                Vec::new()
+            },
         })
         .collect();
     let e = p.ki_fundstellen_eintragen(d, &liste).unwrap();
@@ -634,7 +638,12 @@ fn von_ki() {
     let paar = VorschlagInhalt::Zusammenfuehren {
         personen: vec![k(0), k(1)],
     };
+    let anderes = VorschlagInhalt::Zusammenfuehren {
+        personen: vec![k(2), k(3)],
+    };
     p.vorschlagen(d, &paar, "gleicher Beruf, 1819 Umzug laut S. 14")
+        .unwrap();
+    p.ki_aendern(d, &anderes, "in beiden Quellen Müller, Umzug 1822")
         .unwrap();
     let f = tab.fundstellen[0].id;
     let mut neu = p.erfassung_von(f).unwrap().unwrap();
@@ -652,6 +661,7 @@ fn von_ki() {
     let _ = app.update(Message::FremdPruefen);
     let _ = app.update(Message::MeldungSchliessen);
     foto(&app, "20b-von-ki");
+    foto_in(&app, "20b-von-ki-lang", (1280.0, 1700.0));
     foto_in(&app, "20c-von-ki-klein", (900.0, 600.0));
     let _ = app.update(Message::KiDurchgangPruefen(d));
     foto(&app, "20d-pruefen");

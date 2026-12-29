@@ -7,7 +7,7 @@ use iced::{Alignment, Element, Length};
 use kern::{FundstelleDetail, NennungDetail};
 
 use crate::anzeige;
-use crate::app::{App, Message, ProjektTab};
+use crate::app::{App, KiAuswahl, Message, ProjektTab};
 use crate::stil;
 use crate::ui::{self, halbfett, klein, pfad, symbol, t};
 
@@ -43,7 +43,7 @@ pub fn update(app: &mut App, m: Message) {
     match m {
         Message::PruefenQuelle(q) => {
             p.pruef_quelle = q;
-            p.pruef_durchgang = None;
+            p.pruef_ki = None;
             p.pruef_pos = 0;
         }
         Message::PruefenGehe(i) => p.pruef_pos = i,
@@ -122,8 +122,8 @@ pub fn update(app: &mut App, m: Message) {
 /// Filter der Prüfliste nach Quelle („Alle“ und je Quelle mit offenen Fundstellen).
 pub fn quellen_filter(p: &ProjektTab) -> Element<'_, Message> {
     let alle = p.quellen.iter().map(|q| q.pruefen).sum::<u64>();
-    let durchgang = p
-        .pruef_durchgang
+    let ki = p
+        .pruef_ki
         .filter(|_| p.pruef_art == crate::app::PruefArt::Fundstellen);
     let mut filter = row![
         button(
@@ -132,26 +132,27 @@ pub fn quellen_filter(p: &ProjektTab) -> Element<'_, Message> {
                 .font(stil::SANS)
         )
         .padding([4, 10])
-        .style(stil::filter(
-            p.pruef_quelle.is_none() && durchgang.is_none()
-        ))
+        .style(stil::filter(p.pruef_quelle.is_none() && ki.is_none()))
         .on_press(Message::PruefenQuelle(None))
     ]
     .spacing(6);
-    if let Some(d) = durchgang {
+    if let Some(auswahl) = ki {
+        let n = p.pruef_liste.len();
+        let (name, m) = match auswahl {
+            KiAuswahl::Durchgang(d) => (
+                trf!("KI, Durchgang {d}: {n}", "AI, pass {d}: {n}"),
+                Message::KiDurchgangPruefen(d),
+            ),
+            KiAuswahl::Lesepult => (
+                trf!("KI im Lesepult: {n}", "AI in Lesepult: {n}"),
+                Message::KiLesepultPruefen,
+            ),
+        };
         filter = filter.push(
-            button(
-                text(trf!(
-                    "KI, Durchgang {d}: {}",
-                    "AI, pass {d}: {}",
-                    p.pruef_liste.len()
-                ))
-                .size(13)
-                .font(stil::SANS),
-            )
-            .padding([4, 10])
-            .style(stil::filter(true))
-            .on_press(Message::KiDurchgangPruefen(d)),
+            button(text(name).size(13).font(stil::SANS))
+                .padding([4, 10])
+                .style(stil::filter(true))
+                .on_press(m),
         );
     }
     for q in p.quellen.iter().filter(|q| q.pruefen > 0) {
@@ -361,6 +362,17 @@ fn grund_karte<'a>(
             .font(stil::SANS)
             .style(stil::text2),
     );
+    inhalt = inhalt.push(klein(if f.pruefstand.zaehlt() {
+        tr!(
+            "Zählt schon. Mit dem Original vergleichen und bestätigen oder berichtigen.",
+            "Already counts. Compare it with the original and confirm or correct it."
+        )
+    } else {
+        tr!(
+            "Zählt erst, wenn du es geprüft hast.",
+            "Only counts once you have reviewed it."
+        )
+    }));
 
     // „Vertauschen“ bei vermutlich vertauschten Namen
     if grund.starts_with(kern::pruefarten::ART_VERTAUSCHT)
@@ -538,7 +550,10 @@ fn fundstelle<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail, breite: f32) -> El
             )),
             row![
                 halbfett(format!("{}, {}", f.quelle_titel, f.angabe), 22),
-                f.von_ki.then(|| crate::ki::marke(true)),
+                f.lesepult
+                    .as_ref()
+                    .map(|_| crate::lesepult::marke(f.lesepult_offen())),
+                crate::ki::marke(f.pruefstand, f.von_ki),
             ]
             .spacing(10)
             .align_y(Alignment::Center),

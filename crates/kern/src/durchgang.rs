@@ -54,9 +54,15 @@ pub struct Durchgang {
     pub fundstellen: usize,
     /// Fundstellen, die noch kein Mensch bestätigt hat.
     pub offen: usize,
-    /// Davon unverändert seit dem Eintragen: Diese nimmt „Zurücknehmen“ weg.
+    /// Davon unsicher: Sie zählen erst nach dem Prüfen.
+    pub unsicher: usize,
+    /// Von den offenen unverändert seit dem Eintragen: Diese nimmt „Zurücknehmen“ weg.
     pub unberuehrt: usize,
     pub vorschlaege_offen: usize,
+    /// Änderungen an Vorhandenem, die gelten; zurückgenommene zählen nicht.
+    pub aenderungen: usize,
+    /// Davon noch von keinem Menschen angesehen.
+    pub aenderungen_offen: usize,
 }
 
 /// Was das Zurücknehmen bewirkt hat.
@@ -65,6 +71,10 @@ pub struct Zuruecknahme {
     pub entfernt: usize,
     /// Geprüfte oder geänderte Fundstellen, die noch da sind.
     pub geblieben: usize,
+    /// Zurückgenommene Änderungen an Vorhandenem.
+    pub aenderungen: usize,
+    /// Änderungen, die geprüft sind oder an denen schon weitergearbeitet wurde.
+    pub aenderungen_geblieben: usize,
 }
 
 /// Prüfsumme (FNV-1a) über alle Werte der Abfragen; für jede ist `?1` die Nummer `id`.
@@ -386,7 +396,11 @@ impl Projekt {
             .query_row(
                 "SELECT programm, beschreibung, begonnen, sicherung, zurueckgenommen, \
                  (SELECT count(*) FROM sources WHERE durchgang_id = d.id), \
-                 (SELECT count(*) FROM vorschlaege WHERE durchgang_id = d.id AND status = 'offen') \
+                 (SELECT count(*) FROM vorschlaege WHERE durchgang_id = d.id AND status = 'offen'), \
+                 (SELECT count(*) FROM ki_aenderungen WHERE durchgang_id = d.id AND status != 'zurueckgenommen'), \
+                 (SELECT count(*) FROM ki_aenderungen WHERE durchgang_id = d.id AND status = 'offen'), \
+                 (SELECT count(*) FROM zu_pruefen z JOIN citations c ON c.id = z.id \
+                  WHERE c.durchgang_id = d.id AND NOT z.sicher) \
                  FROM durchgaenge d WHERE id = ?1",
                 [id],
                 |r| {
@@ -399,6 +413,9 @@ impl Projekt {
                         zurueckgenommen: r.get(4)?,
                         quellen: r.get::<_, i64>(5)? as usize,
                         vorschlaege_offen: r.get::<_, i64>(6)? as usize,
+                        aenderungen: r.get::<_, i64>(7)? as usize,
+                        aenderungen_offen: r.get::<_, i64>(8)? as usize,
+                        unsicher: r.get::<_, i64>(9)? as usize,
                         fundstellen: 0,
                         offen: 0,
                         unberuehrt: 0,
@@ -430,28 +447,43 @@ impl Projekt {
         let mut liste = Vec::new();
         for id in ids {
             liste.extend(
-                self.durchgang(id)?
-                    .filter(|d| !d.zurueckgenommen || d.fundstellen + d.quellen > 0),
+                self.durchgang(id)?.filter(|d| {
+                    !d.zurueckgenommen || d.fundstellen + d.quellen + d.aenderungen > 0
+                }),
             );
         }
         Ok(liste)
     }
 
-    /// Offene Fundstellen eines Durchgangs in der Reihenfolge des Eintragens.
+    /// Offene Fundstellen eines Durchgangs, unsichere zuerst, sonst in der Reihenfolge des
+    /// Eintragens.
     pub fn durchgang_offene(&self, durchgang: i64) -> Result<Vec<i64>> {
         Ok(self
             .conn
             .prepare(
-                "SELECT id FROM citations WHERE durchgang_id = ?1 AND status = 'pruefen' ORDER BY id",
+                "SELECT c.id FROM zu_pruefen z JOIN citations c ON c.id = z.id \
+                 WHERE c.durchgang_id = ?1 ORDER BY z.sicher, c.id",
             )?
             .query_map([durchgang], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Was im Lesepult eine KI gelesen und noch kein Mensch geprüft hat, unsichere zuerst.
+    pub fn lesepult_ki_offene(&self) -> Result<Vec<i64>> {
+        Ok(self
+            .conn
+            .prepare(
+                "SELECT z.id FROM zu_pruefen z JOIN lesepult_eintraege l ON l.citation_id = z.id \
+                 ORDER BY z.sicher, z.id",
+            )?
+            .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?)
     }
 
     /// Führt `f` für den Durchgang aus. Vor seinem ersten Eintrag entsteht eine Kopie der Datei,
     /// in derselben Transaktion: So ist sie genau der Stand davor. `f` sagt auch, ob es etwas
     /// eingetragen hat; ohne Eintrag oder nach einem Fehler bleibt keine Kopie zurück.
-    fn mit_sicherung<T>(
+    pub(crate) fn mit_sicherung<T>(
         &mut self,
         durchgang: i64,
         f: impl FnOnce(&Schreiber) -> Result<(T, bool)>,
@@ -650,12 +682,16 @@ impl Projekt {
     }
 
     /// Entfernt die Fundstellen des Durchgangs, die noch niemand geprüft oder geändert hat (mit
-    /// `alles` jede), seine leeren Quellen und offenen Vorschläge.
+    /// `alles` jede), seine leeren Quellen und offenen Vorschläge. Vorher gehen seine noch nicht
+    /// geprüften Änderungen an Vorhandenem zurück, die letzte zuerst.
     pub fn durchgang_zuruecknehmen(&mut self, id: i64, alles: bool) -> Result<Zuruecknahme> {
+        let (aenderungen, aenderungen_geblieben) = self.ki_aenderungen_zuruecknehmen(id, alles)?;
         self.transaktion(|s| {
             let mut z = Zuruecknahme {
                 entfernt: 0,
                 geblieben: 0,
+                aenderungen,
+                aenderungen_geblieben,
             };
             for (fundstelle, geprueft, gleich) in fundstellen_von(&s.tx, id)? {
                 if alles || (!geprueft && gleich) {
@@ -1181,8 +1217,8 @@ pub(crate) mod tests {
             let s = w.zeilen.iter().find(|z| z.gebaeude == "Backhaus").unwrap();
             let e = serde_json::to_value(b.projekt.exportieren("x").unwrap()).unwrap();
             (
-                p.haeuser[0].nennungen[0].ki_offen,
-                s.werte.iter().flatten().all(|s| s.ki_offen),
+                p.haeuser[0].nennungen[0].pruefstand.ki_offen(),
+                s.werte.iter().flatten().all(|s| s.pruefstand.ki_offen()),
                 e.to_string().contains("\"ki_offen\":true"),
             )
         };

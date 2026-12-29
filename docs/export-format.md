@@ -10,6 +10,7 @@
 |---|---|
 | erste Fassung | `quellen`, `haeuser` mit `fundstellen` |
 | Issue #7 | `zaehlungen`, `zuordnungen`, `personen`, `plaene`; je Quelle `abschrift_von`; je Haus `zaehlung` und `besitzerfolge`; je Fundstelle `pruefgrund`; je Nennung `person_id` |
+| KI zählt mit | `unsicher` je Fundstelle und Beleg, `gesichert` je Besitzer; `ab`, `bis` und `genannt` ohne Unsicheres; `von_ki` auch bei Fundstellen, die im Lesepult eine KI gelesen hat |
 
 ## Aufbau
 
@@ -156,7 +157,8 @@
 - `zeilen`: erste und letzte Zeile in der Abschrift (Tabellenzeilen wie in LibreOffice), oder `null`.
 - `status`: `ok` oder `pruefen`, wenn eine Deutung unsicher ist. Die Website kennzeichnet solche Angaben als „Lesung unsicher“.
 - `pruefgrund`: die offenen Prüfgründe als Liste, etwa `["unbekannter Zusatz: Ki. („Killian Graus Ki.“)", "Zeile 3: nicht zugeordnet"]`; leer bei `ok`. Ein Grund kann am Ende in „(„…“)“ den Namen nennen, an dem er auffiel.
-- `von_ki`: `true`, wenn eine KI die Fundstelle eingetragen hat, sonst `false`. Zusammen mit `status: "pruefen"` hat sie noch kein Mensch bestätigt.
+- `von_ki`: `true`, wenn eine KI die Fundstelle eingetragen hat, sonst `false`. Auch, wenn eine KI sie im Lesepult gelesen hat.
+- `unsicher`: `true`, wenn die Fundstelle erst nach dem Prüfen zählen soll, gleich ob eine KI oder ein Mensch sie eingetragen hat. Was eine KI ohne Zweifel eingetragen hat, steht mit `status: "pruefen"`, aber `unsicher: false` da: Es zählt und gehört als „KI, ungeprüft“ gekennzeichnet.
 - `original`: der Wortlaut der Abschrift, eine Zeile pro Eintrag, Spalten mit Tabulator getrennt.
 - `lage`: Lagehinweise aus der Quelle („in der Kirchgasse“), oder `null`.
 - `bemerkung`: Inhalt der Bemerkungsspalte, ungedeutet, oder `null`.
@@ -193,8 +195,9 @@ Jede Person steht einmal, mit allen ihren Nennungen als Belegen, über alle Quel
   - `berufe`: alle genannten Berufe, in der Reihenfolge der Nennung.
   - `ab`: frühestes Jahr eines Eintritts, `bis`: spätestes Jahr eines Austritts; sonst `null`.
   - `genannt`: `[kleinstes, größtes]` Jahr der übrigen Nennungen, nur wenn die Quelle ein Jahr angibt, sonst `null`.
+  - `gesichert`: `false`, wenn alle Belege noch unsicher sind. Sonst stammen `ab`, `bis` und `genannt` nur aus den sicheren.
   - `zeitraum_quellen`: `[frühestes von, spätestes bis]` der Quellen mit Belegen, oder `null`. Ein Anhaltspunkt, keine Besitzzeit.
-  - `belege`: die Nennungen in der Reihenfolge der Folge, je mit `quelle` (`id`), `angabe`, `rolle`, `jahr`, `name_original` und `als`: der Hausverweis, wenn die Fundstelle bei einem anderen Haus steht (frühere Nummer in einer anderen Zählung), sonst `null`. `ki_offen` ist `true`, wenn eine KI die Fundstelle eingetragen und noch kein Mensch sie bestätigt hat. Über `quelle`, `angabe` und das Haus (`als` oder das eigene) findet man die Fundstelle in `haeuser`.
+  - `belege`: die Nennungen in der Reihenfolge der Folge, je mit `quelle` (`id`), `angabe`, `rolle`, `jahr`, `name_original` und `als`: der Hausverweis, wenn die Fundstelle bei einem anderen Haus steht (frühere Nummer in einer anderen Zählung), sonst `null`. `ki_offen` ist `true`, wenn eine KI die Fundstelle eingetragen und noch kein Mensch sie bestätigt hat, `unsicher` wie bei der Fundstelle. Über `quelle`, `angabe` und das Haus (`als` oder das eigene) findet man die Fundstelle in `haeuser`.
 
 **Zuordnung**
 - `alt`, `neu`: Hausverweise auf die frühere und die spätere Nummer. Meist stehen beide Häuser in `haeuser`; ein Haus ohne Fundstelle fehlt dort.

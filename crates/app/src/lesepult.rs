@@ -1798,7 +1798,8 @@ pub fn genannt<'a>(h: &'a HausAnsicht, gewaehlt: Option<i64>) -> Option<Element<
                 .width(48),
                 t(anzeige::rolle(&l.art)).width(92),
                 rechts.width(Length::Fill),
-                marke(f.status_pruefen),
+                marke(f.lesepult_offen()),
+                l.ki.as_ref().map(|_| crate::ki::marke(f.pruefstand, true)),
             ]
             .spacing(12)
             .align_y(Alignment::Center),

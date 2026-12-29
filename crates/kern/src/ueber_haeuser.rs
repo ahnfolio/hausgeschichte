@@ -114,8 +114,7 @@ pub struct PersonNennung {
     pub quelle_zeitraum: Option<(i32, i32)>,
     pub name_original: Option<String>,
     pub beruf: Option<String>,
-    /// Von einer KI eingetragen und noch von keinem Menschen bestätigt.
-    pub ki_offen: bool,
+    pub pruefstand: crate::Pruefstand,
     pub ehepartner: Option<String>,
     /// Hausnummer vom Lesepult erschlossen, nicht im Eintrag.
     pub haus_vermutet: bool,
@@ -893,10 +892,10 @@ impl Projekt {
         )?;
         let mut berufe: Vec<String> = beruf.into_iter().collect();
         let mut haeuser: Vec<NennungenImHaus> = Vec::new();
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT e.id, c.id, s.id, coalesce(s.signatur, s.titel), c.angabe, e.typ, e.jahr, \
              s.von, s.bis, e.name_original, e.beruf, h.id, h.zaehlung_id, z.name, h.hausnummer, \
-             c.durchgang_id IS NOT NULL AND c.status = 'pruefen', \
+             {}, \
              (SELECT trim(p.vorname || ' ' || p.nachname) FROM ehepaare h \
               JOIN events y ON y.id IN (h.a, h.b) AND y.id != e.id \
               JOIN persons p ON p.id = y.person_id WHERE e.id IN (h.a, h.b) LIMIT 1), \
@@ -908,7 +907,8 @@ impl Projekt {
              LEFT JOIN lesepult_nennungen n ON n.event_id = e.id \
              WHERE e.person_id = ?1 \
              ORDER BY coalesce(e.jahr, s.von, s.bis), s.von, s.signatur, s.id, c.zeilen_von, e.id",
-        )?;
+            crate::ansicht::PRUEFSTAND
+        ))?;
         let mut zeilen = stmt.query([id])?;
         while let Some(z) = zeilen.next()? {
             let haus = match z.get::<_, Option<i64>>(11)? {
@@ -932,7 +932,7 @@ impl Projekt {
                 quelle_zeitraum: von.or(bis).zip(bis.or(von)),
                 name_original: z.get(9)?,
                 beruf: z.get(10)?,
-                ki_offen: z.get(15)?,
+                pruefstand: crate::Pruefstand::aus(z.get(15)?),
                 ehepartner: z.get(16)?,
                 haus_vermutet: z.get(17)?,
                 namenshilfe: z.get(18)?,

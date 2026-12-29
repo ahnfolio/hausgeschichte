@@ -16,7 +16,7 @@ pub fn update(app: &mut App, m: Message) {
     match m {
         Message::PruefArtWaehlen(art) => {
             // „Fundstellen“ zeigt wieder alle, nicht nur einen Durchgang
-            p.pruef_durchgang = None;
+            p.pruef_ki = None;
             p.pruef_art = art;
             p.erfassung = None;
         }

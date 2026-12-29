@@ -141,8 +141,8 @@ pub struct Schaetzung {
     /// Wortlaut des Werts in der Quelle.
     pub text: Option<String>,
     pub jahr: Option<i32>,
-    /// Von einer KI eingetragen und noch von keinem Menschen bestätigt.
-    pub ki_offen: bool,
+    /// Was unsicher ist, geht nicht in die Summe ein.
+    pub pruefstand: crate::Pruefstand,
     /// Aus dem Lesepult, und dort ist an der Fundstelle noch etwas offen.
     pub lesepult_offen: bool,
 }
@@ -162,8 +162,10 @@ pub struct WertQuelle {
     pub abschrift: bool,
     /// Summe der ersten Schätzungen und, wenn es Neuschätzungen gibt, der letzten.
     pub summe: Vec<i64>,
-    /// Alle Gebäude dieser Quelle haben einen lesbaren Wert.
+    /// Alle Gebäude dieser Quelle haben einen lesbaren Wert, der zählt.
     pub vollstaendig: bool,
+    /// Ein Wert ist noch unsicher und fehlt deshalb in der Summe.
+    pub unsicher: bool,
 }
 
 /// Ein Gebäude (Zeile) der Wertgeschichte mit seinen Schätzungen je Quelle.
@@ -223,7 +225,7 @@ pub fn wertgeschichte(h: &HausAnsicht) -> Wertgeschichte {
                     wert: g.wert_fl,
                     text: g.wert_text.clone(),
                     jahr: g.jahr,
-                    ki_offen: f.von_ki && f.status_pruefen,
+                    pruefstand: f.pruefstand,
                     lesepult_offen: g.zeile.is_some() && f.lesepult_offen(),
                 };
                 let gruppen = &mut quellen[i].1;
@@ -270,6 +272,7 @@ pub fn wertgeschichte(h: &HausAnsicht) -> Wertgeschichte {
                 abschrift: quelle.abschrift_von.is_some(),
                 summe: Vec::new(),
                 vollstaendig: true,
+                unsicher: false,
             });
             for z in &mut w.zeilen {
                 z.werte.push(Vec::new());
@@ -320,13 +323,19 @@ pub fn wertgeschichte(h: &HausAnsicht) -> Wertgeschichte {
             .filter(|c| !c.is_empty())
             .collect();
         let summe = |wahl: fn(&Vec<Schaetzung>) -> Option<&Schaetzung>| -> i64 {
-            zellen.iter().filter_map(|c| wahl(c)?.wert).sum()
+            zellen
+                .iter()
+                .filter_map(|c| wahl(c).filter(|s| s.pruefstand.zaehlt())?.wert)
+                .sum()
         };
         q.summe.push(summe(|c| c.first()));
         if zellen.iter().any(|c| c.len() > 1) {
             q.summe.push(summe(|c| c.last()));
         }
-        q.vollstaendig = zellen.iter().all(|c| c.iter().all(|s| s.wert.is_some()));
+        q.unsicher = zellen
+            .iter()
+            .any(|c| c.iter().any(|s| !s.pruefstand.zaehlt()));
+        q.vollstaendig = !q.unsicher && zellen.iter().all(|c| c.iter().all(|s| s.wert.is_some()));
     }
     w
 }

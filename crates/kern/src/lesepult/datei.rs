@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -87,7 +87,7 @@ pub(super) struct ArtFeld {
 }
 
 /// Eine eigene Angabe. `wert` fehlt bei ungelesener Kurzschrift.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Wert {
     pub feld: String,
     pub wert: Option<String>,
@@ -97,7 +97,7 @@ pub(super) struct Wert {
 }
 
 /// Eine Zeile einer Liste, etwa ein Gebäude.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Listenzeile {
     pub liste: String,
     pub kennung: String,
@@ -125,7 +125,7 @@ pub(super) struct Band {
     pub bis: Option<i32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Eintrag {
     pub kennung: String,
     pub band: String,
@@ -141,9 +141,32 @@ pub(super) struct Eintrag {
     pub werte: Vec<Wert>,
     #[serde(default)]
     pub listen: Vec<Listenzeile>,
+    /// Gesetzt, wenn ihn dort eine KI gelesen hat, auch nur in einzelnen Feldern.
+    #[serde(default)]
+    pub ki: Option<Ki>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+impl Eintrag {
+    /// Prüfsumme des Inhalts, ohne Herkunft und Zeilennummern.
+    pub fn summe(&self) -> String {
+        let mut v = serde_json::to_value(self).unwrap_or_default();
+        if let Value::Object(o) = &mut v {
+            o.remove("ki");
+            o.remove("zeilen");
+        }
+        pruefsumme(&v)
+    }
+}
+
+/// Herkunft und Prüfstand eines Eintrags, den im Lesepult eine KI gelesen hat.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct Ki {
+    pub programm: Option<String>,
+    /// Ein Mensch hat den ganzen Eintrag im Lesepult bestätigt.
+    pub geprueft: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Haus {
     pub nummer: String,
     pub vermutet: bool,
@@ -151,13 +174,13 @@ pub(super) struct Haus {
     pub zaehlung: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Pruefen {
     pub feld: String,
     pub grund: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Nennung {
     pub kennung: String,
     pub rolle: String,

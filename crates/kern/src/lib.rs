@@ -28,6 +28,7 @@ pub mod schreiben;
 pub mod suche;
 pub mod ueber_haeuser;
 pub mod umfeld;
+pub(crate) mod umkehr;
 pub mod verlauf;
 pub mod vorschlag;
 pub mod zaehlungen;
@@ -35,8 +36,8 @@ pub mod zusatz;
 
 pub use abfragen::{PruefEintrag, Zaehler};
 pub use ansicht::{
-    FundstelleDetail, FundstelleZeile, HausAnsicht, HausKurz, LesepultFundstelle, LesepultNennung,
-    NennungDetail, QuelleImHaus, QuelleInfo,
+    FundstelleDetail, FundstelleZeile, HausAnsicht, HausKurz, LesepultFundstelle, LesepultKi,
+    LesepultNennung, NennungDetail, Pruefstand, QuelleImHaus, QuelleInfo,
 };
 pub use durchgang::{Durchgang, Eingetragen, KiFundstelle, Zuruecknahme};
 pub use erfassen::{ErfassteNennung, Erfassung};
@@ -66,7 +67,7 @@ pub use ueber_haeuser::{
     PersonNennung, PersonVerweis, PersonenKandidat, Zeitraum,
 };
 pub use verlauf::Stand;
-pub use vorschlag::{Vorschlag, VorschlagInhalt};
+pub use vorschlag::{KiAenderung, KiErgebnis, Vorschlag, VorschlagInhalt};
 pub use zaehlungen::{
     HausZuordnung, Reparatur, ZaehlungInfo, ZuordnungZeile, ZuordnungsStatus, ZuordnungsVorschlag,
 };

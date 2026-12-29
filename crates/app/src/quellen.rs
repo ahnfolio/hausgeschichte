@@ -599,18 +599,11 @@ fn fundstellen_teil<'a>(
             None => klein("–").into(),
         };
         let status: Element<'static, Message> = if f.aus_lesepult {
-            crate::lesepult::marke(f.pruefen)
-        } else if f.von_ki {
-            crate::ki::marke(f.pruefen)
-        } else if f.pruefen {
-            container(
-                text(tr!("prüfen", "review"))
-                    .size(12)
-                    .font(stil::SANS_HALBFETT),
-            )
-            .padding([2, 8])
-            .style(stil::pruefen_marke)
-            .into()
+            crate::ki::marke(f.pruefstand, false)
+                .filter(|_| f.pruefstand.ki_offen())
+                .unwrap_or_else(|| crate::lesepult::marke(!f.pruefstand.zaehlt()))
+        } else if let Some(m) = crate::ki::marke(f.pruefstand, f.von_ki) {
+            m
         } else {
             row![
                 symbol(pfad::HAKEN, 13.0, stil::GRUEN),

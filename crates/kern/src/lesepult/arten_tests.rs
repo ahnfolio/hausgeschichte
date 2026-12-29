@@ -500,7 +500,12 @@ fn datei_mit_schema_8_laesst_sich_weiterfuehren() {
     // zurück auf den Stand, den eine Fassung mit Schema 8 hinterlässt
     let c = rusqlite::Connection::open(&pfad).unwrap();
     c.execute_batch(
-        "DROP TABLE ausleihe_gebaeude; ALTER TABLE ausleihen DROP COLUMN alles; \
+        "DROP VIEW zu_pruefen; DROP TABLE ki_aenderungen; \
+         ALTER TABLE lesepult_eintraege DROP COLUMN ki_offen; \
+         ALTER TABLE lesepult_eintraege DROP COLUMN ki_programm; \
+         ALTER TABLE lesepult_eintraege DROP COLUMN inhalt_summe; \
+         ALTER TABLE lesepult_eintraege DROP COLUMN geprueft_hier; \
+         DROP TABLE ausleihe_gebaeude; ALTER TABLE ausleihen DROP COLUMN alles; \
          DROP TABLE ausleihe_nennungen; CREATE TABLE ausleihe_nennungen (kennung TEXT PRIMARY KEY, \
          herkunft TEXT NOT NULL REFERENCES ausleihen(herkunft) ON DELETE CASCADE, \
          event_id INTEGER REFERENCES events(id) ON DELETE SET NULL, vorname TEXT NOT NULL, \

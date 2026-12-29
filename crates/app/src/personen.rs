@@ -986,8 +986,8 @@ fn nennungen<'a>(p: &'a ProjektTab, ansicht: Option<&'a PersonAnsicht>) -> Eleme
             if let Some(j) = jahr_text(n) {
                 zeile = zeile.push(j);
             }
-            if n.ki_offen {
-                zeile = zeile.push(crate::ki::marke(true));
+            if let Some(m) = crate::ki::marke(n.pruefstand, false) {
+                zeile = zeile.push(m);
             }
             let mut c = column![zeile].spacing(3);
             if let Some(o) = &n.name_original {

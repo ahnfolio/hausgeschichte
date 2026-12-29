@@ -221,7 +221,9 @@ pub fn uebersicht(p: &ProjektTab) -> Element<'_, Message> {
 
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
 use iced::{Point, Rectangle, Renderer, Size, Theme, mouse};
-use kern::{Beleg, Besitzer, FundstelleDetail, HausAnsicht, NennungDetail, QuelleImHaus};
+use kern::{
+    Beleg, Besitzer, FundstelleDetail, HausAnsicht, NennungDetail, Pruefstand, QuelleImHaus,
+};
 
 /// Indizes der Zeilen im Originaltext, die den Namen wie geschrieben enthalten.
 ///
@@ -427,17 +429,18 @@ fn namen<'a>(q: &'a QuelleImHaus, gewaehlt: Option<i64>) -> Element<'a, Message>
     if !irgendwer {
         reihe = reihe.push(klein(tr!("keine Besitzer genannt", "no owners named")));
     }
-    let offen = |f: &FundstelleDetail| f.status_pruefen && f.lesepult.is_none();
-    if q.fundstellen.iter().any(offen) {
-        reihe = reihe.push(
-            container(
-                text(tr!("prüfen", "review"))
-                    .size(12)
-                    .font(stil::SANS_HALBFETT),
-            )
-            .padding([2, 8])
-            .style(stil::pruefen_marke),
-        );
+    for stand in [
+        Pruefstand::Unsicher,
+        Pruefstand::KiUnsicher,
+        Pruefstand::KiUngeprueft,
+    ] {
+        // was im Lesepult offen ist, hat unten sein eigenes Kennzeichen
+        let da = |f: &FundstelleDetail| {
+            f.pruefstand == stand && (f.lesepult.is_none() || stand.ki_offen())
+        };
+        if q.fundstellen.iter().any(da) {
+            reihe = reihe.push(crate::ki::marke(stand, false));
+        }
     }
     if q.fundstellen
         .iter()
@@ -487,11 +490,11 @@ fn beleg_text(b: &Beleg) -> String {
     if let Some(z) = zusatz {
         s.push_str(&format!(" · {z}"));
     }
-    if b.ki_offen {
-        s.push_str(tr!(" · KI, zu prüfen", " · AI, needs review"));
-    }
     if b.lesepult_offen {
         s.push_str(tr!(" · offen im Lesepult", " · open in Lesepult"));
+    }
+    if !b.pruefstand.text().is_empty() && !(b.lesepult_offen && !b.pruefstand.ki_offen()) {
+        s.push_str(&format!(" · {}", b.pruefstand.text()));
     }
     s
 }
@@ -602,6 +605,12 @@ fn folge<'a>(
                             .first()
                             .map(|x| Message::NennungWaehlen(x.ereignis_id)),
                     ),
+            );
+        }
+        if stufe.iter().any(|b| !b.gesichert) {
+            namen = namen.push(
+                klein(tr!("unsicher, erst prüfen", "uncertain, review first"))
+                    .style(stil::bernstein),
             );
         }
         let mut belege = row![].spacing(4);
@@ -942,10 +951,22 @@ fn wertgeschichte<'a>(h: &HausAnsicht) -> Option<Element<'a, Message>> {
                 if !jahre.is_empty() {
                     c = c.push(klein(jahre.join(" → ")));
                 }
-                if werte.iter().any(|s| s.ki_offen) {
-                    c = c.push(
-                        klein(tr!("KI, zu prüfen", "AI, needs review")).style(stil::bernstein),
-                    );
+                for stand in [
+                    Pruefstand::KiUngeprueft,
+                    Pruefstand::KiUnsicher,
+                    Pruefstand::Unsicher,
+                ] {
+                    let da = |s: &kern::gebaeude::Schaetzung| {
+                        s.pruefstand == stand && (!s.lesepult_offen || stand.ki_offen())
+                    };
+                    if werte.iter().any(da) {
+                        let hinweis = klein(stand.text());
+                        c = c.push(if stand.zaehlt() {
+                            hinweis
+                        } else {
+                            hinweis.style(stil::bernstein)
+                        });
+                    }
                 }
                 if werte.iter().any(|s| s.lesepult_offen) {
                     c = c.push(
@@ -963,6 +984,7 @@ fn wertgeschichte<'a>(h: &HausAnsicht) -> Option<Element<'a, Message>> {
     let mut summe =
         row![container(halbfett(tr!("Summe", "Total"), 13)).width(WERT_GEBAEUDE_BREITE)];
     let mut unvollstaendig = false;
+    let mut unsicher = false;
     for q in &w.quellen {
         let mut t = q
             .summe
@@ -970,9 +992,13 @@ fn wertgeschichte<'a>(h: &HausAnsicht) -> Option<Element<'a, Message>> {
             .map(|s| gulden(*s))
             .collect::<Vec<_>>()
             .join(" → ");
+        if q.unsicher && q.summe.iter().all(|s| *s == 0) {
+            t = "–".into();
+        }
         if !q.vollstaendig {
             t.push_str(" *");
-            unvollstaendig = true;
+            unvollstaendig |= !q.unsicher;
+            unsicher |= q.unsicher;
         }
         summe = summe.push(zelle(halbfett(t, 13).into()));
     }
@@ -987,6 +1013,12 @@ fn wertgeschichte<'a>(h: &HausAnsicht) -> Option<Element<'a, Message>> {
         hinweis.push_str(tr!(
             " * Ein Gebäude hat keinen lesbaren Wert.",
             " * One building has no readable value."
+        ));
+    }
+    if unsicher {
+        hinweis.push_str(tr!(
+            " * Unsichere Werte zählen erst nach dem Prüfen mit.",
+            " * Uncertain values only count once reviewed."
         ));
     }
     Some(
@@ -1301,19 +1333,11 @@ fn herkunft<'a>(
         .style(stil::knopf)
         .on_press(Message::FundstelleBearbeiten(f.id));
         if f.lesepult.is_some() {
-            kopf_f = kopf_f.push(crate::lesepult::marke(f.status_pruefen));
-        } else if f.von_ki {
-            kopf_f = kopf_f.push(crate::ki::marke(f.status_pruefen));
-        } else if f.status_pruefen {
-            kopf_f = kopf_f.push(
-                container(
-                    text(tr!("prüfen", "review"))
-                        .size(12)
-                        .font(stil::SANS_HALBFETT),
-                )
-                .padding([2, 8])
-                .style(stil::pruefen_marke),
-            );
+            kopf_f = kopf_f.push(crate::lesepult::marke(f.lesepult_offen()));
+        }
+        let ki_aus_lesepult = f.lesepult.as_ref().is_some_and(|l| l.ki.is_some());
+        if f.lesepult.is_none() || ki_aus_lesepult {
+            kopf_f = kopf_f.push(crate::ki::marke(f.pruefstand, f.von_ki || ki_aus_lesepult));
         }
         let andere: Vec<String> = f
             .nennungen

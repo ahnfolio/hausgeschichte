@@ -87,7 +87,7 @@ fn durchgang_der_reihe_nach_pruefen() {
     let _ = app.update(Message::KiDurchgangPruefen(nr));
     let liste: Vec<i64> = tab(&app).pruef_liste.iter().map(|k| k.id).collect();
     assert_eq!(liste, ids, "nur dieser Durchgang");
-    simulator(app.view()).find("KI, zu prüfen").unwrap();
+    simulator(app.view()).find("KI, ungeprüft").unwrap();
     for _ in &ids {
         let _ = app.update(Message::AlsGeprueft);
     }
@@ -157,4 +157,88 @@ fn vorschlag_annehmen_ablehnen_und_veraltet() {
     let _ = app.update(Message::VorschlagAnnehmen(v.id));
     assert!(da(&app));
     assert!(app.meldung.clone().unwrap().fehler);
+}
+
+#[test]
+fn aenderung_der_ki_bestaetigen_und_zuruecknehmen() {
+    let (_d, mut app) = haselbronn();
+    let klick = |app: &mut App, name: &str| {
+        let mut ui = simulator(app.view());
+        ui.click(name).unwrap();
+        for m in ui.into_messages().collect::<Vec<_>>() {
+            let _ = app.update(m);
+        }
+    };
+    let mut p = kern::Projekt::oeffnen(&tab(&app).pfad).unwrap();
+    let d = p.durchgang_beginnen("Claude Desktop", "Personen").unwrap();
+    let personen = p.personen_suchen("a").unwrap();
+    let kennung = |i: usize| p.kennung_der_person(personen[i].id).unwrap().unwrap();
+    let paar = VorschlagInhalt::Zusammenfuehren {
+        personen: vec![kennung(0), kennung(1)],
+    };
+    let anzahl = p.zaehler().unwrap().personen;
+    p.ki_aendern(d, &paar, "gleicher Beruf").unwrap();
+    let _ = app.update(Message::FremdPruefen);
+    let _ = app.update(Message::MeldungSchliessen);
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+    let _ = app.update(Message::PruefArtWaehlen(PruefArt::Ki));
+    let personen = |app: &App| tab(app).projekt.zaehler().unwrap().personen;
+    assert_eq!(personen(&app), anzahl - 1, "gilt sofort");
+    simulator(app.view()).find("Von KI 1").unwrap();
+    simulator(app.view()).find("Von der KI geändert").unwrap();
+
+    klick(&mut app, "Zurücknehmen");
+    assert_eq!(personen(&app), anzahl);
+    assert!(tab(&app).ki_aenderungen.is_empty());
+    let _ = app.update(Message::Rueckgaengig);
+    assert_eq!(personen(&app), anzahl - 1);
+    klick(&mut app, "Passt");
+    assert_eq!(personen(&app), anzahl - 1);
+    assert!(tab(&app).ki_aenderungen.is_empty());
+    assert_eq!(hausgeschichte_app::ki::offen(tab(&app)), 0);
+    assert_eq!(tab(&app).durchgaenge[0].aenderungen, 1);
+
+    // auch Geprüftes lässt sich mit dem Durchgang zurücknehmen
+    let _ = app.update(Message::KiZuruecknehmen {
+        durchgang: d,
+        alles: true,
+    });
+    assert_eq!(personen(&app), anzahl);
+}
+
+#[test]
+fn unsicheres_steht_beim_haus_und_zaehlt_nach_dem_pruefen() {
+    let (_d, mut app) = haselbronn();
+    let mut p = kern::Projekt::oeffnen(&tab(&app).pfad).unwrap();
+    let d = p.durchgang_beginnen("Claude Desktop", "S. 12").unwrap();
+    let f = KiFundstelle {
+        erfassung: Erfassung {
+            quelle: tab(&app).quellen[0].id,
+            angabe: "S. 12".into(),
+            haus: "102".into(),
+            originaltext: "Zilla Zott".into(),
+            nennungen: vec![ErfassteNennung {
+                rolle: "Besitzer".into(),
+                vorname: "Zilla".into(),
+                nachname: "Zott".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        unsicher: vec!["Zott oder Zoll".into()],
+    };
+    p.ki_fundstellen_eintragen(d, &[f]).unwrap();
+    let _ = app.update(Message::FremdPruefen);
+    let _ = app.update(Message::MeldungSchliessen);
+    let _ = app.update(Message::HausOeffnen("102".into()));
+    simulator(app.view()).find("unsicher, erst prüfen").unwrap();
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+    let _ = app.update(Message::KiDurchgangPruefen(d));
+    simulator(app.view()).find("KI, unsicher").unwrap();
+    simulator(app.view())
+        .find("Zählt erst, wenn du es geprüft hast.")
+        .unwrap();
+    let _ = app.update(Message::AlsGeprueft);
+    let _ = app.update(Message::HausOeffnen("102".into()));
+    assert!(simulator(app.view()).find("unsicher, erst prüfen").is_err());
 }

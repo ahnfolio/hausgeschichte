@@ -21,6 +21,7 @@ const MIGRATIONEN: &[(i64, &str)] = &[
     (8, include_str!("schema/0008_lesepult.sql")),
     (9, include_str!("schema/0009_eigene_arten.sql")),
     (10, include_str!("schema/0010_umzug.sql")),
+    (11, include_str!("schema/0011_ki_aenderungen.sql")),
 ];
 
 /// Ab diesem Schemastand stehen dauerhafte Kennungen in der Datei.
@@ -208,7 +209,7 @@ fn hoechster_stand() -> i64 {
 }
 
 /// Legt neben die Datei eine Kopie ihres jetzigen Stands, etwa
-/// „Zellingen.vor-schema-10.hausgeschichte“ (`name` ist „vor-schema-8“). Vorhandene Dateien
+/// „Zellingen.vor-schema-11.hausgeschichte“ (`name` ist „vor-schema-8“). Vorhandene Dateien
 /// bleiben; dann wird gezählt.
 pub(crate) fn sicherung_anlegen(conn: &Connection, pfad: &Path, name: &str) -> Result<PathBuf> {
     let stamm = pfad.file_stem().unwrap_or_default().to_string_lossy();
@@ -292,7 +293,7 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, 11);
         for tabelle in [
             "sources",
             "houses",
@@ -552,12 +553,12 @@ mod tests {
         drop(lesend);
 
         let p = Projekt::oeffnen(&pfad).unwrap();
-        let kopie = dir.path().join("Zellingen.vor-schema-10.hausgeschichte");
+        let kopie = dir.path().join("Zellingen.vor-schema-11.hausgeschichte");
         assert_eq!(p.sicherung(), Some(kopie.as_path()));
         assert_eq!(
             p.umstellung_meldung().unwrap(),
             "Projektdatei umgestellt. Der vorherige Stand liegt daneben als \
-             Zellingen.vor-schema-10.hausgeschichte."
+             Zellingen.vor-schema-11.hausgeschichte."
         );
         let alt = Connection::open(&kopie).unwrap();
         assert_eq!(schemastand(&alt, &kopie).unwrap(), 5);
@@ -601,14 +602,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pfad = dir.path().join("a.hausgeschichte");
         mit_personen(&pfad, 5);
-        let erste = dir.path().join("a.vor-schema-10.hausgeschichte");
+        let erste = dir.path().join("a.vor-schema-11.hausgeschichte");
         fs::write(&erste, b"wichtig").unwrap();
         let p = Projekt::oeffnen(&pfad).unwrap();
         assert_eq!(
             p.sicherung(),
             Some(
                 dir.path()
-                    .join("a.vor-schema-10-2.hausgeschichte")
+                    .join("a.vor-schema-11-2.hausgeschichte")
                     .as_path()
             )
         );

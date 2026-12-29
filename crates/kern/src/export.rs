@@ -6,10 +6,11 @@ use std::collections::{HashMap, HashSet};
 use serde::Serialize;
 
 use crate::abfragen::QUELLEN_REIHENFOLGE;
+use crate::ansicht::PRUEFSTAND;
 use crate::datum::jahr_aus;
 use crate::folge::{Besitzer, stufen};
 use crate::pruefarten::TRENNER;
-use crate::{Projekt, Result};
+use crate::{Projekt, Pruefstand, Result};
 
 pub const FORMAT: &str = "hausgeschichte/1";
 
@@ -77,6 +78,8 @@ pub struct ExportBesitzer {
     pub bis: Option<i32>,
     pub genannt: Option<[i32; 2]>,
     pub zeitraum_quellen: Option<[i32; 2]>,
+    /// Mindestens ein Beleg ist nicht unsicher.
+    pub gesichert: bool,
     pub belege: Vec<ExportBeleg>,
 }
 
@@ -91,6 +94,8 @@ pub struct ExportBeleg {
     pub als: Option<HausVerweis>,
     /// Von einer KI eingetragen und noch von keinem Menschen bestätigt.
     pub ki_offen: bool,
+    /// Noch unsicher, gleich ob KI oder Mensch: zählt erst nach dem Prüfen.
+    pub unsicher: bool,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -158,6 +163,8 @@ pub struct ExportFundstelle {
     pub pruefgrund: Vec<String>,
     /// Von einer KI eingetragen; mit `status` „pruefen“ noch unbestätigt.
     pub von_ki: bool,
+    /// Siehe [`ExportBeleg::unsicher`].
+    pub unsicher: bool,
     pub original: Vec<String>,
     pub lage: Option<String>,
     pub bemerkung: Option<String>,
@@ -235,6 +242,7 @@ fn besitzerfolge(
                     bis: b.bis,
                     genannt: b.genannt.map(|(a, z)| [a, z]),
                     zeitraum_quellen: b.zeitraum_quellen.map(|(a, z)| [a, z]),
+                    gesichert: b.gesichert,
                     belege: b
                         .belege
                         .iter()
@@ -248,7 +256,8 @@ fn besitzerfolge(
                             jahr: x.jahr,
                             name_original: x.name_original.clone(),
                             als: als(x.fundstelle_id),
-                            ki_offen: x.ki_offen,
+                            ki_offen: x.pruefstand.ki_offen(),
+                            unsicher: !x.pruefstand.zaehlt(),
                         })
                         .collect(),
                 })
@@ -572,8 +581,9 @@ impl Projekt {
     ) -> Result<Vec<ExportFundstelle>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT c.id, c.source_id, c.angabe, c.zeilen_von, c.zeilen_bis, c.status, \
-             c.originaltext, c.lage, c.bemerkung, c.pruefgrund, c.durchgang_id IS NOT NULL \
-             FROM citations c \
+             c.originaltext, c.lage, c.bemerkung, c.pruefgrund, \
+             c.durchgang_id IS NOT NULL OR l.ki_offen IS NOT NULL, {PRUEFSTAND} \
+             FROM citations c LEFT JOIN lesepult_eintraege l ON l.citation_id = c.id \
              JOIN sources s ON s.id = c.source_id WHERE c.haus_id = ?1 \
              AND c.id NOT IN (SELECT id FROM lesepult_fundstellen_daneben) \
              ORDER BY {QUELLEN_REIHENFOLGE}, c.zeilen_von, c.id"
@@ -596,6 +606,7 @@ impl Projekt {
                         status: r.get(5)?,
                         pruefgrund: pruefgruende(r.get(9)?),
                         von_ki: r.get(10)?,
+                        unsicher: !Pruefstand::aus(r.get(11)?).zaehlt(),
                         original: original
                             .map(|t| t.split('\n').map(str::to_string).collect())
                             .unwrap_or_default(),

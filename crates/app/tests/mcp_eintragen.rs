@@ -66,6 +66,8 @@ fn ohne_freigabe_schreibt_kein_werkzeug() {
         "fundstellen_eintragen",
         "eintrag_berichtigen",
         "vorschlagen",
+        "aendern",
+        "aenderung_zuruecknehmen",
     ];
     for name in alle {
         let f = rufen(&d.q, name, json!({})).unwrap_err();
@@ -347,4 +349,56 @@ fn personen_entscheidet_der_nutzer() {
     assert_eq!(verschiedene(&d.q)["insgesamt"], 2);
     let g = rufen(&d.q, "personen_vergleichen", json!({"personen": b})).unwrap();
     assert_eq!(g["nicht_dieselbe_person"][0]["grund"], "Vater und Sohn");
+}
+
+#[test]
+fn aendern_gilt_sofort_und_laesst_sich_zuruecknehmen() {
+    let mut d = dorf(true);
+    let nr = beginnen(&d);
+    let l = rufen(&d.q, "personen_vergleichen", json!({})).unwrap();
+    let paar = l["faelle"][0]["hinweise"][0]["personen"].clone();
+    let verschiedene = |q: &Quellen| {
+        rufen(q, "personen_vergleichen", json!({"liste": "verschieden"})).unwrap()["insgesamt"]
+            .clone()
+    };
+    let a = json!({"durchgang": nr, "art": "verschieden", "personen": paar, "begruendung": "zwei Höfe"});
+    let r = rufen(&d.q, "aendern", a.clone()).unwrap();
+    assert_eq!(r["geaendert"], true);
+    assert_eq!(verschiedene(&d.q), 1, "gilt sofort");
+    let g = rufen(&d.q, "durchgang_lesen", json!({"durchgang": nr})).unwrap();
+    assert_eq!(g["ungepruefte_aenderungen"][0]["begruendung"], "zwei Höfe");
+    assert_eq!(g["davon_aenderungen_ungeprueft"], 1);
+
+    // die KI nimmt ihre eigene zurück und darf es danach noch einmal
+    let weg = json!({"durchgang": nr, "aenderung": r["aenderung"]});
+    rufen(&d.q, "aenderung_zuruecknehmen", weg.clone()).unwrap();
+    assert_eq!(verschiedene(&d.q), 0);
+    rufen(&d.q, "aenderung_zuruecknehmen", weg).unwrap_err();
+    let r = rufen(&d.q, "aendern", a).unwrap();
+    assert_eq!(r["geaendert"], true);
+
+    // was ein Mensch eingetragen hat, bleibt: nur ein Vorschlag
+    let fs = d
+        .app
+        .projekt()
+        .unwrap()
+        .fundstellen
+        .iter()
+        .find(|f| !f.pruefen)
+        .unwrap()
+        .id;
+    let r = rufen(
+        &d.q,
+        "aendern",
+        json!({"durchgang": nr, "art": "fundstelle_loeschen", "fundstelle": fs, "begruendung": "doppelt"}),
+    )
+    .unwrap();
+    assert_eq!(r["geaendert"], false);
+    assert!(r["vorschlag"].is_i64() && r["warum"].is_string());
+
+    // in der App steht es zum Prüfen da
+    let _ = d.app.update(Message::FremdPruefen);
+    let p = d.app.projekt().unwrap();
+    assert_eq!((p.ki_aenderungen.len(), p.vorschlaege.len()), (1, 1));
+    assert_eq!(hausgeschichte_app::ki::offen(p), 2);
 }

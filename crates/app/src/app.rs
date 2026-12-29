@@ -73,6 +73,13 @@ impl Workspace {
     }
 }
 
+/// Einträge einer KI, auf die sich „Prüfen“ beschränkt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KiAuswahl {
+    Durchgang(i64),
+    Lesepult,
+}
+
 /// Was im Workspace Prüfen geprüft wird.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PruefArt {
@@ -161,6 +168,11 @@ pub enum Message {
     KiFreigeben(bool),
     /// Die offenen Fundstellen dieses Durchgangs der Reihe nach prüfen.
     KiDurchgangPruefen(i64),
+    /// Ebenso, was im Lesepult eine KI gelesen hat.
+    KiLesepultPruefen,
+    /// Eine Änderung der KI gelten lassen oder zurücknehmen.
+    KiAenderungPasst(i64),
+    KiAenderungZuruecknehmen(i64),
     /// Vor dem Zurücknehmen fragen; `None` bricht ab.
     KiZuruecknehmenFragen(Option<i64>),
     KiZuruecknehmen {
@@ -463,6 +475,8 @@ pub struct ErfassungsEntwurf {
     pub gebaeude_arten: Vec<String>,
     /// Aus „Prüfen“ geöffnet: nach dem Speichern zurück in die Prüfliste.
     pub aus_pruefen: bool,
+    /// Lässt sich beim Speichern als geprüft markieren.
+    pub pruefbar: bool,
     /// Prüfgründe der Fundstelle, oben in der Maske angezeigt.
     pub pruefgruende: Vec<String>,
     /// Die bestehende Fundstelle, wie sie beim Öffnen der Maske war.
@@ -533,11 +547,15 @@ pub struct ProjektTab {
     pub quelle_entwurf: Option<QuelleEntwurf>,
     /// Prüfen: Filter auf eine Quelle, Warteschlange, Position, aktueller Prüfgrund.
     pub pruef_quelle: Option<i64>,
-    /// Nur die offenen Fundstellen dieses Durchgangs einer KI.
-    pub pruef_durchgang: Option<i64>,
+    /// Nur diese offenen Fundstellen einer KI.
+    pub pruef_ki: Option<KiAuswahl>,
     /// Prüfen › Von KI: Durchgänge, offene Vorschläge, ob eingetragen werden darf, Rückfrage.
     pub durchgaenge: Vec<kern::Durchgang>,
     pub vorschlaege: Vec<kern::Vorschlag>,
+    /// Was die KI selbst geändert und noch kein Mensch angesehen hat.
+    pub ki_aenderungen: Vec<kern::KiAenderung>,
+    /// Offene Fundstellen, die im Lesepult eine KI gelesen hat.
+    pub lesepult_ki: Vec<i64>,
     pub ki_frei: bool,
     pub ki_zuruecknehmen: Option<i64>,
     pub pruef_liste: Vec<PruefKurz>,
@@ -680,9 +698,11 @@ impl ProjektTab {
             fundstellen_nur_pruefen: false,
             quelle_entwurf: None,
             pruef_quelle: None,
-            pruef_durchgang: None,
+            pruef_ki: None,
             durchgaenge: Vec::new(),
             vorschlaege: Vec::new(),
+            ki_aenderungen: Vec::new(),
+            lesepult_ki: Vec::new(),
             ki_frei: false,
             ki_zuruecknehmen: None,
             pruef_liste: Vec::new(),
@@ -996,8 +1016,11 @@ impl ProjektTab {
         };
         self.durchgaenge = self.projekt.durchgaenge()?;
         self.vorschlaege = self.projekt.vorschlaege()?;
-        let nur: Option<Vec<i64>> = match self.pruef_durchgang {
-            Some(d) => Some(self.projekt.durchgang_offene(d)?),
+        self.ki_aenderungen = self.projekt.ki_aenderungen()?;
+        self.lesepult_ki = self.projekt.lesepult_ki_offene()?;
+        let nur: Option<Vec<i64>> = match self.pruef_ki {
+            Some(KiAuswahl::Durchgang(d)) => Some(self.projekt.durchgang_offene(d)?),
+            Some(KiAuswahl::Lesepult) => Some(self.lesepult_ki.clone()),
             None => None,
         };
         self.pruef_liste = self
@@ -1369,6 +1392,9 @@ impl App {
             m,
             Message::KiFreigeben(_)
                 | Message::KiDurchgangPruefen(_)
+                | Message::KiLesepultPruefen
+                | Message::KiAenderungPasst(_)
+                | Message::KiAenderungZuruecknehmen(_)
                 | Message::KiZuruecknehmenFragen(_)
                 | Message::KiZuruecknehmen { .. }
                 | Message::VorschlagAnnehmen(_)
