@@ -161,7 +161,7 @@ fn bildschirmfotos() {
         app.haus_oeffnen("125");
         foto(&app, "11-haus-125-fortlaufend");
 
-        // Prüfen › Personen: Paare über Häuser, breit nebeneinander, schmal untereinander
+        // Prüfen › Personen: Gruppen über Häuser nebeneinander, schmal zum Schieben
         use hausgeschichte_app::app::PruefArt;
         let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
         let _ = app.update(Message::PruefArtWaehlen(PruefArt::Personen));
@@ -174,7 +174,6 @@ fn bildschirmfotos() {
             hausgeschichte_app::app::PaarFilter::AltJung,
         ));
         foto(&app, "12f-pruefen-personen-alt-jung");
-        foto_in(&app, "12b-pruefen-personen-schmal", (1000.0, 800.0));
         let _ = app.update(Message::PersonenFilter(
             hausgeschichte_app::app::PaarFilter::Generation,
         ));
@@ -183,7 +182,7 @@ fn bildschirmfotos() {
             hausgeschichte_app::app::PaarFilter::Alle,
         ));
         // zusammenführen: die Herkunft-Leiste zeigt das andere Haus
-        let x = app.projekt().unwrap().personen_sichtbar()[0].clone();
+        let x = app.projekt().unwrap().personen_angehakt();
         // Herkunft der früheren Person: Knopf zu den ähnlichen Personen
         let haus = app.projekt().unwrap().personen_ansichten[0].haeuser[0]
             .haus
@@ -197,8 +196,33 @@ fn bildschirmfotos() {
         let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
         let _ = app.update(Message::PersonenDieselbe);
         foto(&app, "12d-pruefen-personen-meldung");
+        // drei und mehr nebeneinander, dann die Listen mit Entschiedenem
+        let viele = (app.projekt().unwrap().personen_sichtbar().iter())
+            .position(|g| g.personen.len() > 2)
+            .unwrap();
+        let _ = app.update(Message::PersonenGehe(viele));
+        foto(&app, "12g-pruefen-personen-mehrere");
+        foto_in(&app, "12b-pruefen-personen-schmal", (1000.0, 800.0));
+        println!(
+            "größte Gruppe: {}",
+            (app.projekt().unwrap().personen_gruppen.iter())
+                .map(|g| g.personen.len())
+                .max()
+                .unwrap()
+        );
+        let _ = app.update(Message::PersonenAlleHaken(true));
+        foto(&app, "12h-pruefen-personen-alle-angehakt");
+        let _ = app.update(Message::PersonenVerschieden);
+        let _ = app.update(Message::MeldungSchliessen);
+        use hausgeschichte_app::personen::Abschnitt;
+        let _ = app.update(Message::PersonenAbschnitt(Abschnitt::Verschieden));
+        foto(&app, "12i-pruefen-personen-verschiedene");
+        let _ = app.update(Message::PersonenAbschnitt(Abschnitt::Erledigt));
+        foto(&app, "12j-pruefen-personen-erledigt");
+        let _ = app.update(Message::Rueckgaengig);
+        let _ = app.update(Message::PersonenAbschnitt(Abschnitt::Offen));
         let p = app.projekt().unwrap();
-        let person = [x.a.id, x.b.id]
+        let person = x
             .into_iter()
             .find(|id| p.projekt.person_ansicht(*id).unwrap().is_some())
             .unwrap();
@@ -298,20 +322,17 @@ fn echte_daten_personen() {
     let _ = app.update(Message::PruefArtWaehlen(PruefArt::Personen));
     let p = app.projekt().unwrap();
     println!(
-        "{} Paare in {:.2} s",
-        p.personen_paare.len(),
+        "{} Gruppen in {:.2} s",
+        p.personen_gruppen.len(),
         start.elapsed().as_secs_f32()
     );
     for x in p.personen_sichtbar().iter().take(15) {
         println!(
             "{} ({}×) {} | {}",
-            x.hinweis.staerke(),
+            x.staerke(),
             x.haeufigkeit,
-            x.a.name,
-            x.hinweis
-                .leitend()
-                .map(|e| hausgeschichte_app::personen::hinweis_text(e, x))
-                .unwrap_or_default()
+            x.personen[0].name,
+            x.einschaetzung().map(|e| e.als_text()).unwrap_or_default()
         );
     }
     foto(&app, "20-echt-pruefen-personen");
@@ -750,17 +771,59 @@ fn aus_dem_lesepult() {
     foto(&app, "21h-familiennamen");
 }
 
-/// `cargo test -p hausgeschichte-app --test bildschirmfotos quelle_geklaert -- --ignored`
+/// `cargo test -p hausgeschichte-app --test bildschirmfotos brandkataster_aus -- --ignored`
 #[test]
 #[ignore]
-fn quelle_geklaert() {
+fn brandkataster_aus_dem_lesepult() {
+    use hausgeschichte_app::app::{Message, Workspace};
+    let (_d, mut app) = gemeinsam::haselbronn();
+    let i = gemeinsam::brandkataster(&app.projekt().unwrap().projekt.projekt_kennung().unwrap());
+    let u: kern::lesepult::Uebergabe = {
+        let datei = _d.path().join("x.aufbereitung.json");
+        let text = serde_json::json!({
+            "format": "lesepult-aufbereitung/2", "nummer": 1, "erzeugt": "2027-01-10T14:05:00",
+            "pruefsumme": kern::lesepult::pruefsumme(&i), "inhalt": i,
+        });
+        std::fs::write(&datei, text.to_string()).unwrap();
+        kern::lesepult::lesen(&datei).unwrap()
+    };
+    let p = app.projekt_mut().unwrap();
+    let z = p.projekt.lesepult_vorschau(&u).unwrap().zuordnung();
+    p.aendern("Einlesen", |pr| pr.lesepult_uebernehmen(&u, Some(&z)))
+        .unwrap();
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Haeuser));
+    let _ = app.update(Message::HausOeffnen("102".into()));
+    foto_in(&app, "23a-brandkataster-haus", (1440.0, 1100.0));
+    let (n, f) = {
+        let h = app.projekt().unwrap().haus.as_ref().unwrap();
+        let mut f = h.quellen.iter().flat_map(|q| &q.fundstellen);
+        let f = f.find(|f| f.zaehlt() && f.lesepult.is_some()).unwrap();
+        (f.nennungen[1].ereignis_id, f.id)
+    };
+    let _ = app.update(Message::NennungWaehlen(n));
+    foto_in(&app, "23b-brandkataster-herkunft", (1440.0, 1100.0));
+    let _ = app.update(Message::HerkunftSchliessen);
+    let _ = app.update(Message::FundstelleBearbeiten(f));
+    foto_in(&app, "23c-brandkataster-maske", (1440.0, 1400.0));
+}
+
+/// `cargo test -p hausgeschichte-app --test bildschirmfotos quelle_umgezogen -- --ignored`
+#[test]
+#[ignore]
+fn quelle_umgezogen() {
     use hausgeschichte_app::app::{Message, PruefArt, Workspace};
     use kern::lesepult::{Aenderung, Rueckgabe};
-    let (_d, mut app) = gemeinsam::haselbronn();
+    let (d, mut app) = gemeinsam::haselbronn();
     let _ = app.update(Message::WorkspaceWaehlen(Workspace::Quellen));
     let q = app.projekt().unwrap().quellen[0].id;
     let _ = app.update(Message::QuelleWaehlen(q));
-    foto(&app, "22a-quelle-ausleihen");
+    foto(&app, "22a-quelle-umziehen");
+    let ziel = Some(d.path().join("B VII 1"));
+    let _ = app.update(Message::Lesepult(
+        hausgeschichte_app::lesepult::Nachricht::UmziehenNach(q, ziel),
+    ));
+    foto(&app, "22d-quelle-umgezogen");
+    let _ = app.update(Message::MeldungSchliessen);
     let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
     let _ = app.update(Message::PruefArtWaehlen(PruefArt::Lesepult));
     let zeile = |feld, alt: &str, neu: &str, anzahl| Aenderung {
@@ -768,6 +831,7 @@ fn quelle_geklaert() {
         alt: alt.into(),
         neu: neu.into(),
         anzahl,
+        wo: (anzahl == 1).then(|| "Nr. 102, fortl. Nr. 50".into()),
     };
     let uebergabe: kern::lesepult::Uebergabe = serde_json::from_value(serde_json::json!({
         "nummer": 1, "erzeugt": "2026-12-27T15:00:00Z", "pruefsumme": "",
@@ -785,7 +849,11 @@ fn quelle_geklaert() {
             aenderungen: vec![
                 zeile("Vorname", "Gg.", "Georg", 14),
                 zeile("Vorname", "Joh.", "Johann", 9),
+                zeile("Datum", "1805", "1806", 3),
                 zeile("Beruf", "Schuhm.", "Schuhmacher", 1),
+                zeile("Gebäude", "Scheune", "Stadel", 1),
+                zeile("Wert", "1.400 fl.", "1.600 fl.", 1),
+                zeile("Zur Person davor", "", "gemeinsam", 1),
             ],
             behalten: vec![sprache::trf!(
                 "Beruf von Adam Rein: hier „{}“, im Lesepult „{}“",
@@ -794,7 +862,11 @@ fn quelle_geklaert() {
                 "Bäcker"
             )],
             offen: 2,
-            unbekannt: 1,
+            alles: true,
+            umgeordnet: 1,
+            neue_personen: 1,
+            neue_gebaeude: 2,
+            fehlen_dort: 1,
         },
     ));
     foto(&app, "22b-rueckgabe");

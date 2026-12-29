@@ -7,10 +7,11 @@ use super::abgleich::{
     Felder, GELOESCHT, als_text, aus_text, datum_anzeige, eintrag_feld_schreiben,
     haeuser_der_nennungen, nennung_feld_schreiben,
 };
+use super::zeilen;
 use crate::durchgang::lesbar_ab_setzen;
 use crate::erfassen::{aufraeumen, loeschen_in};
 use crate::personen::personen_zusammenfuehren_in;
-use crate::{Fehler, Projekt, Result, Schreiber};
+use crate::{Fehler, Folge, Projekt, Result, Schreiber};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FrageArt {
@@ -18,21 +19,25 @@ pub enum FrageArt {
     Feld,
     EintragEntfallen,
     NennungEntfallen,
+    GebaeudeEntfallen,
     /// Hier gelöscht, im Lesepult inzwischen geändert.
     EintragGeloescht,
     NennungGeloescht,
+    GebaeudeGeloescht,
     Zaehlung,
     Band,
     /// Die zugeordnete Person ist nicht mehr eindeutig.
     Person,
 }
 
-const ARTEN: [(FrageArt, &str); 8] = [
+const ARTEN: [(FrageArt, &str); 10] = [
     (FrageArt::Feld, "feld"),
     (FrageArt::EintragEntfallen, "eintrag_entfallen"),
     (FrageArt::NennungEntfallen, "nennung_entfallen"),
     (FrageArt::EintragGeloescht, "eintrag_geloescht"),
     (FrageArt::NennungGeloescht, "nennung_geloescht"),
+    (FrageArt::GebaeudeEntfallen, "gebaeude_entfallen"),
+    (FrageArt::GebaeudeGeloescht, "gebaeude_geloescht"),
     (FrageArt::Zaehlung, "zaehlung"),
     (FrageArt::Band, "band"),
     (FrageArt::Person, "person"),
@@ -112,18 +117,31 @@ fn text<'a>(v: &'a Value, feld: &str) -> &'a str {
     v[feld].as_str().unwrap_or_default()
 }
 
-/// Fundstelle zu einem Eintrag oder einer Nennung.
+/// Fundstelle zu einem Eintrag, einer Nennung oder einem Gebäude.
 fn fundstelle_zu(conn: &Connection, kennung: &str) -> Result<Option<(i64, String)>> {
     Ok(conn
         .query_row(
             "SELECT c.id, coalesce(s.signatur, s.titel) || ', ' || c.angabe FROM lesepult_eintraege l \
              JOIN citations c ON c.id = l.citation_id JOIN sources s ON s.id = c.source_id \
              WHERE l.kennung = ?1 \
-             OR l.kennung = (SELECT eintrag FROM lesepult_nennungen WHERE kennung = ?1)",
+             OR l.kennung = (SELECT eintrag FROM lesepult_nennungen WHERE kennung = ?1) \
+             OR l.kennung = (SELECT eintrag FROM lesepult_zeilen WHERE kennung = ?1)",
             [kennung],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?)
+}
+
+/// „Scheuer, 50 fl.“
+fn gebaeude_lesbar(v: &Value) -> String {
+    let name = match text(v, "gebaeude") {
+        "" => tr!("Gebäude ohne Namen", "Building without a name"),
+        n => n,
+    };
+    match text(v, "wert") {
+        "" => name.into(),
+        w => format!("{name}, {w}"),
+    }
 }
 
 /// Ein Wert, wie ihn Menschen lesen.
@@ -153,6 +171,17 @@ fn wert_lesbar(conn: &Connection, feld: &str, wert: &Value) -> Result<String> {
             .optional()?
             .unwrap_or_else(|| tr!("nicht mehr vorhanden", "no longer there").into()),
         "datum" => datum_anzeige(w),
+        "folge" => match Folge::aus_text(w) {
+            Some(Folge::Gemeinsam) => tr!(
+                "gemeinsam mit der Person davor",
+                "jointly with the person before"
+            )
+            .into(),
+            Some(Folge::Nachfolger) => {
+                tr!("nach der Person davor", "after the person before").into()
+            }
+            None => w.to_string(),
+        },
         _ => w.to_string(),
     })
 }
@@ -214,6 +243,10 @@ impl Projekt {
                     "datum" => tr!("Datum", "Date"),
                     "beruf" => tr!("Beruf", "Occupation"),
                     "geschrieben" => tr!("Name, wie geschrieben", "Name as written"),
+                    "zusatz" => tr!("Zusatz", "Addition"),
+                    "folge" => tr!("Besitz", "Ownership"),
+                    "gebaeude" => tr!("Gebäude", "Building"),
+                    "wert" => tr!("Wert", "Value"),
                     f => f,
                 };
                 let wo = fundstelle_zu(conn, text(v, "kennung"))?;
@@ -221,12 +254,14 @@ impl Projekt {
                     .query_row(
                         "SELECT trim(p.vorname || ' ' || p.nachname) FROM lesepult_nennungen n \
                          JOIN events e ON e.id = n.event_id JOIN persons p ON p.id = e.person_id \
-                         WHERE n.kennung = ?1",
+                         WHERE n.kennung = ?1 UNION ALL \
+                         SELECT b.bezeichnung FROM lesepult_zeilen z \
+                         JOIN buildings b ON b.id = z.building_id WHERE z.kennung = ?1",
                         [text(v, "kennung")],
                         |r| r.get(0),
                     )
                     .optional()?
-                    .filter(|w: &String| !w.is_empty());
+                    .filter(|w: &String| !w.is_empty() && feld != "gebaeude");
                 f.ueberschrift = match (&wo, wer) {
                     (Some((_, wo)), Some(wer)) => {
                         trf!("{name} von {wer}: {wo}", "{name} of {wer}: {wo}")
@@ -249,8 +284,11 @@ impl Projekt {
                         .push((titel.into(), wert_lesbar(conn, feld, &v[k])?));
                 }
             }
-            FrageArt::EintragEntfallen | FrageArt::NennungEntfallen => {
+            FrageArt::EintragEntfallen
+            | FrageArt::NennungEntfallen
+            | FrageArt::GebaeudeEntfallen => {
                 let nennung = art == FrageArt::NennungEntfallen;
+                let gebaeude = art == FrageArt::GebaeudeEntfallen;
                 let kennung: String = conn.query_row(
                     "SELECT gegenstand FROM lesepult_fragen WHERE id = ?1",
                     [id],
@@ -267,6 +305,12 @@ impl Projekt {
                         "{wer} fehlt im Lesepult: {stelle}",
                         "{wer} is missing in Lesepult: {stelle}"
                     )
+                } else if gebaeude {
+                    trf!(
+                        "{} fehlt im Lesepult: {stelle}",
+                        "{} is missing in Lesepult: {stelle}",
+                        gebaeude_lesbar(v)
+                    )
                 } else {
                     trf!(
                         "{} fehlt im Lesepult: {stelle}",
@@ -280,6 +324,11 @@ impl Projekt {
                         "Im Lesepult steht diese Person nicht mehr in dem Eintrag.",
                         "In Lesepult this person is no longer in the entry."
                     )
+                } else if gebaeude {
+                    tr!(
+                        "Im Lesepult steht dieses Gebäude nicht mehr in dem Eintrag.",
+                        "In Lesepult this building is no longer in the entry."
+                    )
                 } else {
                     tr!(
                         "Im Lesepult gibt es diesen Eintrag nicht mehr.",
@@ -289,7 +338,17 @@ impl Projekt {
                 .into();
                 f.antworten[1].1 = tr!("Auch hier entfernen", "Remove it here too").into();
             }
-            FrageArt::EintragGeloescht | FrageArt::NennungGeloescht => {
+            FrageArt::EintragGeloescht
+            | FrageArt::NennungGeloescht
+            | FrageArt::GebaeudeGeloescht => {
+                if art == FrageArt::GebaeudeGeloescht {
+                    let kennung: String = conn.query_row(
+                        "SELECT gegenstand FROM lesepult_fragen WHERE id = ?1",
+                        [id],
+                        |r| r.get(0),
+                    )?;
+                    f.fundstelle = fundstelle_zu(conn, &kennung)?.map(|w| w.0);
+                }
                 f.ueberschrift = if art == FrageArt::NennungGeloescht {
                     let wer = oder(
                         text(v, "geschrieben"),
@@ -300,6 +359,8 @@ impl Projekt {
                         "Deleted here: {wer} ({})",
                         text(v, "rolle")
                     )
+                } else if art == FrageArt::GebaeudeGeloescht {
+                    trf!("Hier gelöscht: {}", "Deleted here: {}", gebaeude_lesbar(v))
                 } else {
                     trf!(
                         "Hier gelöscht: {}, {}",
@@ -484,10 +545,10 @@ fn antworten_in(s: &Schreiber, frage: i64, antwort: &Antwort) -> Result<bool> {
     match (art, antwort) {
         (FrageArt::Feld, Antwort::Hier | Antwort::Lesepult) => {
             let (kennung, feld) = (text(&v, "kennung"), text(&v, "feld"));
-            let (tabelle, spalte) = if text(&v, "an") == "eintrag" {
-                ("lesepult_eintraege", "citation_id")
-            } else {
-                ("lesepult_nennungen", "event_id")
+            let (tabelle, spalte) = match text(&v, "an") {
+                "eintrag" => ("lesepult_eintraege", "citation_id"),
+                "gebaeude" => ("lesepult_zeilen", "building_id"),
+                _ => ("lesepult_nennungen", "event_id"),
             };
             stand_nachfuehren(s, tabelle, kennung, feld, &v["lesepult"])?;
             let ziel: Option<i64> = s.tx.query_row(
@@ -497,10 +558,10 @@ fn antworten_in(s: &Schreiber, frage: i64, antwort: &Antwort) -> Result<bool> {
             )?;
             if let (Some(id), Antwort::Lesepult) = (ziel, antwort) {
                 let wert = v["lesepult"].as_str();
-                if spalte == "citation_id" {
-                    eintrag_feld_schreiben(s, id, feld, wert)?;
-                } else {
-                    nennung_feld_schreiben(s, id, feld, wert)?;
+                match spalte {
+                    "citation_id" => eintrag_feld_schreiben(s, id, feld, wert)?,
+                    "building_id" => zeilen::feld_schreiben(s, id, feld, wert)?,
+                    _ => nennung_feld_schreiben(s, id, feld, wert)?,
                 }
             }
         }
@@ -530,6 +591,36 @@ fn antworten_in(s: &Schreiber, frage: i64, antwort: &Antwort) -> Result<bool> {
                 "DELETE FROM lesepult_nennungen WHERE kennung = ?1",
                 [&gegenstand],
             )?;
+        }
+        (FrageArt::GebaeudeEntfallen, Antwort::Hier) => {
+            s.tx.execute(
+                "UPDATE lesepult_zeilen SET entfallen = 1 WHERE kennung = ?1",
+                [&gegenstand],
+            )?;
+        }
+        (FrageArt::GebaeudeEntfallen, Antwort::Lesepult) => {
+            s.tx.execute(
+                "DELETE FROM buildings WHERE id = \
+                 (SELECT building_id FROM lesepult_zeilen WHERE kennung = ?1)",
+                [&gegenstand],
+            )?;
+            s.tx.execute(
+                "DELETE FROM lesepult_zeilen WHERE kennung = ?1",
+                [&gegenstand],
+            )?;
+        }
+        (FrageArt::GebaeudeGeloescht, Antwort::Hier) => {
+            s.tx.execute(
+                "UPDATE lesepult_zeilen SET stand = ?1 WHERE kennung = ?2",
+                params![text(&v, "neu"), gegenstand],
+            )?;
+        }
+        (FrageArt::GebaeudeGeloescht, Antwort::Lesepult) => {
+            s.tx.execute(
+                "DELETE FROM lesepult_zeilen WHERE kennung = ?1",
+                [&gegenstand],
+            )?;
+            erneut = true;
         }
         (FrageArt::EintragGeloescht, Antwort::Hier) => {
             stand_nachfuehren(

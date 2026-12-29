@@ -174,14 +174,24 @@ pub enum Message {
     PersonenGehe(usize),
     PersonenFilter(PaarFilter),
     PersonenHaeufigAusblenden(bool),
-    /// Das Paar ist dieselbe Person (behalten wird die mit mehr Nennungen).
+    PersonenAbschnitt(crate::personen::Abschnitt),
+    PersonenHaken {
+        person: i64,
+        an: bool,
+    },
+    PersonenAlleHaken(bool),
+    /// Gemeinsamer Name: der dieser Person.
+    PersonenName(i64),
+    /// Die Angehakten sind dieselbe Person.
     PersonenDieselbe,
-    /// Das Paar als Vater und Sohn verknüpfen (Richtung nach Zeitraum, umdrehbar).
+    /// Die zwei Angehakten als Vater und Sohn verknüpfen (Richtung nach Zeitraum, umdrehbar).
     PersonenVaterSohn,
     PersonenUmdrehen,
     PersonenVerschieden,
+    /// „Verschieden“ zwischen den Angehakten aufheben.
+    PersonenWiederOffen,
     PersonenWeiter,
-    /// Prüfen › Personen öffnen, auf die Paare dieser Person beschränkt (`None` = alle).
+    /// Prüfen › Personen öffnen, auf Vergleiche mit dieser Person beschränkt (`None` = alle).
     PersonenFokus(Option<i64>),
     // Prüfen › Nach Art
     ArtWaehlen(String),
@@ -459,6 +469,8 @@ pub struct ErfassungsEntwurf {
     pub vorher: Option<kern::Erfassung>,
     /// Die Fundstelle kommt aus dem Lesepult.
     pub aus_lesepult: bool,
+    /// Eigene Angaben von dort, je Person mit ihrem Namen dahinter; hier nur zu lesen.
+    pub lesepult_angaben: Vec<kern::EigeneAngabe>,
 }
 
 /// Schritte des Tabellen-Imports nach der Wahl der Datei.
@@ -560,9 +572,13 @@ pub struct ProjektTab {
     pub zuordnungs_liste: Vec<kern::ZuordnungZeile>,
     /// Zuletzt in der Maske benutzte Quelle (Vorbelegung der nächsten).
     pub letzte_quelle: Option<i64>,
-    /// Prüfen › Personen: alle Paare (sortiert) und ob sie zum aktuellen Stand passen.
-    pub personen_paare: Vec<crate::personen::PersonenPaar>,
+    /// Prüfen › Personen: alle Gruppen (sortiert), die beiden Listen mit Entschiedenem und ob
+    /// alles zum aktuellen Stand passt.
+    pub personen_gruppen: Vec<kern::PersonenKandidat>,
+    pub personen_erledigt: Vec<kern::PersonVerweis>,
+    pub personen_verschiedene: Vec<kern::Verschiedene>,
     pub personen_geladen: bool,
+    pub personen_abschnitt: crate::personen::Abschnitt,
     /// Filter, Schalter „Häufige Namen ausblenden“, Fokus auf eine Person, Position.
     pub personen_filter: PaarFilter,
     pub personen_ohne_haeufige: bool,
@@ -570,7 +586,11 @@ pub struct ProjektTab {
     pub personen_pos: usize,
     /// Vater → Sohn umgedreht: der Spätere ist Vater.
     pub personen_umgedreht: bool,
-    /// Beide Personen des gewählten Paares mit ihren Nennungen.
+    /// Die Personen des gewählten Eintrags nebeneinander, wer angehakt ist und wessen Name gilt.
+    pub personen_gegenueber: Option<kern::Gegenueber>,
+    pub personen_haken: Vec<i64>,
+    pub personen_name: Option<i64>,
+    /// Dieselben Personen mit ihren Nennungen.
     pub personen_ansichten: Vec<kern::PersonAnsicht>,
     /// Herkunft-Leiste: die Person der gewählten Nennung und ihre Paare über Häuser.
     pub herkunft_person: Option<kern::PersonAnsicht>,
@@ -688,13 +708,19 @@ impl ProjektTab {
             zuordnung_paar: None,
             zuordnungs_liste: Vec::new(),
             letzte_quelle: None,
-            personen_paare: Vec::new(),
+            personen_gruppen: Vec::new(),
+            personen_erledigt: Vec::new(),
+            personen_verschiedene: Vec::new(),
             personen_geladen: false,
+            personen_abschnitt: Default::default(),
             personen_filter: PaarFilter::Alle,
             personen_ohne_haeufige: false,
             personen_fokus: None,
             personen_pos: 0,
             personen_umgedreht: false,
+            personen_gegenueber: None,
+            personen_haken: Vec::new(),
+            personen_name: None,
             personen_ansichten: Vec::new(),
             herkunft_person: None,
             herkunft_aehnliche: 0,
@@ -763,17 +789,13 @@ impl ProjektTab {
         let quelle = gewaehlt(self).zip(self.quelle_gewaehlt);
         let stelle = self.pruef_aktuell.as_ref().map(|f| f.id);
         let (grund, getippt) = (self.grund_pos, self.namen_entwurf.clone());
-        let umgedreht = self.personen_umgedreht;
         let namen: Option<Vec<i64>> = self
             .namens_gruppen
             .get(self.namens_pos)
             .map(|g| g.personen.iter().map(|p| p.id).collect());
-        let paar = self
-            .personen_sichtbar()
-            .get(self.personen_pos)
-            .map(|x| (x.a.id, x.b.id));
+        let personen = self.personen_spalten();
 
-        let geladen = self.neu_laden();
+        let geladen = self.personen_bleiben(&personen, Self::neu_laden);
         // auch wenn das Laden mittendrin scheiterte: Beim nächsten Mal fiele es nicht mehr auf
         if quelle != gewaehlt(self).zip(self.quelle_gewaehlt)
             && let Some(e) = self.quelle_entwurf.as_mut().filter(|e| !e.neu)
@@ -794,15 +816,6 @@ impl ProjektTab {
                 .position(|g| g.personen.iter().map(|p| p.id).eq(ids.iter().copied()))
         }) {
             self.namens_pos = i;
-        }
-        if let Some(i) = self
-            .personen_sichtbar()
-            .iter()
-            .position(|x| Some((x.a.id, x.b.id)) == paar)
-        {
-            self.personen_pos = i;
-            self.personen_aktuell_laden().map_err(|e| e.to_string())?;
-            self.personen_umgedreht = umgedreht;
         }
         Ok(())
     }
@@ -947,7 +960,7 @@ impl ProjektTab {
             self.familien_laden()?;
         }
         self.lesepult_laden()?;
-        // Paare über Häuser sind teuer (≈ 0,25 s): nur rechnen, wo sie zu sehen sind
+        // Gruppen über Häuser sind teuer (≈ 0,25 s): nur rechnen, wo sie zu sehen sind
         self.personen_geladen = false;
         if self.pruef_art == PruefArt::Personen && self.workspace == Workspace::Pruefen {
             self.personen_laden()?;
@@ -1369,6 +1382,11 @@ impl App {
             Message::PersonenGehe(_)
                 | Message::PersonenFilter(_)
                 | Message::PersonenHaeufigAusblenden(_)
+                | Message::PersonenAbschnitt(_)
+                | Message::PersonenHaken { .. }
+                | Message::PersonenAlleHaken(_)
+                | Message::PersonenName(_)
+                | Message::PersonenWiederOffen
                 | Message::PersonenDieselbe
                 | Message::PersonenVaterSohn
                 | Message::PersonenUmdrehen

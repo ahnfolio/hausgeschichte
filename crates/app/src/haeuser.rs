@@ -371,7 +371,7 @@ pub(crate) fn person_der_auswahl(h: &HausAnsicht, ereignis: i64) -> Option<&Nenn
 fn namen<'a>(q: &'a QuelleImHaus, gewaehlt: Option<i64>) -> Element<'a, Message> {
     let mut reihe = row![].spacing(6).align_y(Alignment::Center);
     let mut irgendwer = false;
-    let fundstellen = q.fundstellen.iter().filter(|f| f.lesepult.is_none());
+    let fundstellen = q.fundstellen.iter().filter(|f| f.zaehlt());
     for (fi, f) in fundstellen.enumerate() {
         let genannt: Vec<&NennungDetail> = f
             .nennungen
@@ -439,6 +439,12 @@ fn namen<'a>(q: &'a QuelleImHaus, gewaehlt: Option<i64>) -> Element<'a, Message>
             .style(stil::pruefen_marke),
         );
     }
+    if q.fundstellen
+        .iter()
+        .any(|f| f.zaehlt() && f.lesepult_offen())
+    {
+        reihe = reihe.push(crate::lesepult::marke(true));
+    }
     reihe.wrap().vertical_spacing(6).into()
 }
 
@@ -483,6 +489,9 @@ fn beleg_text(b: &Beleg) -> String {
     }
     if b.ki_offen {
         s.push_str(tr!(" · KI, zu prüfen", " · AI, needs review"));
+    }
+    if b.lesepult_offen {
+        s.push_str(tr!(" · offen im Lesepult", " · open in Lesepult"));
     }
     s
 }
@@ -669,11 +678,11 @@ pub fn haus<'a>(p: &'a ProjektTab, h: &'a HausAnsicht) -> Element<'a, Message> {
     .align_y(Alignment::Center);
 
     let (a, b) = achse(h);
-    // Kirchenbücher aus dem Lesepult stehen in einem eigenen Abschnitt
+    // Was aus dem Lesepult nicht mitzählt, etwa Kirchenbücher, steht in einem eigenen Abschnitt
     let quellen: Vec<&QuelleImHaus> = h
         .quellen
         .iter()
-        .filter(|q| q.fundstellen.iter().any(|f| f.lesepult.is_none()))
+        .filter(|q| q.fundstellen.iter().any(|f| f.zaehlt()))
         .collect();
     let mut jahre: Vec<i32> = quellen
         .iter()
@@ -684,7 +693,7 @@ pub fn haus<'a>(p: &'a ProjektTab, h: &'a HausAnsicht) -> Element<'a, Message> {
         quellen
             .iter()
             .flat_map(|q| &q.fundstellen)
-            .filter(|f| f.lesepult.is_none())
+            .filter(|f| f.zaehlt())
             .flat_map(|f| &f.nennungen)
             .filter_map(|n| n.jahr),
     );
@@ -693,7 +702,12 @@ pub fn haus<'a>(p: &'a ProjektTab, h: &'a HausAnsicht) -> Element<'a, Message> {
         .as_ref()
         .map(|l| format!("{}. ", erster_gross(l)))
         .unwrap_or_default();
-    let zusammenfassung = if quellen.is_empty() && !h.quellen.is_empty() {
+    let zusammenfassung = if quellen.is_empty() && !crate::lesepult::nur_kirchenbuecher(h) {
+        trf!(
+            "{lage}Bisher nur im Lesepult genannt.",
+            "{lage}So far only named in Lesepult."
+        )
+    } else if quellen.is_empty() && !h.quellen.is_empty() {
         trf!(
             "{lage}Bisher nur aus Kirchenbüchern bekannt.",
             "{lage}So far only known from church registers."
@@ -731,7 +745,7 @@ pub fn haus<'a>(p: &'a ProjektTab, h: &'a HausAnsicht) -> Element<'a, Message> {
         let punkte: Vec<i32> = q
             .fundstellen
             .iter()
-            .filter(|f| f.lesepult.is_none())
+            .filter(|f| f.zaehlt())
             .flat_map(|f| &f.nennungen)
             .filter_map(|n| n.jahr)
             .collect();
@@ -931,6 +945,11 @@ fn wertgeschichte<'a>(h: &HausAnsicht) -> Option<Element<'a, Message>> {
                 if werte.iter().any(|s| s.ki_offen) {
                     c = c.push(
                         klein(tr!("KI, zu prüfen", "AI, needs review")).style(stil::bernstein),
+                    );
+                }
+                if werte.iter().any(|s| s.lesepult_offen) {
+                    c = c.push(
+                        klein(tr!("offen im Lesepult", "open in Lesepult")).style(stil::bernstein),
                     );
                 }
                 c.into()
@@ -1299,6 +1318,8 @@ fn herkunft<'a>(
         let andere: Vec<String> = f
             .nennungen
             .iter()
+            // bei Fundstellen aus dem Lesepult stehen sie schon in den Angaben
+            .filter(|_| f.lesepult.is_none() || !f.original.is_empty())
             .filter(|n| n.person_id != gewaehlt.person_id && n.rolle == "Besitzer")
             .map(NennungDetail::name)
             .collect();
@@ -1358,7 +1379,13 @@ fn herkunft<'a>(
                     trf!(
                         "Offen im Lesepult: {}",
                         "Open in Lesepult: {}",
-                        anzeige::pruefgrund(&f.pruefgruende.join("; "))
+                        anzeige::pruefgrund(
+                            &f.pruefgruende
+                                .iter()
+                                .map(|g| g.strip_prefix("Lesepult: ").unwrap_or(g))
+                                .collect::<Vec<_>>()
+                                .join("; ")
+                        )
                     )
                 } else {
                     trf!(

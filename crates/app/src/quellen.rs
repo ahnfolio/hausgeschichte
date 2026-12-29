@@ -339,8 +339,8 @@ fn ansicht_breit(p: &ProjektTab, breite: f32) -> Element<'_, Message> {
             let titel = column![
                 halbfett(q.titel.as_str(), 24),
                 text(trf!(
-                    "{} Fundstellen, {} zu prüfen{}",
-                    "{} source entries, {} need review{}",
+                    "{} Fundstellen, {} zu prüfen{}{}",
+                    "{} source entries, {} need review{}{}",
                     q.fundstellen,
                     q.pruefen,
                     if q.aus_lesepult {
@@ -349,7 +349,15 @@ fn ansicht_breit(p: &ProjektTab, breite: f32) -> Element<'_, Message> {
                         tr!(", von KI angelegt", ", created by AI")
                     } else {
                         ""
-                    }
+                    },
+                    q.umgezogen.as_deref().map_or(String::new(), |z| {
+                        let tag = z.split('T').next().unwrap_or(z);
+                        trf!(
+                            ". Seit {} im Lesepult",
+                            ". In Lesepult since {}",
+                            kern::lesepult::datum_anzeige(tag)
+                        )
+                    })
                 ))
                 .size(14)
                 .font(stil::SANS)
@@ -396,19 +404,23 @@ fn ansicht_breit(p: &ProjektTab, breite: f32) -> Element<'_, Message> {
             .padding([6, 12])
             .style(stil::knopf)
             .on_press(Message::QuelleBearbeiten);
-            let klaeren = (!q.aus_lesepult && q.fundstellen > 0).then(|| {
-                button(t(tr!("Im Lesepult klären …", "Resolve in Lesepult …")))
-                    .padding([6, 12])
-                    .style(stil::knopf)
-                    .on_press(Message::Lesepult(crate::lesepult::Nachricht::Ausleihen(
-                        q.id,
-                    )))
+            let umziehen = (!q.aus_lesepult && q.fundstellen > 0).then(|| {
+                button(t(if q.umgezogen.is_some() {
+                    tr!("Noch einmal umziehen …", "Move again …")
+                } else {
+                    tr!("Ins Lesepult umziehen …", "Move to Lesepult …")
+                }))
+                .padding([6, 12])
+                .style(stil::knopf)
+                .on_press(Message::Lesepult(
+                    crate::lesepult::Nachricht::Umziehen(q.id),
+                ))
             });
             if eng {
                 column![
                     titel,
                     angaben,
-                    row![bearbeiten].push(klaeren).spacing(8).wrap()
+                    row![bearbeiten].push(umziehen).spacing(8).wrap()
                 ]
                 .spacing(14)
                 .into()
@@ -417,7 +429,7 @@ fn ansicht_breit(p: &ProjektTab, breite: f32) -> Element<'_, Message> {
                     titel.width(Length::FillPortion(2)),
                     angaben.width(Length::FillPortion(3)),
                     column![bearbeiten]
-                        .push(klaeren)
+                        .push(umziehen)
                         .spacing(8)
                         .align_x(Alignment::End),
                 ]
@@ -554,7 +566,7 @@ fn fundstellen_teil<'a>(
             klein(tr!("Fundstelle", "Source entry")).into(),
             klein(tr!("Haus", "House")).into(),
             klein(tr!("Zeilen", "Lines")).into(),
-            klein(if q.aus_lesepult {
+            klein(if p.fundstellen.iter().any(|f| !f.zaehlt) {
                 tr!(
                     "Genannte in der Reihenfolge der Quelle",
                     "Persons named, in the order of the source"

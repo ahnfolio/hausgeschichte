@@ -1,17 +1,20 @@
 //! Prüfen › Personen: gleich oder ähnlich geschriebene Personen in verschiedenen Häusern,
-//! Paar für Paar. Entscheidungen: dieselbe Person, Vater → Sohn, verschiedene Personen.
-//! Jede läuft als ein Schritt im Verlauf; Strg+Z nimmt sie zurück.
+//! nebeneinander zum Anhaken, dazu Erledigtes und als verschieden Entschiedenes. Knöpfe wirken
+//! nur auf die Angehakten; jede Entscheidung ist ein Schritt im Verlauf, Strg+Z nimmt sie zurück.
 
-use iced::widget::{button, column, container, responsive, row, scrollable, text};
+use iced::widget::{Row, button, checkbox, column, container, responsive, row, scrollable, text};
 use iced::{Alignment, Element, Length};
-use kern::{Einschaetzung, HausKennung, Hinweis, KandidatPerson, PersonAnsicht, ZuordnungsStatus};
+use kern::{
+    Einschaetzung, Gegenueber, HausKennung, Hindernis, Hinweis, KandidatPerson, Merkmal,
+    PersonAnsicht, PersonenKandidat, Zeichen, ZuordnungsStatus,
+};
 
 use crate::anzeige;
 use crate::app::{App, Message, ProjektTab, PruefArt, Workspace};
 use crate::stil;
 use crate::ui::{self, halbfett, klein, t};
 
-/// Ein ähnlich geschriebenes Paar aus einer Gruppe von `personen_ueber_haeuser()`.
+/// Zwei Personen einer Gruppe mit ihrem Hinweis.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PersonenPaar {
     /// Die frühere Person (nach Zeitraum).
@@ -19,22 +22,52 @@ pub struct PersonenPaar {
     /// Die spätere Person.
     pub b: KandidatPerson,
     pub hinweis: Hinweis,
-    /// Zahl der Personen dieses Namens im Projekt.
-    pub haeufigkeit: usize,
 }
 
-impl PersonenPaar {
-    fn hat(&self, person: i64) -> bool {
-        self.a.id == person || self.b.id == person
-    }
+/// Das Paar `h` einer Gruppe.
+pub fn paar_von(g: &PersonenKandidat, h: &Hinweis) -> Option<PersonenPaar> {
+    let person = |id: i64| g.personen.iter().find(|p| p.id == id).cloned();
+    Some(PersonenPaar {
+        a: person(h.a)?,
+        b: person(h.b)?,
+        hinweis: h.clone(),
+    })
+}
 
-    fn haeufig(&self) -> bool {
-        self.haeufigkeit >= kern::ueber_haeuser::HAEUFIG
+/// Teil der Liste links; einer ist aufgeklappt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Abschnitt {
+    #[default]
+    Offen,
+    Erledigt,
+    Verschieden,
+}
+
+impl Abschnitt {
+    pub const ALLE: [Abschnitt; 3] = [
+        Abschnitt::Offen,
+        Abschnitt::Erledigt,
+        Abschnitt::Verschieden,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Abschnitt::Offen => tr!("Zu vergleichen", "To compare"),
+            Abschnitt::Erledigt => tr!("Erledigt", "Done"),
+            Abschnitt::Verschieden => tr!(
+                "Gleicher Name, verschiedene Personen",
+                "Same name, different persons"
+            ),
+        }
     }
 }
 
-/// So viele Paare zeigt die Liste links mindestens; dahinter nur eine Zeile mit der Zahl.
+/// So viele Einträge zeigt die Liste links mindestens; dahinter nur eine Zeile mit der Zahl.
 const LISTE_MAX: usize = 200;
+
+/// Schmaler wird eine Spalte des Vergleichs nicht.
+const SPALTE_MIN: f32 = 270.0;
+const MERKMAL_BREITE: f32 = 76.0;
 
 /// Filter der Arbeitsliste nach Einschätzung.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -78,7 +111,8 @@ impl PaarFilter {
         }
     }
 
-    /// Gehört das Paar dazu? Ein Paar mit mehreren Einschätzungen steht unter jeder.
+    /// Gehört das Paar dazu? Ein Paar mit mehreren Einschätzungen steht unter jeder, eine Gruppe
+    /// unter jeder ihrer Paare.
     pub fn passt(self, h: &Hinweis) -> bool {
         let art = |e: &Einschaetzung| match self {
             PaarFilter::Alle => true,
@@ -95,89 +129,171 @@ impl PaarFilter {
 }
 
 impl ProjektTab {
-    /// Rechnet die Paare neu (auf Zellingen etwa 0,25 s) und lädt das gewählte Paar.
+    /// Rechnet die Gruppen neu (auf Zellingen etwa 0,25 s) und lädt die gewählte.
     pub fn personen_laden(&mut self) -> kern::Result<()> {
-        let mut paare = Vec::new();
-        for g in self.projekt.personen_ueber_haeuser()? {
-            for h in &g.hinweise {
-                let person = |id: i64| g.personen.iter().find(|p| p.id == id).cloned();
-                if let (Some(a), Some(b)) = (person(h.a), person(h.b)) {
-                    paare.push(PersonenPaar {
-                        a,
-                        b,
-                        hinweis: h.clone(),
-                        haeufigkeit: g.haeufigkeit,
-                    });
-                }
-            }
-        }
+        let mut gruppen = self.projekt.personen_ueber_haeuser()?;
         // zuerst die stärksten Hinweise, darin seltene Namen vor häufigen
-        paare.sort_by_cached_key(|x| {
-            (
-                x.hinweis.staerke(),
-                x.haeufigkeit,
-                x.a.name.clone(),
-                x.a.id,
-                x.b.id,
-            )
+        gruppen.sort_by_cached_key(|g| {
+            let erste = g.personen.first().map(|p| (p.name.clone(), p.id));
+            (g.staerke(), g.haeufigkeit, erste)
         });
-        self.personen_paare = paare;
+        self.personen_gruppen = gruppen;
+        self.personen_erledigt = self.projekt.personen_zusammengefuehrte()?;
+        self.personen_verschiedene = self.projekt.personen_verschiedene()?;
         self.personen_geladen = true;
         self.personen_aktuell_laden()
     }
 
-    /// Paare nach Fokus und dem Schalter „Häufige Namen ausblenden“, ohne Einschätzungsfilter.
-    fn personen_basis(&self) -> impl Iterator<Item = &PersonenPaar> {
-        self.personen_paare.iter().filter(|x| {
-            self.personen_fokus.is_none_or(|id| x.hat(id))
-                && !(self.personen_ohne_haeufige && x.haeufig())
+    /// Paare einer Gruppe nach Fokus und Filter.
+    fn personen_hinweise<'a>(
+        &self,
+        g: &'a PersonenKandidat,
+        f: PaarFilter,
+    ) -> impl Iterator<Item = &'a Hinweis> {
+        let fokus = self.personen_fokus;
+        g.hinweise
+            .iter()
+            .filter(move |h| fokus.is_none_or(|id| h.a == id || h.b == id) && f.passt(h))
+    }
+
+    /// Gruppen unter einem Filter, mit Fokus und dem Schalter „Häufige Namen ausblenden“.
+    fn personen_gefiltert(&self, f: PaarFilter) -> impl Iterator<Item = &PersonenKandidat> {
+        self.personen_gruppen.iter().filter(move |g| {
+            !(self.personen_ohne_haeufige && g.haeufig())
+                && self.personen_hinweise(g, f).next().is_some()
         })
     }
 
-    /// Die Arbeitsliste, wie sie links steht.
-    pub fn personen_sichtbar(&self) -> Vec<&PersonenPaar> {
-        let f = self.personen_filter;
-        self.personen_basis()
-            .filter(|x| f.passt(&x.hinweis))
-            .collect()
+    /// Die Arbeitsliste „Zu vergleichen“, wie sie links steht.
+    pub fn personen_sichtbar(&self) -> Vec<&PersonenKandidat> {
+        self.personen_gefiltert(self.personen_filter).collect()
     }
 
-    /// Anzahl der Paare unter einem Filter (mit Fokus und Schalter).
+    /// Anzahl der Gruppen unter einem Filter (mit Fokus und Schalter).
     pub fn personen_anzahl(&self, f: PaarFilter) -> usize {
-        self.personen_basis()
-            .filter(|x| f.passt(&x.hinweis))
+        self.personen_gefiltert(f).count()
+    }
+
+    /// Wie viele andere Personen dieser ähnlich sind (ohne Filter).
+    pub fn personen_aehnliche_von(&self, person: i64) -> usize {
+        self.personen_gruppen
+            .iter()
+            .flat_map(|g| &g.hinweise)
+            .filter(|h| h.a == person || h.b == person)
             .count()
     }
 
-    /// Paare, an denen diese Person beteiligt ist (ohne Filter).
-    pub fn personen_paare_von(&self, person: i64) -> usize {
-        self.personen_paare.iter().filter(|x| x.hat(person)).count()
+    /// Zahl der Einträge eines Abschnitts.
+    pub fn personen_im_abschnitt(&self, a: Abschnitt) -> usize {
+        match a {
+            Abschnitt::Offen => self.personen_anzahl(self.personen_filter),
+            Abschnitt::Erledigt => self.personen_erledigt.len(),
+            Abschnitt::Verschieden => self.personen_verschiedene.len(),
+        }
     }
 
-    /// Hält die Position in der Liste und lädt die Nennungen beider Personen des Paares.
+    /// Die Personen jedes Eintrags im aufgeklappten Abschnitt.
+    fn personen_faelle(&self) -> Vec<Vec<i64>> {
+        match self.personen_abschnitt {
+            Abschnitt::Offen => self
+                .personen_gefiltert(self.personen_filter)
+                .map(|g| g.personen.iter().map(|p| p.id).collect())
+                .collect(),
+            Abschnitt::Erledigt => self.personen_erledigt.iter().map(|p| vec![p.id]).collect(),
+            Abschnitt::Verschieden => self
+                .personen_verschiedene
+                .iter()
+                .map(|v| v.personen.iter().map(|p| p.id).collect())
+                .collect(),
+        }
+    }
+
+    /// Die Personen der gezeigten Spalten.
+    pub fn personen_spalten(&self) -> Vec<i64> {
+        let g = self.personen_gegenueber.as_ref();
+        g.map_or_else(Vec::new, |g| g.personen.iter().map(|p| p.id).collect())
+    }
+
+    /// Wer vorab angehakt ist: das Paar mit dem stärksten Hinweis, der zum Filter passt. Schon
+    /// Entschiedene alle.
+    fn personen_vorschlag(&self, ids: &[i64]) -> Vec<i64> {
+        if self.personen_abschnitt != Abschnitt::Offen {
+            return ids.to_vec();
+        }
+        self.personen_sichtbar()
+            .get(self.personen_pos)
+            .and_then(|g| self.personen_hinweise(g, self.personen_filter).next())
+            .map_or_else(Vec::new, |h| vec![h.a, h.b])
+    }
+
+    /// Hält die Position in der Liste und lädt die Personen des Eintrags mit ihren Nennungen.
+    /// Häkchen bleiben, solange dieselben Personen dastehen.
     pub fn personen_aktuell_laden(&mut self) -> kern::Result<()> {
-        let (pos, ids) = {
-            let v = self.personen_sichtbar();
-            let pos = self.personen_pos.min(v.len().saturating_sub(1));
-            (pos, v.get(pos).map(|x| (x.a.id, x.b.id)))
-        };
-        self.personen_pos = pos;
-        let bisher: Vec<i64> = self.personen_ansichten.iter().map(|a| a.id).collect();
-        let neu: Vec<i64> = ids.map(|(a, b)| vec![a, b]).unwrap_or_default();
-        if bisher != neu {
-            // ein neues Paar: die Richtung Vater → Sohn wieder nach Zeitraum
+        let faelle = self.personen_faelle();
+        self.personen_pos = self.personen_pos.min(faelle.len().saturating_sub(1));
+        let mut ids = faelle
+            .into_iter()
+            .nth(self.personen_pos)
+            .unwrap_or_default();
+        // bei häufigen Namen stehen Dutzende nebeneinander: Die vorab Angehakten zuerst
+        let vorschlag = self.personen_vorschlag(&ids);
+        ids.sort_by_key(|id| !vorschlag.contains(id));
+        let bisher = self.personen_spalten();
+        let dieselben = bisher.len() == ids.len() && ids.iter().all(|id| bisher.contains(id));
+        if self.personen_gegenueber.is_none() || !dieselben {
+            self.personen_haken = vorschlag;
+            self.personen_name = None;
+            // die Richtung Vater → Sohn wieder nach Zeitraum
             self.personen_umgedreht = false;
         }
+        self.personen_gegenueber = Some(self.projekt.gegenueber(&ids)?);
         let mut ansichten = Vec::new();
-        for id in neu {
+        for id in ids {
             ansichten.extend(self.projekt.person_ansicht(id)?);
         }
         self.personen_ansichten = ansichten;
         Ok(())
     }
 
+    /// Lädt mit `laden` neu und bleibt bei dem Eintrag, der eine der Personen `ids` enthält.
+    pub fn personen_bleiben(
+        &mut self,
+        ids: &[i64],
+        laden: impl FnOnce(&mut Self) -> kern::Result<()>,
+    ) -> kern::Result<()> {
+        let bisher = self.personen_gegenueber.is_some().then(|| {
+            let haken = self.personen_haken.clone();
+            (haken, self.personen_name, self.personen_umgedreht)
+        });
+        laden(self)?;
+        let faelle = self.personen_faelle();
+        let hier = |f: &Vec<i64>| f.iter().any(|id| ids.contains(id));
+        if !faelle.get(self.personen_pos).is_some_and(hier)
+            && let Some(i) = faelle.iter().position(hier)
+        {
+            self.personen_pos = i;
+            self.personen_aktuell_laden()?;
+        }
+        // unterwegs kann ein anderer Eintrag dagestanden haben
+        if let Some(b) = bisher.filter(|_| self.personen_spalten() == ids) {
+            (
+                self.personen_haken,
+                self.personen_name,
+                self.personen_umgedreht,
+            ) = b;
+        }
+        Ok(())
+    }
+
+    /// Die angehakten Personen in der Reihenfolge der Spalten.
+    pub fn personen_angehakt(&self) -> Vec<i64> {
+        let mut ids = self.personen_spalten();
+        ids.retain(|id| self.personen_haken.contains(id));
+        ids
+    }
+
     /// Herkunft-Leiste: die Person der gewählten Nennung mit allen Häusern, und wie viele
-    /// Paare über Häuser sie hat.
+    /// ähnliche sie in anderen Häusern hat.
     pub fn herkunft_laden(&mut self) -> kern::Result<()> {
         let person = self
             .haus
@@ -194,7 +310,7 @@ impl ProjektTab {
             self.personen_laden()?;
         }
         self.herkunft_person = self.projekt.person_ansicht(id)?;
-        self.herkunft_aehnliche = self.personen_paare_von(id);
+        self.herkunft_aehnliche = self.personen_aehnliche_von(id);
         Ok(())
     }
 }
@@ -354,56 +470,126 @@ fn nennungen_zahl(a: &PersonAnsicht) -> usize {
     a.haeuser.iter().map(|h| h.nennungen.len()).sum()
 }
 
-/// Wer beim Zusammenführen bleibt: die Person mit mehr Nennungen, bei Gleichstand die frühere.
-fn behalten(p: &ProjektTab, paar: &PersonenPaar) -> (i64, i64) {
+/// Die Schreibweisen der Angehakten, jede mit der Person, die sie trägt und die meisten
+/// Nennungen hat (bei Gleichstand die frühere).
+fn schreibweisen(p: &ProjektTab) -> Vec<(&str, i64)> {
     let zahl = |id: i64| {
-        p.personen_ansichten
-            .iter()
-            .find(|a| a.id == id)
-            .map_or(0, nennungen_zahl)
+        let a = p.personen_ansichten.iter().find(|a| a.id == id);
+        a.map_or(0, nennungen_zahl)
     };
-    if zahl(paar.b.id) > zahl(paar.a.id) {
-        (paar.b.id, paar.a.id)
-    } else {
-        (paar.a.id, paar.b.id)
+    let mut aus: Vec<(&str, i64)> = Vec::new();
+    for id in p.personen_angehakt() {
+        let Some(a) = p.personen_ansichten.iter().find(|a| a.id == id) else {
+            continue;
+        };
+        match aus.iter_mut().find(|x| x.0 == a.name) {
+            Some(x) if zahl(id) > zahl(x.1) => x.1 = id,
+            Some(_) => {}
+            None => aus.push((&a.name, id)),
+        }
     }
+    // stabil: bei gleich vielen die frühere zuerst
+    aus.sort_by_key(|x| std::cmp::Reverse(zahl(x.1)));
+    aus
 }
 
-/// (Vater, Sohn) des Paares in der gewählten Richtung: nach Zeitraum, bei „alt“ und „jung“
-/// ist der Alte der Vater.
-fn richtung<'a>(
-    p: &ProjektTab,
-    paar: &'a PersonenPaar,
-) -> (&'a KandidatPerson, &'a KandidatPerson) {
-    let (v, s) = match paar.hinweis.alt_jung() {
-        Some(alt) if alt == paar.b.id => (&paar.b, &paar.a),
-        _ => (&paar.a, &paar.b),
+/// Wer beim Zusammenführen bleibt: die Person mit dem gewählten Namen, sonst die mit den
+/// meisten Nennungen.
+fn behalten(p: &ProjektTab) -> Option<i64> {
+    let namen = schreibweisen(p);
+    p.personen_name
+        .filter(|id| namen.iter().any(|n| n.1 == *id))
+        .or(namen.first().map(|n| n.1))
+}
+
+/// (Vater, Sohn), wenn genau zwei angehakt sind: nach Zeitraum, bei „alt“ und „jung“ ist der
+/// Alte der Vater.
+fn richtung(p: &ProjektTab) -> Option<(&KandidatPerson, &KandidatPerson)> {
+    let [a, b] = p.personen_angehakt()[..] else {
+        return None;
     };
-    if p.personen_umgedreht { (s, v) } else { (v, s) }
+    let g = p.personen_gegenueber.as_ref()?;
+    let person = |id: i64| g.personen.iter().find(|p| p.id == id);
+    let (a, b) = (person(a)?, person(b)?);
+    let frueh = |k: &KandidatPerson| (k.zeitraum.map_or(i32::MAX, |z| z.von), k.id);
+    let (a, b) = if frueh(b) < frueh(a) { (b, a) } else { (a, b) };
+    let (v, s) = if g.alt(b.id) && !g.alt(a.id) {
+        (b, a)
+    } else {
+        (a, b)
+    };
+    Some(if p.personen_umgedreht { (s, v) } else { (v, s) })
+}
+
+/// Warum die Angehakten nicht dieselbe Person sein können. Unter „verschiedene Personen“ hindert
+/// die frühere Entscheidung nicht: Sie wird gerade geändert.
+fn hindernis(p: &ProjektTab) -> Option<String> {
+    let g = p.personen_gegenueber.as_ref()?;
+    let (was, a, b) = g
+        .hindernisse(&p.personen_angehakt())
+        .into_iter()
+        .find(|h| h.0 != Hindernis::Verschieden || p.personen_abschnitt == Abschnitt::Offen)?;
+    let wer = |id: i64| g.personen.iter().find(|p| p.id == id).map(kurz);
+    let (a, b) = (wer(a)?, wer(b)?);
+    Some(match was {
+        Hindernis::VaterSohn => trf!(
+            "{a} und {b} sind als Vater und Sohn verknüpft.",
+            "{a} and {b} are linked as father and son."
+        ),
+        Hindernis::Verschieden => trf!(
+            "{a} und {b} sind als verschieden markiert.",
+            "{a} and {b} are marked as different."
+        ),
+        Hindernis::AltJung => trf!(
+            "„alt“ und „jung“ sind zwei Personen: {a} und {b}.",
+            "“alt” (elder) and “jung” (younger) are two persons: {a} and {b}."
+        ),
+    })
 }
 
 pub fn update(app: &mut App, m: Message) {
     let Some(p) = app.projekt_mut() else { return };
-    let paar = p
-        .personen_sichtbar()
-        .get(p.personen_pos)
-        .map(|x| (*x).clone());
     let mut meldung: Option<(String, bool)> = None;
     let mut neu = false;
+    let ids = p.personen_angehakt();
+    let spalten = p.personen_spalten();
     match m {
+        Message::PersonenAbschnitt(a) => {
+            p.personen_abschnitt = a;
+            p.personen_pos = 0;
+            p.personen_gegenueber = None;
+        }
         Message::PersonenGehe(i) => p.personen_pos = i,
         Message::PersonenWeiter => {
-            if p.personen_pos + 1 < p.personen_sichtbar().len() {
+            if p.personen_pos + 1 < p.personen_im_abschnitt(p.personen_abschnitt) {
                 p.personen_pos += 1;
             }
         }
         Message::PersonenFilter(f) => {
             p.personen_filter = f;
             p.personen_pos = 0;
+            p.personen_gegenueber = None;
         }
         Message::PersonenHaeufigAusblenden(an) => {
             p.personen_ohne_haeufige = an;
             p.personen_pos = 0;
+        }
+        Message::PersonenHaken { person, an } => {
+            p.personen_haken.retain(|id| *id != person);
+            if an {
+                p.personen_haken.push(person);
+            }
+            p.personen_umgedreht = false;
+            return;
+        }
+        Message::PersonenAlleHaken(an) => {
+            p.personen_haken = if an { spalten } else { Vec::new() };
+            p.personen_umgedreht = false;
+            return;
+        }
+        Message::PersonenName(person) => {
+            p.personen_name = Some(person);
+            return;
         }
         Message::PersonenUmdrehen => {
             p.personen_umgedreht = !p.personen_umgedreht;
@@ -413,105 +599,120 @@ pub fn update(app: &mut App, m: Message) {
             p.workspace = Workspace::Pruefen;
             p.pruef_art = PruefArt::Personen;
             p.erfassung = None;
+            p.personen_abschnitt = Abschnitt::Offen;
             p.personen_fokus = person;
             p.personen_filter = PaarFilter::Alle;
             p.personen_pos = 0;
+            p.personen_gegenueber = None;
             if !p.personen_geladen
                 && let Err(e) = p.personen_laden()
             {
                 meldung = Some((e.to_string(), true));
             }
         }
-        Message::PersonenDieselbe
-            if paar
-                .as_ref()
-                .is_some_and(|x| x.hinweis.alt_jung().is_some()) =>
-        {
-            meldung = Some((
-                tr!("„alt“ und „jung“ sind zwei Personen. Bitte Vater → Sohn oder Verschiedene Personen wählen.", "“alt” (elder) and “jung” (younger) are two persons. Please choose Father → son or Different persons.")
-                    .into(),
-                true,
-            ));
-        }
         Message::PersonenDieselbe => {
-            if let Some(x) = &paar {
-                let (bleibt, weg) = behalten(p, x);
-                meldung = Some(
-                    match p.aendern(tr!("Personen zusammenführen", "Merge persons"), |pr| {
-                        pr.personen_zusammenfuehren(bleibt, &[weg])
-                    }) {
-                        Ok(()) => {
-                            if p.personen_fokus == Some(weg) {
-                                p.personen_fokus = Some(bleibt);
-                            }
-                            (
-                                trf!(
-                                    "Dieselbe Person: {} und {} zusammengeführt. Strg+Z nimmt es zurück.",
-                                    "Same person: {} and {} merged. Ctrl+Z undoes it.",
-                                    kurz(&x.a),
-                                    kurz(&x.b)
-                                ),
-                                false,
-                            )
-                        }
-                        Err(e) => (e, true),
-                    },
-                );
-                neu = true;
+            let Some(bleibt) = behalten(p).filter(|_| ids.len() > 1) else {
+                return;
+            };
+            if let Some(grund) = hindernis(p) {
+                app.melden(grund, true);
+                return;
             }
+            let name = name_von(p, bleibt);
+            let andere: Vec<i64> = ids.iter().copied().filter(|id| *id != bleibt).collect();
+            meldung = Some(
+                match p.aendern(tr!("Personen zusammenführen", "Merge persons"), |pr| {
+                    pr.personen_zusammenfuehren(bleibt, &andere)
+                }) {
+                    Ok(()) => {
+                        if p.personen_fokus.is_some_and(|f| andere.contains(&f)) {
+                            p.personen_fokus = Some(bleibt);
+                        }
+                        (
+                            trf!(
+                                "Dieselbe Person: {} Personen zu {name} zusammengeführt. Strg+Z nimmt es zurück.",
+                                "Same person: {} persons merged into {name}. Ctrl+Z undoes it.",
+                                ids.len()
+                            ),
+                            false,
+                        )
+                    }
+                    Err(e) => (e, true),
+                },
+            );
+            neu = true;
         }
         Message::PersonenVaterSohn => {
-            if let Some(x) = &paar {
-                let (vater, sohn) = richtung(p, x);
-                let (vater, sohn) = (vater.clone(), sohn.clone());
-                meldung = Some(
-                    match p.aendern(
-                        tr!("Vater und Sohn verknüpfen", "Link father and son"),
-                        |pr| pr.als_vater_sohn(vater.id, sohn.id),
-                    ) {
-                        Ok(()) => (
-                            trf!(
-                                "Vater und Sohn verknüpft: {} ist Vater von {}. Strg+Z nimmt es zurück.",
-                                "Father and son linked: {} is the father of {}. Ctrl+Z undoes it.",
-                                kurz(&vater),
-                                kurz(&sohn)
-                            ),
-                            false,
+            let Some((vater, sohn)) = richtung(p).map(|(v, s)| (v.clone(), s.clone())) else {
+                return;
+            };
+            meldung = Some(
+                match p.aendern(
+                    tr!("Vater und Sohn verknüpfen", "Link father and son"),
+                    |pr| pr.als_vater_sohn(vater.id, sohn.id),
+                ) {
+                    Ok(()) => (
+                        trf!(
+                            "Vater und Sohn verknüpft: {} ist Vater von {}. Strg+Z nimmt es zurück.",
+                            "Father and son linked: {} is the father of {}. Ctrl+Z undoes it.",
+                            kurz(&vater),
+                            kurz(&sohn)
                         ),
-                        Err(e) => (e, true),
-                    },
-                );
-                neu = true;
-            }
+                        false,
+                    ),
+                    Err(e) => (e, true),
+                },
+            );
+            neu = true;
         }
         Message::PersonenVerschieden => {
-            if let Some(x) = &paar {
-                let ids = [x.a.id, x.b.id];
-                meldung = Some(
-                    match p.aendern(
-                        tr!("Als verschieden markieren", "Mark as different"),
-                        |pr| pr.als_verschieden(&ids),
-                    ) {
-                        Ok(()) => (
-                            trf!(
-                                "Als verschiedene Personen markiert: {} und {}. Strg+Z nimmt es zurück.",
-                                "Marked as different persons: {} and {}. Ctrl+Z undoes it.",
-                                kurz(&x.a),
-                                kurz(&x.b)
-                            ),
-                            false,
-                        ),
-                        Err(e) => (e, true),
-                    },
-                );
-                neu = true;
+            if ids.len() < 2 {
+                return;
             }
+            meldung = Some(
+                match p.aendern(
+                    tr!("Als verschieden markieren", "Mark as different"),
+                    |pr| pr.als_verschieden(&ids),
+                ) {
+                    Ok(()) => (
+                        trf!(
+                            "Als verschiedene Personen markiert: {}. Strg+Z nimmt es zurück.",
+                            "Marked as different persons: {}. Ctrl+Z undoes it.",
+                            kurz_alle(p, &ids)
+                        ),
+                        false,
+                    ),
+                    Err(e) => (e, true),
+                },
+            );
+            neu = true;
+        }
+        Message::PersonenWiederOffen => {
+            meldung = Some(
+                match p.aendern(
+                    tr!("„Verschieden“ aufheben", "Undo “different”"),
+                    |pr| pr.verschieden_aufheben(&ids),
+                ) {
+                    Ok(()) => (
+                        trf!(
+                            "Nicht mehr als verschieden markiert: {}. Strg+Z nimmt es zurück.",
+                            "No longer marked as different: {}. Ctrl+Z undoes it.",
+                            kurz_alle(p, &ids)
+                        ),
+                        false,
+                    ),
+                    Err(e) => (e, true),
+                },
+            );
+            neu = true;
         }
         _ => return,
     }
-    // nach einer Entscheidung alles neu, sonst nur das gewählte Paar
+    // nach einer Entscheidung alles neu, sonst nur der gewählte Eintrag
     let geladen = if neu {
-        p.neu_laden()
+        // neue Häkchen auch dann, wenn dieselben Personen noch dastehen
+        p.personen_gegenueber = None;
+        p.personen_bleiben(&spalten, ProjektTab::neu_laden)
     } else {
         p.personen_aktuell_laden()
     };
@@ -521,6 +722,19 @@ pub fn update(app: &mut App, m: Message) {
     if let Some((text, fehler)) = meldung {
         app.melden(text, fehler);
     }
+}
+
+fn name_von(p: &ProjektTab, id: i64) -> String {
+    let a = p.personen_ansichten.iter().find(|a| a.id == id);
+    a.map(|a| a.name.clone()).unwrap_or_default()
+}
+
+/// „Adam Rein, Nr. 101 (Zählung 1817) · Adam Rein, Nr. 55 (Zählung 1817)“
+fn kurz_alle(p: &ProjektTab, ids: &[i64]) -> String {
+    let g = p.personen_gegenueber.as_ref();
+    let personen = g.map(|g| g.personen.as_slice()).unwrap_or_default();
+    let da = personen.iter().filter(|p| ids.contains(&p.id));
+    da.map(kurz).collect::<Vec<_>>().join(" · ")
 }
 
 fn filter_knopf<'a>(p: &ProjektTab, f: PaarFilter) -> Element<'a, Message> {
@@ -541,7 +755,8 @@ fn filter_knopf<'a>(p: &ProjektTab, f: PaarFilter) -> Element<'a, Message> {
     .into()
 }
 
-fn liste(p: &ProjektTab) -> Element<'_, Message> {
+/// Filter und Schalter über „Zu vergleichen“.
+fn filter_kopf(p: &ProjektTab) -> Element<'_, Message> {
     let mut filter = row![].spacing(4);
     for f in PaarFilter::ALLE {
         filter = filter.push(filter_knopf(p, f));
@@ -562,16 +777,21 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
     .spacing(8);
     if let Some(id) = p.personen_fokus {
         let name = p
-            .personen_paare
+            .personen_gruppen
             .iter()
-            .find_map(|x| [&x.a, &x.b].into_iter().find(|k| k.id == id))
+            .flat_map(|g| &g.personen)
+            .find(|k| k.id == id)
             .map_or_else(
                 || tr!("einer Person", "one person").to_string(),
                 |k| k.name.clone(),
             );
         oben = oben.push(
             row![
-                klein(trf!("Nur Paare mit {name}", "Only pairs with {name}")).width(Length::Fill),
+                klein(trf!(
+                    "Nur Vergleiche mit {name}",
+                    "Only comparisons with {name}"
+                ))
+                .width(Length::Fill),
                 button(
                     text(tr!("Alle Personen zeigen", "Show all persons"))
                         .size(12)
@@ -585,84 +805,140 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
+    oben.into()
+}
 
-    let mut l = column![];
-    // Tausende Zeilen machen jedes `view` langsam: nur den Anfang bis etwas hinter dem Paar
-    let sichtbar = p.personen_sichtbar();
-    let bis = sichtbar.len().min(LISTE_MAX.max(p.personen_pos + 50));
-    let rest = sichtbar.len() - bis;
-    for (i, x) in sichtbar.into_iter().take(bis).enumerate() {
-        let namen = if x.a.name == x.b.name {
-            x.a.name.clone()
-        } else {
-            format!("{} · {}", x.a.name, x.b.name)
-        };
-        let leitend = x
-            .hinweis
-            .leitend()
-            .map_or_else(|| tr!("ohne Hinweis", "no clue").to_string(), hinweis_kurz);
-        let mut eintrag = column![
-            halbfett(namen, 14),
-            text(format!("{} → {}", haus_kurz(&x.a), haus_kurz(&x.b)))
-                .size(13)
-                .font(stil::SANS)
-                .style(stil::text2),
-            klein(leitend),
-        ]
-        .spacing(2);
-        if x.haeufig() {
-            eintrag = eintrag.push(
-                text(trf!(
-                    "häufiger Name ({}×)",
-                    "common name ({}×)",
-                    x.haeufigkeit
-                ))
-                .size(12)
-                .font(stil::SANS)
-                .style(stil::bernstein),
-            );
-        }
-        l = l
-            .push(
-                button(eintrag)
-                    .padding([10, 14])
-                    .width(Length::Fill)
-                    .style(stil::zeile(i == p.personen_pos))
-                    .on_press(Message::PersonenGehe(i)),
-            )
-            .push(ui::linie());
-    }
-    if rest > 0 {
-        l = l.push(
-            container(klein(trf!(
-                "… und {rest} weitere Paare. Ein Filter oder „Häufige Namen ausblenden“ verkürzt die Liste.", "… and {rest} more pairs. A filter or “Hide common names” shortens the list."
-            )))
-            .padding([10, 14]),
-        );
-    }
-    container(column![
-        container(crate::namen::umschalter(p)).padding(12),
-        ui::linie(),
-        container(oben).padding(12),
-        ui::linie(),
-        scrollable(l).height(Length::Fill)
-    ])
-    .width(300)
-    .height(Length::Fill)
-    .style(stil::grund_hell)
+/// Ein Eintrag der Liste links.
+fn listenzeile<'a>(i: usize, aktiv: bool, inhalt: Element<'a, Message>) -> Element<'a, Message> {
+    column![
+        button(inhalt)
+            .padding([10, 14])
+            .width(Length::Fill)
+            .style(stil::zeile(aktiv))
+            .on_press(Message::PersonenGehe(i)),
+        ui::linie()
+    ]
     .into()
 }
 
-/// Beschriftete Zeile einer Personenkarte.
-fn angabe<'a>(was: &'a str, wert: Element<'a, Message>) -> Element<'a, Message> {
-    row![klein(was).width(72), container(wert).width(Length::Fill)]
-        .spacing(8)
-        .align_y(Alignment::Start)
-        .into()
+/// Verschiedene Werte, jeder einmal.
+fn einmal(werte: impl Iterator<Item = String>) -> Vec<String> {
+    let mut aus = Vec::new();
+    for w in werte {
+        if !aus.contains(&w) {
+            aus.push(w);
+        }
+    }
+    aus
 }
 
-fn wert<'a>(s: String) -> Element<'a, Message> {
-    text(s).size(13).font(stil::SANS).into()
+fn text2<'a>(s: String) -> text::Text<'a> {
+    text(s).size(13).font(stil::SANS).style(stil::text2)
+}
+
+fn offene_zeile(g: &PersonenKandidat) -> Element<'_, Message> {
+    let namen = einmal(g.personen.iter().map(|p| p.name.clone())).join(" · ");
+    let wo = if let [a, b] = &g.personen[..] {
+        format!("{} → {}", haus_kurz(a), haus_kurz(b))
+    } else {
+        trf!("{} Personen", "{} persons", g.personen.len())
+    };
+    let leitend = g
+        .einschaetzung()
+        .map_or_else(|| tr!("ohne Hinweis", "no clue").to_string(), hinweis_kurz);
+    let mut c = column![halbfett(namen, 14), text2(wo), klein(leitend)].spacing(2);
+    if g.haeufig() {
+        c = c.push(
+            text(trf!(
+                "häufiger Name ({}×)",
+                "common name ({}×)",
+                g.haeufigkeit
+            ))
+            .size(12)
+            .font(stil::SANS)
+            .style(stil::bernstein),
+        );
+    }
+    c.into()
+}
+
+fn liste(p: &ProjektTab) -> Element<'_, Message> {
+    let mut c = column![
+        container(crate::namen::umschalter(p)).padding(12),
+        ui::linie(),
+    ];
+    for a in Abschnitt::ALLE {
+        let offen = p.personen_abschnitt == a;
+        let pfeil = if offen {
+            ui::pfad::UNTEN
+        } else {
+            ui::pfad::WEITER
+        };
+        c = c
+            .push(
+                button(
+                    row![
+                        ui::symbol(pfeil, 14.0, stil::TINTE),
+                        halbfett(a.name(), 13).width(Length::Fill),
+                        klein(p.personen_im_abschnitt(a).to_string()),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .padding([9, 12])
+                .width(Length::Fill)
+                .style(stil::flach)
+                .on_press(Message::PersonenAbschnitt(a)),
+            )
+            .push(ui::linie());
+        if !offen {
+            continue;
+        }
+        if a == Abschnitt::Offen {
+            c = c
+                .push(container(filter_kopf(p)).padding(12))
+                .push(ui::linie());
+        }
+        // Tausende Zeilen machen jedes `view` langsam: nur den Anfang bis etwas hinter der Wahl
+        let zahl = p.personen_im_abschnitt(a);
+        let bis = zahl.min(LISTE_MAX.max(p.personen_pos + 50));
+        let zeilen: Vec<Element<'_, Message>> = match a {
+            Abschnitt::Offen => (p.personen_sichtbar().into_iter().take(bis))
+                .map(offene_zeile)
+                .collect(),
+            Abschnitt::Erledigt => (p.personen_erledigt.iter().take(bis))
+                .map(|x| halbfett(x.name.as_str(), 14).into())
+                .collect(),
+            Abschnitt::Verschieden => (p.personen_verschiedene.iter().take(bis))
+                .map(|v| {
+                    let namen = einmal(v.personen.iter().map(|p| p.name.clone()));
+                    let zahl = trf!("{} Personen", "{} persons", v.personen.len());
+                    column![halbfett(namen.join(" · "), 14), text2(zahl)]
+                        .spacing(2)
+                        .into()
+                })
+                .collect(),
+        };
+        let zeilen = zeilen.into_iter().enumerate();
+        let mut l = column(zeilen.map(|(i, z)| listenzeile(i, i == p.personen_pos, z)));
+        let rest = zahl - bis;
+        if rest > 0 {
+            l = l.push(
+                container(klein(if a == Abschnitt::Offen {
+                    trf!("… und {rest} weitere. Ein Filter oder „Häufige Namen ausblenden“ verkürzt die Liste.", "… and {rest} more. A filter or “Hide common names” shortens the list.")
+                } else {
+                    trf!("… und {rest} weitere.", "… and {rest} more.")
+                }))
+                .padding([10, 14]),
+            );
+        }
+        c = c.push(scrollable(l).height(Length::Fill));
+    }
+    container(c)
+        .width(300)
+        .height(Length::Fill)
+        .style(stil::grund_hell)
+        .into()
 }
 
 /// Jahr einer Nennung, sonst der Zeitraum der Quelle (gedämpft).
@@ -681,50 +957,8 @@ fn jahr_text<'a>(n: &kern::PersonNennung) -> Option<Element<'a, Message>> {
     }
 }
 
-/// Personenkarte: Name, Berufe, Zeitraum, Familie; darunter die Nennungen nach
-/// Haus mit Zugriff auf das Original.
-fn karte<'a>(
-    p: &'a ProjektTab,
-    titel: String,
-    k: &'a KandidatPerson,
-    ansicht: Option<&'a PersonAnsicht>,
-) -> Element<'a, Message> {
-    let zahl = ansicht.map_or(0, nennungen_zahl);
-    let mut kopf = column![
-        klein(titel),
-        row![
-            halbfett(k.name.as_str(), 18).width(Length::Fill),
-            klein(trf!(
-                "{zahl} Nennung{}",
-                "{zahl} mention{}",
-                if zahl == 1 { "" } else { tr!("en", "s") }
-            ))
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-    ]
-    .spacing(2);
-    if let Some(a) = ansicht.filter(|a| !a.berufe.is_empty()) {
-        kopf = kopf.push(
-            text(a.berufe.join(", "))
-                .size(13)
-                .font(stil::SANS)
-                .style(stil::text2),
-        );
-    }
-    let zeitraum: Element<'a, Message> = match k.zeitraum {
-        // nur der Zeitraum der Quellen bekannt: gedämpft
-        Some(z) if z.nur_quellen => klein(z.als_text()).size(13).into(),
-        Some(z) => text(z.als_text()).size(13).font(stil::SANS_MITTEL).into(),
-        None => klein(tr!("ohne Jahr", "no year")).size(13).into(),
-    };
-    let mut angaben = column![angabe(tr!("Zeitraum", "Period"), zeitraum)].spacing(4);
-    if let Some(a) = ansicht {
-        for (titel, namen) in crate::haeuser::angehoerige(a) {
-            angaben = angaben.push(angabe(titel, wert(namen.join(", "))));
-        }
-    }
-
+/// Alle Nennungen einer Person nach Haus, mit Zugriff auf das Original.
+fn nennungen<'a>(p: &'a ProjektTab, ansicht: Option<&'a PersonAnsicht>) -> Element<'a, Message> {
     let mut nennungen = column![].spacing(12);
     for h in ansicht.map(|a| a.haeuser.as_slice()).unwrap_or_default() {
         let mut gruppe = column![halbfett(
@@ -777,181 +1011,345 @@ fn karte<'a>(
         nennungen = nennungen.push(gruppe);
     }
 
-    container(column![kopf, angaben, ui::linie(), nennungen].spacing(10))
-        .padding([14, 16])
-        .width(Length::Fill)
-        .style(stil::karte)
+    nennungen.into()
+}
+
+fn knopf<'a>(beschriftung: &'a str, primaer: bool, m: Option<Message>) -> Element<'a, Message> {
+    button(t(beschriftung))
+        .padding([7, 14])
+        .style(if primaer {
+            stil::knopf_primaer
+        } else {
+            stil::knopf
+        })
+        .on_press_maybe(m)
         .into()
 }
 
-fn knopf<'a>(beschriftung: &'a str, m: Message) -> button::Button<'a, Message> {
-    button(t(beschriftung))
-        .padding([7, 14])
-        .style(stil::knopf)
-        .on_press(m)
+/// Eine Angabe mit „passt“ oder „passt nicht“ darunter.
+fn zelle<'a>(z: kern::Zelle) -> Element<'a, Message> {
+    if z.werte.is_empty() {
+        return klein(tr!("nicht bekannt", "not known")).into();
+    }
+    let mut c = column(
+        z.werte
+            .into_iter()
+            .map(|w| text(w).size(13).font(stil::SANS).into()),
+    )
+    .spacing(2);
+    let (pfad, farbe, wort) = match z.zeichen {
+        Zeichen::Ohne => return c.into(),
+        Zeichen::Passt => (ui::pfad::HAKEN, stil::GRUEN, tr!("passt", "fits")),
+        Zeichen::PasstNicht => (
+            ui::pfad::WARN,
+            stil::BERNSTEIN,
+            tr!("passt nicht", "does not fit"),
+        ),
+    };
+    let satz = if z.grund.is_empty() {
+        wort.to_string()
+    } else {
+        format!("{wort}: {}", z.grund)
+    };
+    c = c.push(
+        row![
+            ui::symbol(pfad, 13.0, farbe),
+            text(satz)
+                .size(12)
+                .font(stil::SANS)
+                .color(farbe)
+                .width(Length::Fill)
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center),
+    );
+    c.into()
 }
 
-fn mitte<'a>(p: &'a ProjektTab, paar: &'a PersonenPaar, n: usize) -> Element<'a, Message> {
+/// Die Personen als Spalten, je Merkmal eine Zeile, zuletzt die Nennungen.
+fn spalten<'a>(p: &'a ProjektTab, g: &'a Gegenueber, platz: f32) -> Element<'a, Message> {
+    let n = g.personen.len().max(1) as f32;
+    let breite = ((platz - MERKMAL_BREITE - 2.0) / n).max(SPALTE_MIN);
+    let ganz = MERKMAL_BREITE + breite * n;
+    let reihe = |was: &'a str, zellen: Vec<Element<'a, Message>>| -> Row<'a, Message> {
+        let mut r = row![
+            container(klein(was))
+                .padding([10, 12])
+                .width(MERKMAL_BREITE)
+        ];
+        for z in zellen {
+            r = r.push(container(z).padding([10, 12]).width(breite));
+        }
+        r
+    };
+    let angehakt = p.personen_angehakt();
+    let koepfe = g.personen.iter().map(|k| {
+        let person = k.id;
+        let ansicht = p.personen_ansichten.iter().find(|a| a.id == person);
+        let zahl = ansicht.map_or(0, nennungen_zahl);
+        let nennungen = trf!(
+            "{zahl} Nennung{}",
+            "{zahl} mention{}",
+            if zahl == 1 { "" } else { tr!("en", "s") }
+        );
+        let titel: Element<'a, Message> = if p.personen_abschnitt == Abschnitt::Erledigt {
+            halbfett(k.name.as_str(), 16).into()
+        } else {
+            checkbox(angehakt.contains(&person))
+                .label(k.name.as_str())
+                .size(18)
+                .text_size(15)
+                .spacing(8)
+                .font(stil::SANS_HALBFETT)
+                .style(stil::kaestchen)
+                .on_toggle(move |an| Message::PersonenHaken { person, an })
+                .into()
+        };
+        column![titel, klein(nennungen)].spacing(3).into()
+    });
+    let mut c = column![container(reihe("", koepfe.collect())).style(stil::grund_hell)];
+    // verglichen wird mit den anderen Angehakten; ist es sonst niemand, mit allen
+    let stellen: Vec<usize> = (0..g.personen.len())
+        .filter(|i| angehakt.contains(&g.personen[*i].id))
+        .collect();
+    let alle: Vec<usize> = (0..g.personen.len()).collect();
+    for m in Merkmal::ALLE {
+        let zellen = alle.iter().map(|&i| {
+            let mit = if stellen.iter().any(|j| *j != i) {
+                &stellen
+            } else {
+                &alle
+            };
+            zelle(g.zelle(m, i, mit))
+        });
+        c = c
+            .push(container(ui::linie()).width(ganz))
+            .push(reihe(m.titel(), zellen.collect()));
+    }
+    let zellen = g.personen.iter().map(|k| {
+        let ansicht = p.personen_ansichten.iter().find(|a| a.id == k.id);
+        nennungen(p, ansicht)
+    });
+    c = c
+        .push(container(ui::linie()).width(ganz))
+        .push(reihe(tr!("Quellen", "Sources"), zellen.collect()));
+    container(c).padding(1).style(stil::karte).into()
+}
+
+/// Hinweise zu den zwei Angehakten.
+fn hinweis_band(p: &ProjektTab) -> Option<Element<'_, Message>> {
+    let [a, b] = p.personen_angehakt()[..] else {
+        return None;
+    };
+    let sichtbar = p.personen_sichtbar();
+    let g = sichtbar.get(p.personen_pos)?;
+    let h = (g.hinweise.iter()).find(|h| (h.a, h.b) == (a, b) || (h.b, h.a) == (a, b))?;
+    let paar = paar_von(g, h)?;
     let mut band = column![].spacing(3);
-    for (i, h) in hinweise(paar).into_iter().enumerate() {
+    for (i, h) in hinweise(&paar).into_iter().enumerate() {
         band = band.push(if i == 0 {
             text(h).size(14).font(stil::SANS_HALBFETT)
         } else {
-            text(h).size(13).font(stil::SANS).style(stil::text2)
+            text2(h)
         });
     }
-    let (vater, sohn) = richtung(p, paar);
-    let (bleibt, _) = behalten(p, paar);
-    let bleibt = if bleibt == paar.a.id {
-        &paar.a
-    } else {
-        &paar.b
-    };
-    let alt_jung = paar.hinweis.alt_jung().is_some();
-    let mut knoepfe = row![].spacing(8).align_y(Alignment::Center);
-    if !alt_jung {
-        knoepfe = knoepfe.push(
-            button(t(tr!("Dieselbe Person", "Same person")))
-                .padding([7, 14])
-                .style(stil::knopf_primaer)
-                .on_press(Message::PersonenDieselbe),
-        );
-    }
-    let knoepfe = knoepfe
-        .push(
-            row![
-                button(t(tr!("Vater → Sohn", "Father → son")))
-                    .padding([7, 14])
-                    .style(if alt_jung {
-                        stil::knopf_primaer
-                    } else {
-                        stil::knopf
-                    })
-                    .on_press(Message::PersonenVaterSohn),
-                button(text(tr!("umdrehen", "reverse")).size(12).font(stil::SANS))
-                    .padding([4, 8])
-                    .style(stil::flach)
-                    .on_press(Message::PersonenUmdrehen),
-            ]
-            .spacing(2)
-            .align_y(Alignment::Center),
-        )
-        .push(knopf(
-            tr!("Verschiedene Personen", "Different persons"),
-            Message::PersonenVerschieden,
-        ))
-        .push(
-            button(t(tr!("Überspringen", "Skip")))
-                .padding([7, 14])
-                .style(stil::knopf)
-                .on_press_maybe((p.personen_pos + 1 < n).then_some(Message::PersonenWeiter)),
-        )
-        .wrap()
-        .vertical_spacing(8);
-    let erklaerung = column![
-        klein(if alt_jung {
-            tr!("„alt“ und „jung“ unterscheiden zwei Personen gleichen Namens; der Alte ist meist der Vater.", "“alt” (elder) and “jung” (younger) distinguish two persons of the same name; the elder is usually the father.").to_string()
-        } else {
-            trf!(
-                "Dieselbe Person: behalten wird {} (mehr Nennungen); jede Nennung behält ihr Haus und ihre Schreibweise.", "Same person: {} is kept (more mentions); every mention keeps its house and its spelling.",
-                kurz(bleibt)
-            )
-        }),
-        klein(trf!(
-            "Vater → Sohn: {} ist Vater von {}.", "Father → son: {} is the father of {}.",
-            kurz(vater),
-            kurz(sohn)
-        )),
-    ]
-    .spacing(2);
-    let kopf = column![
-        column![
-            klein(trf!(
-                "Paar {} von {}",
-                "Pair {} of {}",
-                p.personen_pos + 1,
-                n
-            )),
-            halbfett(
-                if alt_jung {
-                    tr!("Vater → Sohn?", "Father → son?")
-                } else {
-                    tr!("Dieselbe Person?", "The same person?")
-                },
-                22
-            ),
-        ]
-        .spacing(2),
+    Some(
         container(band)
             .padding([10, 14])
             .width(Length::Fill)
-            .style(stil::hinweis_band),
-        knoepfe,
-        erklaerung,
-    ]
-    .spacing(12)
-    .padding([20, 24])
-    .max_width(1100);
+            .style(stil::hinweis_band)
+            .into(),
+    )
+}
 
-    let ansicht = |id: i64| p.personen_ansichten.iter().find(|a| a.id == id);
-    let vater_id = vater.id;
-    let titel = move |k: &KandidatPerson, wann: &str| {
-        let rolle = if k.id == vater_id {
-            tr!("Vater?", "Father?")
-        } else {
-            tr!("Sohn?", "Son?")
-        };
-        let zusatz = match paar.hinweis.alt_jung() {
-            Some(alt) if alt == k.id => tr!(" · alt", " · alt (elder)"),
-            Some(_) => tr!(" · jung", " · jung (younger)"),
-            None => "",
-        };
-        format!("{wann}{zusatz} · {rolle}")
-    };
-    let karten = responsive(move |groesse| {
-        let a = karte(
-            p,
-            titel(&paar.a, tr!("Früher", "Earlier")),
-            &paar.a,
-            ansicht(paar.a.id),
+/// Schreiben sich die Angehakten verschieden: welcher Name gilt.
+fn namenswahl(p: &ProjektTab) -> Option<Element<'_, Message>> {
+    let namen = schreibweisen(p);
+    if namen.len() < 2 {
+        return None;
+    }
+    let gilt = behalten(p);
+    let mut r = row![klein(tr!("Gemeinsamer Name", "Shared name"))]
+        .spacing(6)
+        .align_y(Alignment::Center);
+    for (name, id) in namen {
+        r = r.push(
+            button(text(name).size(13).font(stil::SANS))
+                .padding([4, 10])
+                .style(stil::filter(gilt == Some(id)))
+                .on_press(Message::PersonenName(id)),
         );
-        let b = karte(
-            p,
-            titel(&paar.b, tr!("Später", "Later")),
-            &paar.b,
-            ansicht(paar.b.id),
-        );
-        if groesse.width >= 720.0 {
-            row![a, b].spacing(14).into()
-        } else {
-            column![a, b].spacing(14).into()
+    }
+    r = r.push(klein(tr!(
+        "Was in der Quelle steht, bleibt.",
+        "What the source says is kept."
+    )));
+    Some(r.wrap().vertical_spacing(6).into())
+}
+
+/// Frage, Hinweise und Knöpfe über den Spalten.
+fn kopf<'a>(p: &'a ProjektTab, g: &'a Gegenueber) -> Element<'a, Message> {
+    let zahl = p.personen_im_abschnitt(p.personen_abschnitt);
+    let angehakt = p.personen_angehakt();
+    let grund = hindernis(p);
+    let alt_jung = richtung(p).is_some_and(|(a, b)| g.alt_jung(a.id, b.id));
+    let frage = match p.personen_abschnitt {
+        Abschnitt::Offen if g.personen.len() > 2 => {
+            tr!("Wer ist dieselbe Person?", "Who is the same person?")
         }
-    })
-    .height(Length::Shrink);
-    column![
-        kopf,
-        ui::linie(),
-        scrollable(container(karten).padding([16, 24]).max_width(1100)).height(Length::Fill),
+        Abschnitt::Offen if alt_jung => tr!("Vater → Sohn?", "Father → son?"),
+        Abschnitt::Offen => tr!("Dieselbe Person?", "The same person?"),
+        Abschnitt::Erledigt => tr!("Zusammengeführt", "Merged"),
+        Abschnitt::Verschieden => tr!("Verschiedene Personen", "Different persons"),
+    };
+    let mut titel = row![halbfett(frage, 22)]
+        .spacing(12)
+        .align_y(Alignment::Center);
+    if g.personen.len() > 2 {
+        for (name, an) in [
+            (tr!("Alle anhaken", "Tick all"), true),
+            (tr!("Keine anhaken", "Tick none"), false),
+        ] {
+            titel = titel.push(
+                button(text(name).size(12).font(stil::SANS))
+                    .padding([4, 8])
+                    .style(stil::flach)
+                    .on_press(Message::PersonenAlleHaken(an)),
+            );
+        }
+    }
+    let mut c = column![
+        column![
+            klein(trf!("{} von {zahl}", "{} of {zahl}", p.personen_pos + 1)),
+            titel
+        ]
+        .spacing(2)
     ]
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
+    .spacing(12);
+    let mehrere = angehakt.len() > 1;
+    let dieselbe = (mehrere && grund.is_none()).then_some(Message::PersonenDieselbe);
+    match p.personen_abschnitt {
+        Abschnitt::Erledigt => {
+            c = c.push(klein(tr!(
+                "Diese Nennungen gelten als eine Person. Gehört eine nicht dazu, öffne ihre Fundstelle und berichtige dort die Person.",
+                "These mentions count as one person. If one does not belong, open its source entry and correct the person there."
+            )));
+        }
+        Abschnitt::Offen => {
+            c = c.push(hinweis_band(p)).push(namenswahl(p));
+            let mut k = row![
+                knopf(
+                    tr!(
+                        "Angehakte sind dieselbe Person",
+                        "Ticked are the same person"
+                    ),
+                    !alt_jung,
+                    dieselbe
+                ),
+                knopf(
+                    tr!(
+                        "Angehakte sind verschiedene Personen",
+                        "Ticked are different persons"
+                    ),
+                    false,
+                    mehrere.then_some(Message::PersonenVerschieden)
+                ),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center);
+            let paar = richtung(p);
+            if paar.is_some() {
+                k = k.push(knopf(
+                    tr!("Vater → Sohn", "Father → son"),
+                    alt_jung,
+                    Some(Message::PersonenVaterSohn),
+                ));
+                k = k.push(
+                    button(text(tr!("umdrehen", "reverse")).size(12).font(stil::SANS))
+                        .padding([4, 8])
+                        .style(stil::flach)
+                        .on_press(Message::PersonenUmdrehen),
+                );
+            }
+            k = k.push(knopf(
+                tr!("Überspringen", "Skip"),
+                false,
+                (p.personen_pos + 1 < zahl).then_some(Message::PersonenWeiter),
+            ));
+            c = c.push(k.wrap().vertical_spacing(8));
+            let mut saetze = column![].spacing(2);
+            if let Some(grund) = grund {
+                saetze = saetze.push(text(grund).size(13).font(stil::SANS).style(stil::bernstein));
+            }
+            if g.personen.len() > 2 {
+                saetze = saetze.push(klein(tr!(
+                    "Die Knöpfe gelten nur für die Angehakten. Wer kein Häkchen hat, bleibt offen.",
+                    "The buttons only apply to ticked persons. Anyone not ticked stays undecided."
+                )));
+            }
+            if let Some((vater, sohn)) = paar {
+                saetze = saetze.push(klein(trf!(
+                    "Vater → Sohn: {} ist Vater von {}.",
+                    "Father → son: {} is the father of {}.",
+                    kurz(vater),
+                    kurz(sohn)
+                )));
+            }
+            c = c.push(saetze);
+        }
+        Abschnitt::Verschieden => {
+            c = c.push(namenswahl(p)).push(
+                row![
+                    knopf(
+                        tr!("Doch dieselbe Person", "Same person after all"),
+                        false,
+                        dieselbe
+                    ),
+                    knopf(
+                        tr!("Wieder offen", "Undecided again"),
+                        false,
+                        g.hat_verschiedene(&angehakt)
+                            .then_some(Message::PersonenWiederOffen)
+                    ),
+                ]
+                .spacing(8),
+            );
+            if let Some(grund) = grund {
+                c = c.push(klein(grund));
+            }
+        }
+    }
+    c.padding([18, 24]).into()
 }
 
 pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
-    let sichtbar = p.personen_sichtbar();
-    let Some(paar) = sichtbar.get(p.personen_pos) else {
+    let g = p.personen_gegenueber.as_ref();
+    let Some(g) = g.filter(|g| !g.personen.is_empty()) else {
+        let satz = match p.personen_abschnitt {
+            Abschnitt::Offen if p.personen_gruppen.is_empty() => tr!(
+                "Keine ähnlich geschriebenen Personen in verschiedenen Häusern.",
+                "No similarly spelled persons in different houses."
+            ),
+            Abschnitt::Offen => tr!(
+                "In dieser Auswahl ist alles entschieden. Ein anderer Filter zeigt weitere.",
+                "Everything in this selection has been decided. Another filter shows more."
+            ),
+            Abschnitt::Erledigt => tr!(
+                "Noch niemand ist zusammengeführt.",
+                "Nobody has been merged yet."
+            ),
+            Abschnitt::Verschieden => tr!(
+                "Noch niemand ist als verschieden markiert.",
+                "Nobody has been marked as different yet."
+            ),
+        };
         return row![
             liste(p),
             ui::trenner(10000.0),
             container(
                 column![
-                    halbfett(tr!("Keine Paare", "No pairs"), 22),
-                    t(if p.personen_paare.is_empty() {
-                        tr!("Keine ähnlich geschriebenen Personen in verschiedenen Häusern.", "No similarly spelled persons in different houses.")
-                    } else {
-                        tr!("In dieser Auswahl ist alles entschieden. Ein anderer Filter zeigt weitere Paare.", "Everything in this selection has been decided. Another filter shows more pairs.")
-                    })
+                    halbfett(tr!("Niemand zu zeigen", "Nobody to show"), 22),
+                    t(satz)
                 ]
                 .spacing(6)
             )
@@ -959,10 +1357,22 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
         ]
         .into();
     };
+    let tabelle = responsive(move |platz| {
+        scrollable(container(spalten(p, g, platz.width - 48.0)).padding([16, 24]))
+            .direction(scrollable::Direction::Both {
+                vertical: scrollable::Scrollbar::default(),
+                horizontal: scrollable::Scrollbar::default(),
+            })
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    });
     row![
         liste(p),
         ui::trenner(10000.0),
-        mitte(p, paar, sichtbar.len())
+        column![kopf(p, g), ui::linie(), tabelle]
+            .width(Length::Fill)
+            .height(Length::Fill),
     ]
     .into()
 }

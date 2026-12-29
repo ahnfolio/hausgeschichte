@@ -1,10 +1,12 @@
-//! Prüfen › Personen: Paare ähnlicher Personen in verschiedenen Häusern entscheiden, und die
+//! Prüfen › Personen: ähnliche Personen in verschiedenen Häusern vergleichen, die Listen
+//! mit Entschiedenem, und die
 //! Herkunft-Leiste mit „Auch genannt in“.
 
 mod gemeinsam;
 
 use gemeinsam::haselbronn;
 use hausgeschichte_app::app::{App, Message, PaarFilter, PruefArt, Workspace};
+use hausgeschichte_app::personen::Abschnitt;
 use iced_test::simulator;
 use kern::Einschaetzung;
 
@@ -24,17 +26,16 @@ fn sichtbar(app: &App, text: &str) -> bool {
     ui.find(text).is_ok()
 }
 
-/// Zahl der Paare in der Arbeitsliste (mit Filter).
+/// Zahl der Vergleiche in der Arbeitsliste (mit Filter).
 fn paare(app: &App) -> usize {
     app.projekt().unwrap().personen_sichtbar().len()
 }
 
-/// Das gewählte Paar: (frühere, spätere) Person.
+/// Die zwei Angehakten: (frühere, spätere) Person.
 fn paar(app: &App) -> (i64, i64) {
-    let p = app.projekt().unwrap();
-    let v = p.personen_sichtbar();
-    let x = v[p.personen_pos];
-    (x.a.id, x.b.id)
+    let v = app.projekt().unwrap().personen_angehakt();
+    assert_eq!(v.len(), 2, "vorab ist ein Paar angehakt");
+    (v[0], v[1])
 }
 
 fn personen() -> (tempfile::TempDir, App, usize) {
@@ -44,7 +45,7 @@ fn personen() -> (tempfile::TempDir, App, usize) {
     let p = app.projekt().unwrap();
     assert_eq!(p.pruef_art, PruefArt::Personen);
     let n = paare(&app);
-    assert!(n > 20, "Haselbronn hat Paare über Häuser hinweg: {n}");
+    assert!(n > 10, "Haselbronn hat Vergleiche über Häuser hinweg: {n}");
     (d, app, n)
 }
 
@@ -52,10 +53,19 @@ fn personen() -> (tempfile::TempDir, App, usize) {
 fn umschalten_auf_personen() {
     let (_d, app, _) = personen();
     for text in [
-        "Dieselbe Person",
+        "Angehakte sind dieselbe Person",
         "Vater → Sohn",
         "umdrehen",
-        "Verschiedene Personen",
+        "Angehakte sind verschiedene Personen",
+        "Zu vergleichen",
+        "Erledigt",
+        "Gleicher Name, verschiedene Personen",
+        "Haus",
+        "Beruf",
+        "Ehe mit",
+        "Genannt",
+        "Familie",
+        "passt",
         "Überspringen",
         "Alle",
         "Umzug?",
@@ -69,22 +79,22 @@ fn umschalten_auf_personen() {
     let p = app.projekt().unwrap();
     let v = p.personen_sichtbar();
     for w in v.windows(2) {
-        let k =
-            |x: &hausgeschichte_app::personen::PersonenPaar| (x.hinweis.staerke(), x.haeufigkeit);
+        let k = |x: &kern::PersonenKandidat| (x.staerke(), x.haeufigkeit);
         assert!(k(w[0]) <= k(w[1]), "{:?} vor {:?}", k(w[0]), k(w[1]));
     }
-    // beide Personen des ersten Paares stehen als Karte da
-    let (a, b) = paar(&app);
-    assert_eq!(p.personen_ansichten.len(), 2);
-    assert_eq!(p.personen_ansichten[0].id, a);
-    assert_eq!(p.personen_ansichten[1].id, b);
+    // jede Person der ersten Gruppe hat eine Spalte, das stärkste Paar ist angehakt
+    let spalten: Vec<i64> = v[0].personen.iter().map(|x| x.id).collect();
+    assert_eq!(p.personen_spalten(), spalten);
+    assert_eq!(p.personen_ansichten.len(), spalten.len());
+    let h = &v[0].hinweise[0];
+    assert_eq!(paar(&app), (h.a, h.b));
 }
 
 #[test]
 fn dieselbe_person_und_rueckgaengig() {
     let (_d, mut app, n) = personen();
     let (a, b) = paar(&app);
-    klick(&mut app, "Dieselbe Person");
+    klick(&mut app, "Angehakte sind dieselbe Person");
     let p = app.projekt().unwrap();
     assert!(paare(&app) < n, "{} von {n}", paare(&app));
     assert_eq!(p.rueckgaengig_text(), Some("Personen zusammenführen"));
@@ -92,7 +102,7 @@ fn dieselbe_person_und_rueckgaengig() {
     assert_eq!(ueber.iter().filter(|x| **x).count(), 1, "eine bleibt");
     let m = app.meldung.as_ref().unwrap();
     assert!(!m.fehler && m.text.contains("zusammengeführt"), "{m:?}");
-    // die Liste ist beim nächsten Paar
+    // die Liste ist beim nächsten Vergleich
     assert_ne!(paar(&app), (a, b));
 
     let _ = app.update(Message::Rueckgaengig);
@@ -129,14 +139,15 @@ fn vater_sohn_nach_zeitraum_und_umgedreht() {
 fn verschiedene_personen() {
     let (_d, mut app, n) = personen();
     let (a, b) = paar(&app);
-    klick(&mut app, "Verschiedene Personen");
+    klick(&mut app, "Angehakte sind verschiedene Personen");
     let p = app.projekt().unwrap();
     assert_eq!(paare(&app), n - 1);
     assert_eq!(p.rueckgaengig_text(), Some("Als verschieden markieren"));
     assert!(
-        p.personen_paare
+        p.personen_gruppen
             .iter()
-            .all(|x| (x.a.id, x.b.id) != (a, b) && (x.a.id, x.b.id) != (b, a))
+            .flat_map(|g| &g.hinweise)
+            .all(|x| (x.a, x.b) != (a, b) && (x.a, x.b) != (b, a))
     );
     assert!(app.meldung.as_ref().unwrap().text.contains("verschieden"));
 }
@@ -160,9 +171,9 @@ fn filter_wirkt() {
     let umzug = paare(&app);
     assert!(umzug > 0 && umzug < n, "{umzug} von {n}");
     assert!(p.personen_sichtbar().iter().all(|x| {
-        x.hinweis
-            .einschaetzungen
+        x.hinweise
             .iter()
+            .flat_map(|h| &h.einschaetzungen)
             .any(|e| matches!(e, Einschaetzung::Umzug))
     }));
     // die Zahl am Filter stimmt
@@ -234,9 +245,9 @@ fn herkunft_zeigt_auch_genannt_in() {
 fn herkunft_zeigt_vater_und_kinder() {
     let (_d, mut app, person, _) = herkunft_nach_zusammenfuehren();
     // irgendeine andere Person als Sohn verknüpfen
-    let sohn = app.projekt().unwrap().personen_paare[0].b.id;
+    let sohn = app.projekt().unwrap().personen_gruppen[0].personen[1].id;
     let sohn = if sohn == person {
-        app.projekt().unwrap().personen_paare[0].a.id
+        app.projekt().unwrap().personen_gruppen[0].personen[0].id
     } else {
         sohn
     };
@@ -291,13 +302,165 @@ fn herkunft_oeffnet_aehnliche_personen() {
     assert_eq!(p.workspace, Workspace::Pruefen);
     assert_eq!(p.pruef_art, PruefArt::Personen);
     assert_eq!(p.personen_fokus, Some(a));
-    assert_eq!(paare(&app), n);
-    assert!(
-        p.personen_sichtbar()
-            .iter()
-            .all(|x| x.a.id == a || x.b.id == a)
-    );
+    assert_eq!(paare(&app), 1, "alle ähnlichen stehen nebeneinander");
+    assert!(p.personen_spalten().len() > n);
+    assert!(p.personen_angehakt().contains(&a));
     // der Fokus lässt sich aufheben
     klick(&mut app, "Alle Personen zeigen");
     assert_eq!(app.projekt().unwrap().personen_fokus, None);
+}
+
+/// „Hans Dreimal“ in drei Häusern derselben Zählung, einmal „Johann“ geschrieben.
+fn drei() -> (tempfile::TempDir, App, Vec<i64>) {
+    let (d, mut app) = haselbronn();
+    let p = app.projekt_mut().unwrap();
+    let q = p.quellen[0].id;
+    let mut ids = Vec::new();
+    for (nr, vor, beruf) in [
+        ("901", "Hans", "Bäcker"),
+        ("902", "Hans", "Bäcker"),
+        ("903", "Johann", "Müller"),
+    ] {
+        let f = p
+            .projekt
+            .fundstelle_speichern(
+                None,
+                &kern::Erfassung {
+                    quelle: q,
+                    angabe: format!("Nr. {nr}"),
+                    haus: nr.into(),
+                    nennungen: vec![kern::ErfassteNennung {
+                        vorname: vor.into(),
+                        nachname: "Dreimal".into(),
+                        beruf: beruf.into(),
+                        rolle: "Besitzer".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        ids.push(p.projekt.fundstelle(f).unwrap().unwrap().nennungen[0].person_id);
+    }
+    p.neu_laden().unwrap();
+    let _ = app.update(Message::PersonenFokus(Some(ids[0])));
+    let p = app.projekt().unwrap();
+    assert_eq!(p.personen_spalten().len(), 3, "drei Spalten");
+    // die vorab Angehakten stehen vorn
+    assert_eq!(p.personen_spalten()[..2], p.personen_angehakt());
+    (d, app, ids)
+}
+
+fn melden_ok(app: &App) -> String {
+    let m = app.meldung.as_ref().unwrap();
+    assert!(!m.fehler, "{m:?}");
+    m.text.clone()
+}
+
+#[test]
+fn drei_personen_auf_einmal_zusammenfuehren() {
+    let (_d, mut app, ids) = drei();
+    for text in [
+        "Wer ist dieselbe Person?",
+        "3 Personen",
+        "passt nicht: anderes Haus",
+        "passt",
+    ] {
+        assert!(sichtbar(&app, text), "„{text}“ fehlt");
+    }
+    klick(&mut app, "Alle anhaken");
+    assert!(sichtbar(&app, "passt nicht: anderer Beruf"));
+    // bei dreien gibt es kein Vater und Sohn
+    assert!(!sichtbar(&app, "Vater → Sohn"));
+    // der andere Name lässt sich wählen
+    assert!(sichtbar(&app, "Gemeinsamer Name"));
+    let _ = app.update(Message::PersonenName(ids[2]));
+    klick(&mut app, "Angehakte sind dieselbe Person");
+    assert!(melden_ok(&app).contains("3 Personen zu Johann Dreimal"));
+    let p = app.projekt().unwrap();
+    let a = p.projekt.person_ansicht(ids[2]).unwrap().unwrap();
+    assert_eq!((a.name.as_str(), a.haeuser.len()), ("Johann Dreimal", 3));
+    assert_eq!(p.personen_fokus, Some(ids[2]));
+
+    // steht jetzt unter „Erledigt“, mit allen Nennungen
+    klick(&mut app, "Erledigt");
+    let p = app.projekt().unwrap();
+    assert_eq!(p.personen_abschnitt, Abschnitt::Erledigt);
+    assert_eq!(p.personen_spalten(), [ids[2]]);
+    for text in [
+        "Zusammengeführt",
+        "3 Nennungen",
+        "geschrieben: Hans Dreimal · Bäcker",
+    ] {
+        assert!(sichtbar(&app, text), "„{text}“ fehlt");
+    }
+
+    // ein Schritt zurück trennt alle drei wieder
+    let _ = app.update(Message::Rueckgaengig);
+    let p = app.projekt().unwrap();
+    assert!(p.personen_erledigt.is_empty());
+    for id in ids {
+        assert!(p.projekt.person_ansicht(id).unwrap().is_some());
+    }
+}
+
+#[test]
+fn nicht_angehakte_bleiben_offen() {
+    let (_d, mut app, ids) = drei();
+    klick(&mut app, "Keine anhaken");
+    klick(&mut app, "Angehakte sind dieselbe Person");
+    assert_eq!(
+        app.projekt().unwrap().personen_spalten(),
+        ids,
+        "nichts passiert"
+    );
+    for person in [ids[0], ids[1]] {
+        let _ = app.update(Message::PersonenHaken { person, an: true });
+    }
+    klick(&mut app, "Angehakte sind dieselbe Person");
+    melden_ok(&app);
+    // derselbe Fall bleibt stehen, mit den zwei übrigen vorab angehakt
+    let p = app.projekt().unwrap();
+    assert_eq!(p.personen_spalten().len(), 2);
+    assert_eq!(p.personen_angehakt().len(), 2);
+    assert!(p.personen_spalten().contains(&ids[2]));
+    assert!(p.personen_verschiedene.is_empty());
+}
+
+#[test]
+fn verschiedene_stehen_in_der_liste_und_lassen_sich_aendern() {
+    let (_d, mut app, ids) = drei();
+    // zwei als verschieden: der Vergleich bleibt über den dritten offen
+    let _ = app.update(Message::PersonenAlleHaken(false));
+    for person in [ids[0], ids[1]] {
+        let _ = app.update(Message::PersonenHaken { person, an: true });
+    }
+    klick(&mut app, "Angehakte sind verschiedene Personen");
+    melden_ok(&app);
+    assert_eq!(app.projekt().unwrap().personen_spalten().len(), 3);
+    // zusammen angehakt geht „dieselbe Person“ nicht mehr, der Grund steht da
+    klick(&mut app, "Alle anhaken");
+    let _ = app.update(Message::PersonenDieselbe);
+    let m = app.meldung.as_ref().unwrap();
+    assert!(
+        m.fehler && m.text.contains("als verschieden markiert"),
+        "{m:?}"
+    );
+
+    klick(&mut app, "Gleicher Name, verschiedene Personen");
+    let p = app.projekt().unwrap();
+    assert_eq!(p.personen_verschiedene.len(), 1);
+    assert_eq!(p.personen_angehakt(), [ids[0], ids[1]]);
+    klick(&mut app, "Wieder offen");
+    melden_ok(&app);
+    assert!(app.projekt().unwrap().personen_verschiedene.is_empty());
+    assert!(sichtbar(&app, "Noch niemand ist als verschieden markiert."));
+
+    let _ = app.update(Message::Rueckgaengig);
+    assert_eq!(app.projekt().unwrap().personen_verschiedene.len(), 1);
+    klick(&mut app, "Doch dieselbe Person");
+    melden_ok(&app);
+    let p = app.projekt().unwrap();
+    assert!(p.personen_verschiedene.is_empty());
+    assert_eq!(p.personen_erledigt.len(), 1);
 }

@@ -15,6 +15,7 @@ pub mod export;
 pub mod familiennamen;
 pub mod folge;
 pub mod gebaeude;
+pub mod gegenueber;
 pub mod hausnummer;
 pub mod karte;
 pub mod kennung;
@@ -42,10 +43,12 @@ pub use erfassen::{ErfassteNennung, Erfassung};
 pub use export::{Export, als_json};
 pub use folge::{Beleg, Besitzer};
 pub use gebaeude::{ErfasstesGebaeude, Wertgeschichte, wertgeschichte};
+pub use gegenueber::{Gegenueber, Hindernis, Merkmal, Verschiedene, Zeichen, Zelle};
 pub use karte::{
     FlaechenArt, NeuerPlan, PlanAnsicht, PlanBeschriftung, PlanFlaeche, PlanImport, PlanInfo,
 };
 pub use kennung::{KennungPerson, PersonZuKennung};
+pub use lesepult::EigeneAngabe;
 pub use personen::{GruppenArt, NamensGruppe, NennungKurz, PersonKurz};
 pub use projekt::Projekt;
 pub use pruefarten::{

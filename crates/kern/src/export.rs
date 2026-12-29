@@ -185,6 +185,10 @@ pub struct ExportGebaeude {
     pub wert_text: Option<String>,
     pub datum_text: Option<String>,
     pub jahr: Option<i32>,
+    /// Kennung der Zeile im Lesepult, wenn das Gebäude von dort kommt. Zwei Schätzungen desselben
+    /// Gebäudes haben dieselbe.
+    #[serde(skip)]
+    pub zeile: Option<String>,
 }
 
 /// Kennung einer Quelle im Export: Signatur ohne Satzzeichen, klein („B VII 4“ → „bvii4“).
@@ -303,7 +307,7 @@ impl Projekt {
              s.abschrift_von FROM sources s \
              WHERE s.id NOT IN (SELECT source_id FROM lesepult_baende) \
              OR EXISTS (SELECT 1 FROM citations c WHERE c.source_id = s.id \
-             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen)) ORDER BY {QUELLEN_REIHENFOLGE}"
+             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen_daneben)) ORDER BY {QUELLEN_REIHENFOLGE}"
         ))?;
         let roh: Vec<(i64, Option<i64>, ExportQuelle)> = stmt
             .query_map([], |r| {
@@ -340,7 +344,7 @@ impl Projekt {
             "SELECT h.id, h.zaehlung_id, z.name, h.hausnummer, h.sortierung FROM houses h \
              JOIN zaehlungen z ON z.id = h.zaehlung_id \
              WHERE EXISTS (SELECT 1 FROM citations c WHERE c.haus_id = h.id \
-             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen)) \
+             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen_daneben)) \
              ORDER BY h.sortierung, h.hausnummer, z.von, z.id",
         )?;
         let liste: Vec<(i64, i64, String, String, f64)> = stmt
@@ -405,7 +409,7 @@ impl Projekt {
         let mut stmt = self.conn.prepare(
             "SELECT z.name, z.von, z.bis FROM zaehlungen z \
              WHERE EXISTS (SELECT 1 FROM houses h JOIN citations c ON c.haus_id = h.id \
-                           WHERE h.zaehlung_id = z.id AND c.id NOT IN (SELECT id FROM lesepult_fundstellen)) \
+                           WHERE h.zaehlung_id = z.id AND c.id NOT IN (SELECT id FROM lesepult_fundstellen_daneben)) \
                 OR EXISTS (SELECT 1 FROM plaene p WHERE p.zaehlung_id = z.id) \
              ORDER BY z.von IS NULL, z.von, z.id",
         )?;
@@ -460,7 +464,7 @@ impl Projekt {
              WHERE EXISTS (SELECT 1 FROM events e JOIN event_citations ec ON ec.event_id = e.id \
                            JOIN citations c ON c.id = ec.citation_id \
                            WHERE e.person_id = p.id AND c.haus_id IS NOT NULL \
-                           AND c.id NOT IN (SELECT id FROM lesepult_fundstellen)) \
+                           AND e.id NOT IN (SELECT id FROM lesepult_ereignisse_daneben)) \
              ORDER BY p.nachname, p.vorname, p.id",
         )?;
         let roh: Vec<PersonZeile> = stmt
@@ -479,7 +483,7 @@ impl Projekt {
         let mut stmt = self.conn.prepare(
             "SELECT person_id, trim(beruf) FROM events \
              WHERE beruf IS NOT NULL AND trim(beruf) != '' \
-             AND id NOT IN (SELECT id FROM lesepult_ereignisse) ORDER BY id",
+             AND id NOT IN (SELECT id FROM lesepult_ereignisse_daneben) ORDER BY id",
         )?;
         let mut zeilen = stmt.query([])?;
         while let Some(z) = zeilen.next()? {
@@ -571,7 +575,7 @@ impl Projekt {
              c.originaltext, c.lage, c.bemerkung, c.pruefgrund, c.durchgang_id IS NOT NULL \
              FROM citations c \
              JOIN sources s ON s.id = c.source_id WHERE c.haus_id = ?1 \
-             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen) \
+             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen_daneben) \
              ORDER BY {QUELLEN_REIHENFOLGE}, c.zeilen_von, c.id"
         ))?;
         let zeilen: Vec<(i64, ExportFundstelle)> = stmt
@@ -617,7 +621,9 @@ impl Projekt {
             "SELECT p.vorname, p.nachname, e.name_original, e.zusatz, e.beruf, e.typ, \
              e.reihenfolge, e.datum_text, e.jahr, p.id FROM event_citations ec \
              JOIN events e ON e.id = ec.event_id JOIN persons p ON p.id = e.person_id \
-             WHERE ec.citation_id = ?1 ORDER BY e.reihenfolge, e.id",
+             WHERE ec.citation_id = ?1 \
+             AND e.id NOT IN (SELECT id FROM lesepult_ereignisse_daneben) \
+             ORDER BY e.reihenfolge, e.id",
         )?;
         let liste = stmt
             .query_map([fundstelle], |r| {
@@ -641,8 +647,9 @@ impl Projekt {
 
     pub(crate) fn gebaeude(&self, fundstelle: i64) -> Result<Vec<ExportGebaeude>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT bezeichnung, wert_fl, wert_text, datum_text, datum FROM buildings \
-             WHERE citation_id = ?1 ORDER BY id",
+            "SELECT b.bezeichnung, b.wert_fl, b.wert_text, b.datum_text, b.datum, z.kennung \
+             FROM buildings b LEFT JOIN lesepult_zeilen z ON z.building_id = b.id \
+             WHERE b.citation_id = ?1 ORDER BY b.id",
         )?;
         let liste = stmt
             .query_map([fundstelle], |r| {
@@ -659,6 +666,9 @@ impl Projekt {
                     wert_text: r.get(2)?,
                     datum_text,
                     jahr,
+                    zeile: r
+                        .get::<_, Option<String>>(5)?
+                        .map(|k| k.split('/').next().unwrap_or_default().to_string()),
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
