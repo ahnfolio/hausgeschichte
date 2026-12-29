@@ -62,7 +62,7 @@ fn begruessung_und_werkzeuge() {
     assert_eq!(a["result"]["protocolVersion"], "2025-11-25");
     let a = fragen(&q, "tools/list", json!({}));
     let l = a["result"]["tools"].as_array().unwrap();
-    assert_eq!(l.len(), 15);
+    assert_eq!(l.len(), 16);
     for w in l {
         let schreibt = [
             "durchgang_beginnen",
@@ -326,4 +326,56 @@ fn echtes_programm() {
     assert!(aus.status.success());
     let a: Value = serde_json::from_slice(&aus.stdout).unwrap();
     assert_eq!(a["result"]["serverInfo"]["title"], "Hausgeschichte");
+}
+
+#[test]
+fn personen_vergleichen() {
+    let (_d, q) = dorf();
+    let v = |a: Value| im_dorf(&q, "personen_vergleichen", a);
+    let l = v(json!({"hoechstens": 5})).unwrap();
+    assert!(l["insgesamt"].as_u64().unwrap() > 100, "{l}");
+    let f = &l["faelle"][0];
+    assert!(f["personen"][0]["haeuser"][0]["nummer"].is_string(), "{f}");
+    assert!(f["hinweise"][0]["gruende"][0].is_string(), "{f}");
+    let ids = f["hinweise"][0]["personen"].clone();
+
+    let g = v(json!({"personen": ids})).unwrap();
+    let p = &g["personen"][0];
+    assert_eq!(p["person"], ids[0]);
+    assert_eq!(p["name"]["passt_zu_den_anderen"], true, "{p}");
+    assert!(p["haus"]["werte"][0].is_string(), "{p}");
+    assert!(g.get("nicht_dieselbe_person").is_none(), "{g}");
+
+    for liste in ["zusammengefuehrt", "verschieden"] {
+        assert_eq!(v(json!({"liste": liste})).unwrap()["insgesamt"], 0);
+    }
+    for falsch in [
+        json!({"personen": [ids[0]]}),
+        json!({"personen": [ids[0], ids[0]]}),
+        json!({"personen": [ids[0], 999_999]}),
+        json!({"personen": ["Georg", "Hans"]}),
+        json!({"personen": ids, "liste": "offen"}),
+        json!({"liste": "alle"}),
+    ] {
+        v(falsch).unwrap_err();
+    }
+}
+
+#[test]
+fn umgezogene_quelle_ist_gekennzeichnet() {
+    let (dir, mut app) = gemeinsam::haselbronn();
+    let q = Quellen {
+        zuletzt: Some(dir.path().join("zuletzt.json")),
+        ..Default::default()
+    };
+    let p = app.projekt_mut().unwrap();
+    let id = p.quellen[0].id;
+    let ziel = dir.path().join("umzug.lesepult");
+    p.projekt.quelle_umziehen(id, &ziel).unwrap();
+    let u = im_dorf(&q, "projekt_uebersicht", json!({})).unwrap();
+    let l = u["quellen"].as_array().unwrap();
+    for x in l {
+        let da = x["ins_lesepult_umgezogen"].is_string();
+        assert_eq!(da, x["quelle"] == id, "{x}");
+    }
 }

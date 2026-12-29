@@ -54,7 +54,7 @@ fn haus(v: &Value) -> Result<String, String> {
     }
 }
 
-fn liste<'a>(v: &'a Value, name: &str) -> Result<&'a [Value], String> {
+pub(crate) fn liste<'a>(v: &'a Value, name: &str) -> Result<&'a [Value], String> {
     match v.get(name) {
         None | Some(Value::Null) => Ok(&[]),
         Some(Value::Array(l)) => Ok(l),
@@ -274,21 +274,29 @@ pub(crate) fn vorschlagen(p: &mut Projekt, a: &Value) -> Antwort {
     let d = durchgang(a)?;
     let grund = noetig(text_angabe(a, "begruendung")?, "begruendung")?;
     let nummer = |name: &str| noetig(zahl_angabe(a, name)?, name);
+    let kennung = |id: i64| {
+        p.kennung_der_person(id)
+            .map_err(kern_fehler)?
+            .ok_or_else(|| format!("Keine Person mit der Nummer {id}."))
+    };
     let leer = json!({});
     let neu = a.get("neu").unwrap_or(&leer);
     let inhalt = match noetig(text_angabe(a, "art")?, "art")? {
-        "zusammenfuehren" => {
+        art @ ("zusammenfuehren" | "verschieden") => {
             let mut personen = Vec::new();
             for v in liste(a, "personen")? {
                 let id = v.as_i64().ok_or("„personen“ sind Nummern von Personen.")?;
-                personen.push(
-                    p.kennung_der_person(id)
-                        .map_err(kern_fehler)?
-                        .ok_or_else(|| format!("Keine Person mit der Nummer {id}."))?,
-                );
+                personen.push(kennung(id)?);
             }
-            VorschlagInhalt::Zusammenfuehren { personen }
+            match art {
+                "verschieden" => VorschlagInhalt::Verschieden { personen },
+                _ => VorschlagInhalt::Zusammenfuehren { personen },
+            }
         }
+        "vater_sohn" => VorschlagInhalt::VaterSohn {
+            vater: kennung(nummer("vater")?)?,
+            sohn: kennung(nummer("sohn")?)?,
+        },
         art @ ("zuordnung_bestaetigen" | "zuordnung_ablehnen") => VorschlagInhalt::Zuordnung {
             zuordnung: nummer("zuordnung")?,
             bestaetigen: art == "zuordnung_bestaetigen",
@@ -495,15 +503,17 @@ pub(crate) fn werkzeuge(
         (
             "vorschlagen",
             "Änderung vorschlagen",
-            "Schlägt vor, Vorhandenes zu ändern; der Nutzer entscheidet. zusammenfuehren: personen (die erste bleibt). zuordnung_bestaetigen und zuordnung_ablehnen: zuordnung. fundstelle_aendern: fundstelle und neu, nur mit dem, was sich ändert. fundstelle_loeschen: fundstelle. quelle_aendern: quelle und neu.",
+            "Schlägt vor, Vorhandenes zu ändern; der Nutzer entscheidet. zusammenfuehren: personen (die erste bleibt). verschieden: personen gleichen Namens, die nicht dieselbe sind. vater_sohn: vater und sohn. Vor diesen dreien personen_vergleichen. zuordnung_bestaetigen und zuordnung_ablehnen: zuordnung. fundstelle_aendern: fundstelle und neu, nur mit dem, was sich ändert. fundstelle_loeschen: fundstelle. quelle_aendern: quelle und neu.",
             json!({
                 "durchgang": durchgang,
                 "art": {"type": "string", "enum": [
-                    "zusammenfuehren", "zuordnung_bestaetigen", "zuordnung_ablehnen",
+                    "zusammenfuehren", "verschieden", "vater_sohn", "zuordnung_bestaetigen", "zuordnung_ablehnen",
                     "fundstelle_aendern", "fundstelle_loeschen", "quelle_aendern",
                 ]},
                 "begruendung": t("Woran es zu erkennen ist, mit Fundstellen"),
                 "personen": {"type": "array", "items": {"type": "integer"}, "description": "Nummern der Personen"},
+                "vater": z("Nummer der Person, die der Vater ist"),
+                "sohn": z("Nummer der Person, die der Sohn ist"),
                 "zuordnung": z("Nummer der Zuordnung aus haus_lesen"),
                 "fundstelle": z("Nummer der Fundstelle"),
                 "quelle": quelle,

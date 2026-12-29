@@ -195,6 +195,28 @@ pub(crate) fn zusammenfuehren_in(s: &Schreiber, behalten: i64, o: i64) -> Result
     Ok(())
 }
 
+/// Markiert diese Personen paarweise als verschieden.
+pub(crate) fn als_verschieden_in(s: &Schreiber, personen: &[i64]) -> Result<()> {
+    if personen.len() < 2 {
+        return Err(Fehler::Ungueltig(
+            tr!(
+                "Es braucht mindestens zwei Personen.",
+                "At least two persons are needed."
+            )
+            .into(),
+        ));
+    }
+    for (i, a) in personen.iter().enumerate() {
+        for b in &personen[i + 1..] {
+            s.tx.execute(
+                "INSERT OR IGNORE INTO personen_verschieden (a, b) VALUES (?1, ?2)",
+                params![a.min(b), a.max(b)],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Führt Personen zu `behalten` zusammen, außer Vater und Sohn.
 pub(crate) fn personen_zusammenfuehren_in(
     s: &Schreiber,
@@ -420,26 +442,7 @@ impl Projekt {
 
     /// Markiert die Personen paarweise als verschieden; sie erscheinen nicht mehr als Gruppe.
     pub fn als_verschieden(&mut self, personen: &[i64]) -> Result<()> {
-        if personen.len() < 2 {
-            return Err(Fehler::Ungueltig(
-                tr!(
-                    "Es braucht mindestens zwei Personen.",
-                    "At least two persons are needed."
-                )
-                .into(),
-            ));
-        }
-        self.transaktion(|s| {
-            for (i, a) in personen.iter().enumerate() {
-                for b in &personen[i + 1..] {
-                    s.tx.execute(
-                        "INSERT OR IGNORE INTO personen_verschieden (a, b) VALUES (?1, ?2)",
-                        params![a.min(b), a.max(b)],
-                    )?;
-                }
-            }
-            Ok(())
-        })
+        self.transaktion(|s| als_verschieden_in(s, personen))
     }
 }
 

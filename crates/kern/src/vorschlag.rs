@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::bearbeiten::quelle_aendern_in;
 use crate::durchgang::{durchgang_offen, lesbar_ab_setzen, stand_fundstelle, stand_quelle};
 use crate::erfassen::{aufraeumen, loeschen_in, speichern_in};
-use crate::personen::personen_zusammenfuehren_in;
+use crate::personen::{als_verschieden_in, personen_zusammenfuehren_in};
+use crate::ueber_haeuser::als_vater_sohn_in;
 use crate::{Erfassung, Fehler, NeueQuelle, Projekt, Result, Schreiber};
 
 /// So viele Nennungen je Person stehen bei einem Vorschlag zum Zusammenführen.
@@ -23,6 +24,15 @@ pub enum VorschlagInhalt {
     /// Dauerhafte Kennungen; die erste Person bleibt.
     Zusammenfuehren {
         personen: Vec<String>,
+    },
+    /// Dauerhafte Kennungen: gleicher Name, aber nicht dieselbe Person.
+    Verschieden {
+        personen: Vec<String>,
+    },
+    /// Dauerhafte Kennungen.
+    VaterSohn {
+        vater: String,
+        sohn: String,
     },
     /// Vorgeschlagene Zuordnung zweier Häuser bestätigen oder ablehnen.
     Zuordnung {
@@ -51,7 +61,7 @@ pub struct Vorschlag {
     pub inhalt: VorschlagInhalt,
     pub grund: String,
     pub titel: String,
-    /// Was sich ändert: Feld, bisher, neu. Beim Zusammenführen je Person: Name, leer, Nennungen.
+    /// Was sich ändert: Feld, bisher, neu. Geht es um Personen, je Person: Name, leer, Nennungen.
     pub zeilen: Vec<Zeile>,
     /// Warum er sich nicht mehr annehmen lässt.
     pub hindernis: Option<String>,
@@ -68,6 +78,14 @@ fn person_id(conn: &Connection, kennung: &str) -> Result<Option<i64>> {
         .optional()?)
 }
 
+fn personen_ids(conn: &Connection, kennungen: &[String]) -> Result<Vec<i64>> {
+    let mut ids = Vec::new();
+    for k in kennungen {
+        ids.extend(person_id(conn, k)?);
+    }
+    Ok(ids)
+}
+
 fn person_text(conn: &Connection, id: i64) -> Result<String> {
     Ok(conn.query_row(
         "SELECT trim(vorname || ' ' || nachname) || coalesce((SELECT ' (' || ?2 || ' ' || \
@@ -78,23 +96,57 @@ fn person_text(conn: &Connection, id: i64) -> Result<String> {
     )?)
 }
 
+/// Namen dieser Personen; `None`, wenn es eine nicht mehr gibt.
+fn namen_von(conn: &Connection, kennungen: &[&String]) -> Result<Option<String>> {
+    let mut namen = Vec::new();
+    for k in kennungen {
+        let name: Option<String> = conn
+            .query_row(
+                "SELECT vorname || ' ' || nachname FROM persons WHERE kennung = ?1",
+                [k],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(name) = name else { return Ok(None) };
+        namen.push(name);
+    }
+    Ok(Some(namen.join("; ")))
+}
+
+/// Wie viele Paare unter diesen Personen sind als verschieden markiert?
+fn verschiedene_paare(conn: &Connection, kennungen: &[String]) -> Result<i64> {
+    let liste = serde_json::to_string(kennungen).unwrap_or_default();
+    Ok(conn.query_row(
+        "SELECT count(*) FROM personen_verschieden v \
+         JOIN persons a ON a.id = v.a JOIN persons b ON b.id = v.b \
+         WHERE a.kennung IN (SELECT value FROM json_each(?1)) \
+         AND b.kennung IN (SELECT value FROM json_each(?1))",
+        [liste],
+        |r| r.get(0),
+    )?)
+}
+
 /// Stand des Gegenstands; `None`, wenn es ihn nicht mehr gibt.
 fn stand(conn: &Connection, v: &VorschlagInhalt) -> Result<Option<String>> {
     match v {
         VorschlagInhalt::Zusammenfuehren { personen } => {
-            let mut namen = Vec::new();
-            for k in personen {
-                let name: Option<String> = conn
-                    .query_row(
-                        "SELECT vorname || ' ' || nachname FROM persons WHERE kennung = ?1",
-                        [k],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                let Some(name) = name else { return Ok(None) };
-                namen.push(name);
-            }
-            Ok(Some(namen.join("; ")))
+            namen_von(conn, &personen.iter().collect::<Vec<_>>())
+        }
+        VorschlagInhalt::Verschieden { personen } => {
+            let paare = verschiedene_paare(conn, personen)?;
+            Ok(namen_von(conn, &personen.iter().collect::<Vec<_>>())?
+                .map(|n| format!("{n} | {paare}")))
+        }
+        VorschlagInhalt::VaterSohn { vater, sohn } => {
+            let Some(namen) = namen_von(conn, &[vater, sohn])? else {
+                return Ok(None);
+            };
+            let bisher: Option<i64> = conn.query_row(
+                "SELECT vater_id FROM persons WHERE kennung = ?1",
+                [sohn],
+                |r| r.get(0),
+            )?;
+            Ok(Some(format!("{namen} | {}", bisher.unwrap_or_default())))
         }
         VorschlagInhalt::Zuordnung { zuordnung, .. } => Ok(conn
             .query_row(
@@ -154,25 +206,16 @@ fn hindernis(conn: &Connection, v: &VorschlagInhalt, vorher: &str) -> Result<Opt
         }
         Some(_) => {}
     }
-    if let VorschlagInhalt::Zusammenfuehren { personen } = v {
-        let liste = serde_json::to_string(personen).unwrap_or_default();
-        let verschieden: bool = conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM personen_verschieden v \
-             JOIN persons a ON a.id = v.a JOIN persons b ON b.id = v.b \
-             WHERE a.kennung IN (SELECT value FROM json_each(?1)) \
-             AND b.kennung IN (SELECT value FROM json_each(?1)))",
-            [liste],
-            |r| r.get(0),
-        )?;
-        if verschieden {
-            return Ok(Some(
-                tr!(
-                    "Diese Personen sind als verschieden markiert.",
-                    "These persons are marked as different."
-                )
-                .into(),
-            ));
-        }
+    if let VorschlagInhalt::Zusammenfuehren { personen } = v
+        && verschiedene_paare(conn, personen)? > 0
+    {
+        return Ok(Some(
+            tr!(
+                "Diese Personen sind als verschieden markiert.",
+                "These persons are marked as different."
+            )
+            .into(),
+        ));
     }
     Ok(None)
 }
@@ -180,16 +223,22 @@ fn hindernis(conn: &Connection, v: &VorschlagInhalt, vorher: &str) -> Result<Opt
 fn ausfuehren(s: &Schreiber, v: &VorschlagInhalt) -> Result<()> {
     match v {
         VorschlagInhalt::Zusammenfuehren { personen } => {
-            let mut ids = Vec::new();
-            for k in personen {
-                ids.extend(person_id(&s.tx, k)?);
-            }
+            let ids = personen_ids(&s.tx, personen)?;
             let (erste, andere) = ids.split_first().ok_or_else(|| {
                 Fehler::Ungueltig(
                     tr!("Es braucht zwei Personen.", "Two persons are needed.").into(),
                 )
             })?;
             personen_zusammenfuehren_in(s, *erste, andere)?;
+        }
+        VorschlagInhalt::Verschieden { personen } => {
+            als_verschieden_in(s, &personen_ids(&s.tx, personen)?)?;
+        }
+        VorschlagInhalt::VaterSohn { vater, sohn } => {
+            // Gibt es einen nicht mehr, meldet das schon `hindernis`
+            if let (Some(v), Some(k)) = (person_id(&s.tx, vater)?, person_id(&s.tx, sohn)?) {
+                als_vater_sohn_in(s, v, k)?;
+            }
         }
         VorschlagInhalt::Zuordnung {
             zuordnung,
@@ -215,12 +264,16 @@ fn ausfuehren(s: &Schreiber, v: &VorschlagInhalt) -> Result<()> {
     Ok(())
 }
 
-/// Geht es um dasselbe? Beim Zusammenführen genügt ein gemeinsames Paar.
+/// Geht es um dasselbe? Bei mehreren Personen genügt ein gemeinsames Paar.
 fn gleich(a: &VorschlagInhalt, b: &VorschlagInhalt) -> bool {
     match (a, b) {
         (
             VorschlagInhalt::Zusammenfuehren { personen: a },
             VorschlagInhalt::Zusammenfuehren { personen: b },
+        )
+        | (
+            VorschlagInhalt::Verschieden { personen: a },
+            VorschlagInhalt::Verschieden { personen: b },
         ) => a.iter().filter(|k| b.contains(k)).count() > 1,
         _ => a == b,
     }
@@ -312,14 +365,15 @@ impl Projekt {
                     ));
                 }
             }
-            VorschlagInhalt::Zusammenfuehren { personen } => {
+            VorschlagInhalt::Zusammenfuehren { personen }
+            | VorschlagInhalt::Verschieden { personen } => {
                 let mut einzeln = personen.clone();
                 einzeln.sort();
                 einzeln.dedup();
                 if einzeln.len() < 2 || einzeln.len() != personen.len() {
                     return ungueltig(tr!(
-                        "Zum Zusammenführen braucht es verschiedene Personen.",
-                        "Merging needs different persons."
+                        "Es braucht mindestens zwei Personen, jede nur einmal.",
+                        "At least two persons are needed, each only once."
                     ));
                 }
             }
@@ -431,6 +485,61 @@ impl Projekt {
         Ok(aus)
     }
 
+    /// Namen und je Person eine Zeile mit ihren Nennungen.
+    fn personen_beschreiben(&self, personen: &[String]) -> Result<(Vec<String>, Vec<Zeile>)> {
+        let mut namen = Vec::new();
+        let mut zeilen = Vec::new();
+        for k in personen {
+            let Some(id) = person_id(&self.conn, k)? else {
+                namen.push(
+                    tr!(
+                        "eine Person, die es nicht mehr gibt",
+                        "a person who no longer exists"
+                    )
+                    .into(),
+                );
+                continue;
+            };
+            let name = person_text(&self.conn, id)?;
+            let nennungen: Vec<String> = self
+                .person_ansicht(id)?
+                .into_iter()
+                .flat_map(|a| a.haeuser)
+                .flat_map(|h| h.nennungen)
+                .map(|n| {
+                    let jahr = n.jahr.map(|j| format!(" {j}")).unwrap_or_default();
+                    let ki = if n.ki_offen {
+                        tr!(" (KI, zu prüfen)", " (AI, needs review)")
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "{}, {}: {}{jahr}{ki}",
+                        n.quelle,
+                        n.angabe,
+                        crate::anzeige::rolle(&n.rolle)
+                    )
+                })
+                .collect();
+            let mut text = nennungen
+                .iter()
+                .take(BELEGE)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n");
+            if nennungen.len() > BELEGE {
+                text.push_str(&trf!(
+                    "\nund {} weitere",
+                    "\nand {} more",
+                    nennungen.len() - BELEGE
+                ));
+            }
+            zeilen.push((name.clone(), String::new(), text));
+            namen.push(name);
+        }
+        Ok((namen, zeilen))
+    }
+
     fn beschreiben(&self, v: &VorschlagInhalt) -> Result<(String, Vec<Zeile>)> {
         let wo = |id: i64| -> Result<String> {
             Ok(match self.fundstelle(id)? {
@@ -453,61 +562,29 @@ impl Projekt {
         };
         Ok(match v {
             VorschlagInhalt::Zusammenfuehren { personen } => {
-                let mut namen = Vec::new();
-                let mut zeilen = Vec::new();
-                for k in personen {
-                    let Some(id) = person_id(&self.conn, k)? else {
-                        namen.push(
-                            tr!(
-                                "eine Person, die es nicht mehr gibt",
-                                "a person who no longer exists"
-                            )
-                            .into(),
-                        );
-                        continue;
-                    };
-                    let name = person_text(&self.conn, id)?;
-                    let nennungen: Vec<String> = self
-                        .person_ansicht(id)?
-                        .into_iter()
-                        .flat_map(|a| a.haeuser)
-                        .flat_map(|h| h.nennungen)
-                        .map(|n| {
-                            let jahr = n.jahr.map(|j| format!(" {j}")).unwrap_or_default();
-                            let ki = if n.ki_offen {
-                                tr!(" (KI, zu prüfen)", " (AI, needs review)")
-                            } else {
-                                ""
-                            };
-                            format!(
-                                "{}, {}: {}{jahr}{ki}",
-                                n.quelle,
-                                n.angabe,
-                                crate::anzeige::rolle(&n.rolle)
-                            )
-                        })
-                        .collect();
-                    let mut text = nennungen
-                        .iter()
-                        .take(BELEGE)
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    if nennungen.len() > BELEGE {
-                        text.push_str(&trf!(
-                            "\nund {} weitere",
-                            "\nand {} more",
-                            nennungen.len() - BELEGE
-                        ));
-                    }
-                    zeilen.push((name.clone(), String::new(), text));
-                    namen.push(name);
-                }
+                let (namen, zeilen) = self.personen_beschreiben(personen)?;
+                let namen = namen.join(tr!(" und ", " and "));
+                (trf!("Zusammenführen: {namen}", "Merge: {namen}"), zeilen)
+            }
+            VorschlagInhalt::Verschieden { personen } => {
+                let (namen, zeilen) = self.personen_beschreiben(personen)?;
+                let namen = namen.join(tr!(" und ", " and "));
                 (
                     trf!(
-                        "Zusammenführen: {}",
-                        "Merge: {}",
-                        namen.join(tr!(" und ", " and "))
+                        "Verschiedene Personen: {namen}",
+                        "Different persons: {namen}"
+                    ),
+                    zeilen,
+                )
+            }
+            VorschlagInhalt::VaterSohn { vater, sohn } => {
+                let (namen, zeilen) = self.personen_beschreiben(&[vater.clone(), sohn.clone()])?;
+                (
+                    trf!(
+                        "Vater und Sohn: {} ist Vater von {}",
+                        "Father and son: {} is the father of {}",
+                        namen[0],
+                        namen[1]
                     ),
                     zeilen,
                 )
@@ -928,5 +1005,62 @@ mod tests {
         b.projekt.vorschlag_ablehnen(id).unwrap();
         aendern(&mut b, "drei");
         assert!(b.projekt.vorschlagen(d, &v, "doppelt").is_err());
+    }
+
+    #[test]
+    fn verschieden_und_vater_sohn() {
+        use crate::ueber_haeuser::tests::{fall, person_ids};
+        let mut f = fall();
+        let p = &mut f.projekt;
+        let d = p.durchgang_beginnen("KI", "Personen").unwrap();
+        let k = |p: &Projekt, id: i64| p.kennung_der_person(id).unwrap().unwrap();
+        let weber: Vec<String> = person_ids(p, "Weber").iter().map(|i| k(p, *i)).collect();
+        let haas = person_ids(p, "Haas");
+        let verschieden = VorschlagInhalt::Verschieden {
+            personen: weber.clone(),
+        };
+        let vater_sohn = VorschlagInhalt::VaterSohn {
+            vater: k(p, haas[0]),
+            sohn: k(p, haas[1]),
+        };
+        let v = p.vorschlagen(d, &verschieden, "andere Frau").unwrap();
+        let w = p.vorschlagen(d, &vater_sohn, "eine Generation").unwrap();
+        assert!(p.vorschlagen(d, &verschieden, "nochmal").is_err());
+        let l = p.vorschlaege().unwrap();
+        assert!(
+            l[0].titel.starts_with("Verschiedene Personen: "),
+            "{}",
+            l[0].titel
+        );
+        assert!(l[1].titel.contains(" ist Vater von "), "{}", l[1].titel);
+        assert_eq!((l[0].zeilen.len(), l[1].zeilen.len()), (weber.len(), 2));
+        let vorher = p.personen_verschiedene().unwrap().len();
+        assert_eq!(vorher, 1, "nur Kraus, wie von Anfang an");
+
+        p.vorschlag_annehmen(v).unwrap();
+        p.vorschlag_annehmen(w).unwrap();
+        assert_eq!(p.personen_verschiedene().unwrap().len(), 3);
+        // steht schon so da: ändert nichts
+        assert!(p.vorschlagen(d, &verschieden, "x").is_err());
+        assert!(p.vorschlagen(d, &vater_sohn, "x").is_err());
+        // im Kreis geht es nicht, und eine Person allein ist nicht verschieden
+        let kreis = VorschlagInhalt::VaterSohn {
+            vater: k(p, haas[1]),
+            sohn: k(p, haas[0]),
+        };
+        assert!(p.vorschlagen(d, &kreis, "x").is_err());
+        for personen in [vec![weber[0].clone()], vec![weber[0].clone(); 2]] {
+            assert!(
+                p.vorschlagen(d, &VorschlagInhalt::Verschieden { personen }, "x")
+                    .is_err()
+            );
+        }
+        // Inzwischen von Hand entschieden: nicht mehr annehmbar
+        p.verschieden_aufheben(&person_ids(p, "Weber")).unwrap();
+        let v = p.vorschlagen(d, &verschieden, "doch").unwrap();
+        let ids = person_ids(p, "Weber");
+        p.als_verschieden(&ids[..2]).unwrap();
+        assert!(p.vorschlag_annehmen(v).is_err());
+        assert!(p.vorschlaege().unwrap()[0].hindernis.is_some());
     }
 }

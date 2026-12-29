@@ -519,6 +519,62 @@ fn einschaetzen(
     aus
 }
 
+pub(crate) fn als_vater_sohn_in(s: &crate::Schreiber, vater: i64, sohn: i64) -> Result<()> {
+    if vater == sohn {
+        return Err(Fehler::Ungueltig(
+            tr!(
+                "Eine Person kann nicht ihr eigener Vater sein.",
+                "A person cannot be their own father."
+            )
+            .into(),
+        ));
+    }
+    let vater_von = |id: i64| -> Result<Option<Option<i64>>> {
+        Ok(s.tx
+            .query_row("SELECT vater_id FROM persons WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    };
+    let (Some(_), Some(bisher)) = (vater_von(vater)?, vater_von(sohn)?) else {
+        return Err(Fehler::Ungueltig(
+            tr!("Diese Person gibt es nicht.", "This person does not exist.").into(),
+        ));
+    };
+    if let Some(b) = bisher
+        && b != vater
+    {
+        return Err(Fehler::Ungueltig(
+            tr!(
+                "Diese Person hat schon einen anderen Vater.",
+                "This person already has a different father."
+            )
+            .into(),
+        ));
+    }
+    // kein Kreis: der Sohn darf kein Vorfahre des Vaters sein
+    let mut weiter = Some(vater);
+    let mut schritte = 0;
+    while let Some(v) = weiter {
+        if v == sohn || schritte > 1000 {
+            return Err(Fehler::Ungueltig(
+                tr!(
+                    "Der Sohn ist schon Vorfahre dieses Vaters.",
+                    "The son is already an ancestor of this father."
+                )
+                .into(),
+            ));
+        }
+        weiter = vater_von(v)?.flatten();
+        schritte += 1;
+    }
+    s.tx.execute(
+        "UPDATE persons SET vater_id = ?1 WHERE id = ?2",
+        params![vater, sohn],
+    )?;
+    Ok(())
+}
+
 impl Projekt {
     /// Gruppen gleich oder ähnlich geschriebener Personen (Regel von `aehnlich()`) in
     /// verschiedenen Häusern, auch verschiedener Zählungen. Ohne Paare, die als verschieden
@@ -779,61 +835,7 @@ impl Projekt {
 
     /// Verknüpft Vater und Sohn (`persons.vater_id`); das Paar erscheint nicht mehr als Kandidat.
     pub fn als_vater_sohn(&mut self, vater: i64, sohn: i64) -> Result<()> {
-        if vater == sohn {
-            return Err(Fehler::Ungueltig(
-                tr!(
-                    "Eine Person kann nicht ihr eigener Vater sein.",
-                    "A person cannot be their own father."
-                )
-                .into(),
-            ));
-        }
-        self.transaktion(|s| {
-            let vater_von = |id: i64| -> Result<Option<Option<i64>>> {
-                Ok(s.tx
-                    .query_row("SELECT vater_id FROM persons WHERE id = ?1", [id], |r| {
-                        r.get(0)
-                    })
-                    .optional()?)
-            };
-            let (Some(_), Some(bisher)) = (vater_von(vater)?, vater_von(sohn)?) else {
-                return Err(Fehler::Ungueltig(
-                    tr!("Diese Person gibt es nicht.", "This person does not exist.").into(),
-                ));
-            };
-            if let Some(b) = bisher
-                && b != vater
-            {
-                return Err(Fehler::Ungueltig(
-                    tr!(
-                        "Diese Person hat schon einen anderen Vater.",
-                        "This person already has a different father."
-                    )
-                    .into(),
-                ));
-            }
-            // kein Kreis: der Sohn darf kein Vorfahre des Vaters sein
-            let mut weiter = Some(vater);
-            let mut schritte = 0;
-            while let Some(v) = weiter {
-                if v == sohn || schritte > 1000 {
-                    return Err(Fehler::Ungueltig(
-                        tr!(
-                            "Der Sohn ist schon Vorfahre dieses Vaters.",
-                            "The son is already an ancestor of this father."
-                        )
-                        .into(),
-                    ));
-                }
-                weiter = vater_von(v)?.flatten();
-                schritte += 1;
-            }
-            s.tx.execute(
-                "UPDATE persons SET vater_id = ?1 WHERE id = ?2",
-                params![vater, sohn],
-            )?;
-            Ok(())
-        })
+        self.transaktion(|s| als_vater_sohn_in(s, vater, sohn))
     }
 
     /// Löst die Verknüpfung einer Person mit ihrem Vater.

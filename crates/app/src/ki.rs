@@ -316,7 +316,12 @@ fn durchgang<'a>(p: &'a ProjektTab, d: &'a Durchgang) -> Element<'a, Message> {
 }
 
 fn vorschlag(v: &Vorschlag) -> Element<'_, Message> {
-    let personen = matches!(v.inhalt, VorschlagInhalt::Zusammenfuehren { .. });
+    let personen = matches!(
+        v.inhalt,
+        VorschlagInhalt::Zusammenfuehren { .. }
+            | VorschlagInhalt::Verschieden { .. }
+            | VorschlagInhalt::VaterSohn { .. }
+    );
     let mut c = column![
         column![
             klein(trf!(

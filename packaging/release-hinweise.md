@@ -53,6 +53,7 @@ Ein erfundenes Dorf mit Quellen und Hausnummernplan liegt im Ordner [`beispiel`]
 - **Entschiedenes wiederfinden:** „Erledigt“ und „Gleicher Name, verschiedene Personen“ sind eigene Listen. Sind es doch dieselben, lässt sich das dort ändern.
 - **Eigene Eintragsarten aus Lesepult:** Einträge, deren Art du in Lesepult selbst angelegt hast, werden jetzt mit eingelesen. Nennt eine Art Besitzer oder Gebäude, zählt sie in der Besitzerfolge und bei den Werten voll mit.
 - **Quellen ganz ins Lesepult umziehen:** **Ins Lesepult umziehen …** (unter „Quellen“) gibt eine Quelle mit allen Angaben als Lesepult-Datei aus. Was du dort änderst, kommt nach einer Vorschau zurück. Dafür brauchst du Lesepult 0.7.0 oder neuer.
+- **KI-Hilfe bei Personen:** Ein verbundenes KI-Programm kann Personen genauso nebeneinander vergleichen. Darf es eintragen, kann es auch vorschlagen, dass zwei verschiedene Personen sind oder Vater und Sohn. Entscheiden tust du unter **Prüfen › Von KI**.
 
 **Vor dem ersten Umzug:** Lege eine Kopie deiner Projektdatei an. Der Umzug ist neu und bisher nur mit erfundenen Daten erprobt.
 

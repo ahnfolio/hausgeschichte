@@ -310,3 +310,41 @@ fn ungeprueftes_steht_bei_person_und_wert_dabei() {
     let g = h["gebaeude"].to_string();
     assert!(g.contains("\"von_ki_ungeprueft\":true"), "{g}");
 }
+
+#[test]
+fn personen_entscheidet_der_nutzer() {
+    let mut d = dorf(true);
+    let nr = beginnen(&d);
+    let l = rufen(&d.q, "personen_vergleichen", json!({})).unwrap();
+    let paar = |i: usize| l["faelle"][i]["hinweise"][0]["personen"].clone();
+    let (a, b) = (paar(0), paar(1));
+    rufen(
+        &d.q,
+        "vorschlagen",
+        json!({"durchgang": nr, "art": "verschieden", "personen": a, "begruendung": "x"}),
+    )
+    .unwrap();
+    rufen(
+        &d.q,
+        "vorschlagen",
+        json!({"durchgang": nr, "art": "vater_sohn", "vater": b[0], "sohn": b[1], "begruendung": "x"}),
+    )
+    .unwrap();
+    rufen(
+        &d.q,
+        "vorschlagen",
+        json!({"durchgang": nr, "art": "vater_sohn", "vater": b[0], "begruendung": "x"}),
+    )
+    .unwrap_err();
+    let verschiedene =
+        |q: &Quellen| rufen(q, "personen_vergleichen", json!({"liste": "verschieden"})).unwrap();
+    assert_eq!(verschiedene(&d.q)["insgesamt"], 0, "nur vorgeschlagen");
+    let _ = d.app.update(Message::FremdPruefen);
+    let offen = d.app.projekt().unwrap().projekt.vorschlaege().unwrap();
+    for v in offen {
+        let _ = d.app.update(Message::VorschlagAnnehmen(v.id));
+    }
+    assert_eq!(verschiedene(&d.q)["insgesamt"], 2);
+    let g = rufen(&d.q, "personen_vergleichen", json!({"personen": b})).unwrap();
+    assert_eq!(g["nicht_dieselbe_person"][0]["grund"], "Vater und Sohn");
+}
