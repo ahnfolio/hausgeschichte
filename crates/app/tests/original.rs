@@ -61,7 +61,7 @@ fn personenkarte_ohne_doppelten_abschnitt() {
     let _ = app.update(Message::PruefArtWaehlen(PruefArt::Personen));
     assert!(!sichtbar(&app, "Nennungen nach Haus"));
     for t in [
-        "Zeitraum",
+        "Genannt",
         "Original",
         "Fundstelle öffnen",
         "Quelle öffnen",

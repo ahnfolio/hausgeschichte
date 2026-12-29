@@ -427,9 +427,9 @@ impl Projekt {
         let mut stmt = self.conn.prepare(
             "SELECT h.id, h.hausnummer, p.vorname, p.nachname FROM houses h \
              LEFT JOIN events e ON e.haus_id = h.id \
-             AND e.id NOT IN (SELECT id FROM lesepult_ereignisse) LEFT JOIN persons p ON p.id = e.person_id \
+             AND e.id NOT IN (SELECT id FROM lesepult_ereignisse_daneben) LEFT JOIN persons p ON p.id = e.person_id \
              WHERE h.zaehlung_id = ?1 AND EXISTS (SELECT 1 FROM citations c WHERE c.haus_id = h.id \
-             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen)) \
+             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen_daneben)) \
              ORDER BY h.sortierung, h.hausnummer, h.id",
         )?;
         let mut folge: Vec<Glied> = Vec::new();

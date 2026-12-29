@@ -124,7 +124,9 @@ pub fn werkzeuge<'a>(
         ),
     ]
     .spacing(4)
-    .align_y(Alignment::Center);
+    .align_y(Alignment::Center)
+    .wrap()
+    .vertical_spacing(4);
     match offen {
         Some(f) => {
             let hell = crate::haeuser::zeilen_mit(&f.original, name_original);

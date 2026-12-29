@@ -1,0 +1,221 @@
+{
+  "format": "lesepult-aufbereitung/2",
+  "nummer": 4,
+  "erzeugt": "2027--0-1-T0T:14::0",
+  "pruefsumme": "9e96f6c422fe8e9ec665da526372683da6a12e7e3915fa5731b5d26c1c4cbaca",
+  "inhalt": {
+    "herkunft": "b98fbdb670cb4784979ff062be10030c",
+    "ziel": null,
+    "titel": "Musterdorf",
+    "umfang": null,
+    "nicht_gelesen": [{"band": "V", "seite": null}],
+    "zaehlungen": [{"name": "Zählung 1796", "von": null, "bis": 1817}, {"name": "Zählung 1817", "von": 1817, "bis": null}],
+    "baende": [{"band": "V", "von": 1805, "bis": 1808}],
+    "eintraege": [
+      {
+        "kennung": "f08f0d9495cb4bf39b92aa6e4b1f0c85",
+        "band": "V",
+        "seite": "SAM_9001",
+        "zeilen": [1],
+        "art": "Taufe",
+        "datum": "1808-03-01",
+        "haus": {
+          "nummer": "12",
+          "vermutet": false,
+          "grund": null,
+          "zaehlung": "Zählung 1796",
+          "zaehlung_vermutet": false
+        },
+        "pruefen": [],
+        "ungeklaert": [],
+        "personen": [
+          {
+            "kennung": "a5574273deed4212aecd9fa5010ed9f1",
+            "rolle": "Täufling",
+            "rolle_art": "hauptperson",
+            "vorname": "Eva",
+            "name": "Muster",
+            "geschrieben": "Eva Muster",
+            "beruf": null,
+            "stand": null,
+            "herkunftsort": null,
+            "wohnt": "ja",
+            "vater": "02fa65f27151418d903d2861c200f46d",
+            "mutter": null,
+            "erschlossen": [],
+            "namenshilfe": false,
+            "rolle_name": "Täufling",
+            "folge": null,
+            "werte": [],
+            "pruefen": []
+          },
+          {
+            "kennung": "02fa65f27151418d903d2861c200f46d",
+            "rolle": "Vater",
+            "rolle_art": "vater",
+            "vorname": "Johann",
+            "name": "Muster",
+            "geschrieben": "Johann Muster",
+            "beruf": "Bauer",
+            "stand": null,
+            "herkunftsort": null,
+            "wohnt": "ja",
+            "vater": null,
+            "mutter": null,
+            "erschlossen": [],
+            "namenshilfe": false,
+            "rolle_name": "Vater",
+            "folge": null,
+            "werte": [],
+            "pruefen": []
+          }
+        ],
+        "werte": [],
+        "listen": []
+      },
+      {
+        "kennung": "61ae9e697e824acabdcf809e148ed63c",
+        "band": "V",
+        "seite": "SAM_9001",
+        "zeilen": [2],
+        "art": "Brandkataster",
+        "datum": "1805",
+        "haus": {
+          "nummer": "12",
+          "vermutet": false,
+          "grund": null,
+          "zaehlung": "Zählung 1796",
+          "zaehlung_vermutet": false
+        },
+        "pruefen": [],
+        "ungeklaert": [],
+        "personen": [
+          {
+            "kennung": "108e96eadb8540ebbed71d3c96571e28",
+            "rolle": "Besitzer",
+            "rolle_art": "besitzer",
+            "vorname": "Johann",
+            "name": "Muster",
+            "geschrieben": "Johann Muster",
+            "beruf": "Bauer",
+            "stand": null,
+            "herkunftsort": null,
+            "wohnt": "unbekannt",
+            "vater": null,
+            "mutter": null,
+            "erschlossen": [],
+            "namenshilfe": false,
+            "rolle_name": "Besitzer",
+            "folge": null,
+            "werte": [],
+            "pruefen": []
+          },
+          {
+            "kennung": "f8ba41c47bed46e98cd6f9afdc23e24e",
+            "rolle": "Besitzer",
+            "rolle_art": "besitzer",
+            "vorname": "Anna",
+            "name": "Muster",
+            "geschrieben": "Anna Muster",
+            "beruf": null,
+            "stand": "Witwe",
+            "herkunftsort": null,
+            "wohnt": "unbekannt",
+            "vater": null,
+            "mutter": null,
+            "erschlossen": [],
+            "namenshilfe": false,
+            "rolle_name": "Besitzer",
+            "folge": "gemeinsam",
+            "werte": [],
+            "pruefen": []
+          },
+          {
+            "kennung": "3a8e565f22b6483ea2963a8053256e8d",
+            "rolle": "Besitzer",
+            "rolle_art": "besitzer",
+            "vorname": "Probe",
+            "name": "Adam",
+            "geschrieben": "Probe Adam",
+            "beruf": null,
+            "stand": null,
+            "herkunftsort": null,
+            "wohnt": "unbekannt",
+            "vater": null,
+            "mutter": null,
+            "erschlossen": [],
+            "namenshilfe": false,
+            "rolle_name": "Besitzer",
+            "folge": "danach",
+            "werte": [],
+            "pruefen": []
+          }
+        ],
+        "werte": [{"feld": "f-klasse", "wert": "3", "geschrieben": "3"}],
+        "listen": [
+          {
+            "liste": "l-gebaeude",
+            "kennung": "b0bdbb99d05745399cbbec9b881d83d3",
+            "werte": [
+              {"feld": "f-gebaeude", "wert": "Stadel", "geschrieben": "Stadel"},
+              {
+                "feld": "f-anschlag",
+                "wert": "50 fl.",
+                "geschrieben": "50 fl.",
+                "betrag": [{"zahl": "50", "einheit": "fl."}]
+              },
+              {"feld": "f-abgang", "wert": "1810", "geschrieben": "1810", "datum": "1810"}
+            ],
+            "pruefen": []
+          },
+          {
+            "liste": "l-gebaeude",
+            "kennung": "40e16af38d2942cba4db301d54ee6bd7",
+            "werte": [
+              {"feld": "f-gebaeude", "wert": "Wohnhaus", "geschrieben": "Wohnhaus"},
+              {
+                "feld": "f-anschlag",
+                "wert": "1.500 fl.",
+                "geschrieben": "1.500 fl.",
+                "betrag": [{"zahl": "1500", "einheit": "fl."}]
+              },
+              {"feld": "f-dach", "wert": "Ziegel", "geschrieben": "Ziegel"}
+            ],
+            "pruefen": []
+          }
+        ]
+      }
+    ],
+    "ehepaare": [],
+    "menschen": [
+      {
+        "nennungen": ["02fa65f27151418d903d2861c200f46d", "108e96eadb8540ebbed71d3c96571e28"],
+        "bestaetigt": false,
+        "person": null,
+        "nicht": []
+      }
+    ],
+    "verschieden": [],
+    "arten": [
+      {
+        "art": "Brandkataster",
+        "name": "Brandkataster",
+        "felder": [
+          {
+            "feld": "f-gebaeude",
+            "name": "Gebäude",
+            "wo": "l-gebaeude",
+            "form": "text",
+            "bedeutet": "gebaeude"
+          },
+          {"feld": "f-anschlag", "name": "Anschlag", "wo": "l-gebaeude", "form": "betrag", "bedeutet": "wert"},
+          {"feld": "f-abgang", "name": "Abgang", "wo": "l-gebaeude", "form": "datum", "bedeutet": null},
+          {"feld": "f-dach", "name": "Dachdeckung", "wo": "l-gebaeude", "form": "text", "bedeutet": null},
+          {"feld": "f-klasse", "name": "Klasse", "wo": "eintrag", "form": "zahl", "bedeutet": null}
+        ],
+        "listen": [{"liste": "l-gebaeude", "name": "Gebäude"}]
+      },
+      {"art": "Taufe", "name": "Taufe", "felder": [], "listen": []}
+    ]
+  }
+}

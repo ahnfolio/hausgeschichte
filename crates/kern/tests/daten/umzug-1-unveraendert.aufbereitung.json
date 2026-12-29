@@ -1,0 +1,308 @@
+{
+  "format": "lesepult-aufbereitung/2",
+  "nummer": 1,
+  "erzeugt": "2027-01-10T14:05:00",
+  "pruefsumme": "efcf163481164e890cd553565f6a864cc42a288f2318c13e4c6b155b79de0116",
+  "inhalt": {
+    "herkunft": "d06c8c78a11b886d3041e7c71e14e0e0",
+    "ziel": null,
+    "titel": "Musterdorf",
+    "umfang": null,
+    "nicht_gelesen": [],
+    "zaehlungen": [],
+    "baende": [{"band": "Musterbuch", "von": 1800, "bis": 1805}],
+    "eintraege": [
+      {
+        "kennung": "169c724dceb0a7c35290bff06113fa4b",
+        "band": "Musterbuch",
+        "seite": "Teil 001",
+        "zeilen": [1, 2, 3],
+        "art": "Brandkataster",
+        "datum": "1805",
+        "haus": null,
+        "pruefen": [],
+        "ungeklaert": [],
+        "personen": [
+          {
+            "kennung": "b944c2ba01242c57b80995fa59526a2b",
+            "rolle": "Besitzer",
+            "rolle_art": "besitzer",
+            "vorname": "Johann",
+            "name": "Muster",
+            "geschrieben": "Johann Muster",
+            "beruf": "Bauer",
+            "stand": null,
+            "herkunftsort": null,
+            "wohnt": "unbekannt",
+            "vater": null,
+            "mutter": null,
+            "erschlossen": [],
+            "namenshilfe": false,
+            "rolle_name": "Besitzer",
+            "folge": null,
+            "werte": [],
+            "pruefen": []
+          },
+          {
+            "kennung": "0e195ad668224f76dd785e29799a26bb",
+            "rolle": "Besitzer",
+            "rolle_art": "besitzer",
+            "vorname": "Anna",
+            "name": "Muster",
+            "geschrieben": "Anna Muster",
+            "beruf": null,
+            "stand": "Witwe",
+            "herkunftsort": null,
+            "wohnt": "unbekannt",
+            "vater": null,
+            "mutter": null,
+            "erschlossen": [],
+            "namenshilfe": false,
+            "rolle_name": "Besitzer",
+            "folge": "gemeinsam",
+            "werte": [],
+            "pruefen": []
+          },
+          {
+            "kennung": "9a44d3a7d0f80866e187fa3dc49d433c",
+            "rolle": "Besitzer",
+            "rolle_art": "besitzer",
+            "vorname": "Adam",
+            "name": "Probe",
+            "geschrieben": "Adam Probe",
+            "beruf": null,
+            "stand": null,
+            "herkunftsort": null,
+            "wohnt": "unbekannt",
+            "vater": null,
+            "mutter": null,
+            "erschlossen": [],
+            "namenshilfe": false,
+            "rolle_name": "Besitzer",
+            "folge": "danach",
+            "werte": [{"feld": "f-datum", "wert": "11. Juny 1810", "geschrieben": "11. Juny 1810", "datum": null}],
+            "pruefen": []
+          }
+        ],
+        "werte": [],
+        "listen": [
+          {
+            "liste": "l-gebaeude",
+            "kennung": "0c4eecb3980fe6c75758e7b730f9de7e",
+            "werte": [
+              {"feld": "f-gebaeude", "wert": "Wohnhaus", "geschrieben": "Wohnhaus"},
+              {
+                "feld": "f-anschlag",
+                "wert": "1.400 fl. 30 kr.",
+                "geschrieben": "1.400 fl. 30 kr.",
+                "betrag": [{"zahl": "1400", "einheit": "fl."}, {"zahl": "30", "einheit": "kr."}]
+              }
+            ],
+            "pruefen": []
+          },
+          {
+            "liste": "l-gebaeude",
+            "kennung": "992ef097f675bf2215b04c08a0157295",
+            "werte": [
+              {"feld": "f-gebaeude", "wert": "Wohnhaus", "geschrieben": "Wohnhaus"},
+              {
+                "feld": "f-anschlag",
+                "wert": "1500",
+                "geschrieben": "1500",
+                "betrag": [{"zahl": "1500", "einheit": ""}]
+              },
+              {
+                "feld": "f-gebaeude-datum",
+                "wert": "1812-03-01",
+                "geschrieben": "1812-03-01",
+                "datum": "1812-03-01"
+              }
+            ],
+            "pruefen": []
+          },
+          {
+            "liste": "l-gebaeude",
+            "kennung": "700f2bd65d423adcccd6d5e80927eb88",
+            "werte": [
+              {"feld": "f-gebaeude", "wert": "Scheune", "geschrieben": "Scheune"},
+              {
+                "feld": "f-anschlag",
+                "wert": "50 fl.",
+                "geschrieben": "50 fl.",
+                "betrag": [{"zahl": "50", "einheit": "fl."}]
+              }
+            ],
+            "pruefen": []
+          }
+        ]
+      },
+      {
+        "kennung": "748dd21e92f3833b2dc43a470bad2593",
+        "band": "Musterbuch",
+        "seite": "Teil 001",
+        "zeilen": [5],
+        "art": "Brandkataster",
+        "datum": "1800",
+        "haus": null,
+        "pruefen": [],
+        "ungeklaert": [],
+        "personen": [
+          {
+            "kennung": "7cea2b46b4a06b2ae0e49f2095e2cd76",
+            "rolle": "Eintritt",
+            "rolle_art": "sonst",
+            "vorname": null,
+            "name": "Beispiel",
+            "geschrieben": "Beispiel",
+            "beruf": null,
+            "stand": null,
+            "herkunftsort": null,
+            "wohnt": "unbekannt",
+            "vater": null,
+            "mutter": null,
+            "erschlossen": [],
+            "namenshilfe": false,
+            "rolle_name": "Eintritt",
+            "folge": null,
+            "werte": [],
+            "pruefen": []
+          },
+          {
+            "kennung": "94951b92b6f2d4f83c82efa7414fa113",
+            "rolle": "Vater",
+            "rolle_art": "sonst",
+            "vorname": "Georg",
+            "name": "Beispiel",
+            "geschrieben": "Georg Beispiel",
+            "beruf": "Weber",
+            "stand": null,
+            "herkunftsort": null,
+            "wohnt": "unbekannt",
+            "vater": null,
+            "mutter": null,
+            "erschlossen": [],
+            "namenshilfe": false,
+            "rolle_name": "Vater",
+            "folge": null,
+            "werte": [],
+            "pruefen": []
+          }
+        ],
+        "werte": [],
+        "listen": []
+      },
+      {
+        "kennung": "bbfec02082065e9a69c5d8fd54d05852",
+        "band": "Musterbuch",
+        "seite": "Teil 001",
+        "zeilen": [6],
+        "art": "Brandkataster",
+        "datum": null,
+        "haus": null,
+        "pruefen": [],
+        "ungeklaert": [],
+        "personen": [],
+        "werte": [],
+        "listen": [
+          {
+            "liste": "l-gebaeude",
+            "kennung": "6b5e98845d837124c4672488f2ec663e",
+            "werte": [
+              {"feld": "f-gebaeude", "wert": "Mühle", "geschrieben": "Mühle"},
+              {
+                "feld": "f-anschlag",
+                "wert": "300 Rthl.",
+                "geschrieben": "300 Rthl.",
+                "betrag": [{"zahl": "300", "einheit": "Rthl."}]
+              }
+            ],
+            "pruefen": []
+          }
+        ]
+      },
+      {
+        "kennung": "287a277d841ca5a122cbfdcd22ab2cb0",
+        "band": "Musterbuch",
+        "seite": "Teil 001",
+        "zeilen": [7],
+        "art": "Brandkataster",
+        "datum": null,
+        "haus": null,
+        "pruefen": [],
+        "ungeklaert": [],
+        "personen": [],
+        "werte": [],
+        "listen": []
+      },
+      {
+        "kennung": "75695f1421e7b6e7dc57d0319a82ef4a",
+        "band": "Musterbuch",
+        "seite": "Teil 001",
+        "zeilen": [8],
+        "art": "Brandkataster",
+        "datum": null,
+        "haus": null,
+        "pruefen": [],
+        "ungeklaert": [],
+        "personen": [
+          {
+            "kennung": "ed5354c3b53984bf7c373d2b8061655a",
+            "rolle": "Besitzer",
+            "rolle_art": "besitzer",
+            "vorname": "Eva",
+            "name": "Ohnetext",
+            "geschrieben": "Eva Ohnetext",
+            "beruf": null,
+            "stand": null,
+            "herkunftsort": null,
+            "wohnt": "unbekannt",
+            "vater": null,
+            "mutter": null,
+            "erschlossen": [],
+            "namenshilfe": false,
+            "rolle_name": "Besitzer",
+            "folge": null,
+            "werte": [],
+            "pruefen": []
+          }
+        ],
+        "werte": [],
+        "listen": []
+      }
+    ],
+    "ehepaare": [],
+    "menschen": [],
+    "verschieden": [],
+    "arten": [
+      {
+        "art": "Brandkataster",
+        "name": "Brandkataster",
+        "felder": [
+          {
+            "feld": "f-datum",
+            "name": "Abweichendes Datum",
+            "wo": "person",
+            "form": "datum",
+            "bedeutet": "datum"
+          },
+          {
+            "feld": "f-gebaeude",
+            "name": "Gebäude",
+            "wo": "l-gebaeude",
+            "form": "text",
+            "bedeutet": "gebaeude"
+          },
+          {"feld": "f-anschlag", "name": "Anschlag", "wo": "l-gebaeude", "form": "betrag", "bedeutet": "wert"},
+          {
+            "feld": "f-gebaeude-datum",
+            "name": "Abweichendes Datum",
+            "wo": "l-gebaeude",
+            "form": "datum",
+            "bedeutet": "datum"
+          }
+        ],
+        "listen": [{"liste": "l-gebaeude", "name": "Gebäude"}]
+      }
+    ]
+  }
+}

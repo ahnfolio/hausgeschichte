@@ -47,6 +47,18 @@ Von Hand geht es auch: Hausgeschichte schließen und die neue Datei genauso öff
 
 Ein erfundenes Dorf mit Quellen und Hausnummernplan liegt im Ordner [`beispiel`](https://github.com/ahnfolio/hausgeschichte/tree/main/beispiel). Dort steht auch, wie man es einliest.
 
+## Neu in 0.8
+
+- **Mehrere Personen auf einmal vergleichen:** Unter **Prüfen › Personen** stehen alle Personen eines Falls nebeneinander, Zeile für Zeile mit „passt“ oder „passt nicht“. Hake an, wer zusammengehört, auch mehr als zwei, und führe sie mit einem Klick zusammen. Wer kein Häkchen hat, bleibt offen.
+- **Entschiedenes wiederfinden:** „Erledigt“ und „Gleicher Name, verschiedene Personen“ sind eigene Listen. Sind es doch dieselben, lässt sich das dort ändern.
+- **Eigene Eintragsarten aus Lesepult:** Einträge, deren Art du in Lesepult selbst angelegt hast, werden jetzt mit eingelesen. Nennt eine Art Besitzer oder Gebäude, zählt sie in der Besitzerfolge und bei den Werten voll mit.
+- **Quellen ganz ins Lesepult umziehen:** **Ins Lesepult umziehen …** (unter „Quellen“) gibt eine Quelle mit allen Angaben als Lesepult-Datei aus. Was du dort änderst, kommt nach einer Vorschau zurück. Dafür brauchst du Lesepult 0.7.0 oder neuer.
+- **KI-Hilfe bei Personen:** Ein verbundenes KI-Programm kann Personen genauso nebeneinander vergleichen. Darf es eintragen, kann es auch vorschlagen, dass zwei verschiedene Personen sind oder Vater und Sohn. Entscheiden tust du unter **Prüfen › Von KI**.
+
+**Vor dem ersten Umzug:** Lege eine Kopie deiner Projektdatei an. Der Umzug ist neu und bisher nur mit erfundenen Daten erprobt.
+
+**Projektdateien werden beim ersten Öffnen umgestellt.** Eine Kopie der alten Datei bleibt daneben liegen. Hausgeschichte 0.7 und älter kann die umgestellte Datei nicht mehr öffnen; Lesepult 0.7.0 liest sie weiter.
+
 ## Neu in 0.7
 
 - **Einträge aus Lesepult einlesen:** Was du in [Lesepult](https://github.com/ahnfolio/lesepult) abgeschrieben und aufbereitet hast, kommt mit **Datei › Aus Lesepult einlesen …** in dein Projekt. Beim ersten Mal zeigt eine Vorschau, was wohin kommt; Späteres wird von selbst übernommen. Wo hier und dort Verschiedenes steht, fragt das Programm.
@@ -60,7 +72,7 @@ Ein erfundenes Dorf mit Quellen und Hausnummernplan liegt im Ordner [`beispiel`]
 1. **Lege eine Kopie deiner Projektdatei an.** Die Übergabe ist neu und bisher nur mit erfundenen Daten erprobt.
 2. **Bring Lesepult auf 0.7.0 oder neuer.** Ältere Fassungen können deine Projektdatei nicht mehr lesen, sobald etwas aus Lesepult darin steht.
 
-**Noch nicht dabei:** Eigene Eintragsarten aus Lesepult. Benutzt auch nur ein Eintrag eine eigene Art, lässt sich die ganze Übergabedatei erst mit einer kommenden Version einlesen. Nimm dafür bis dahin ein eigenes Lesepult-Projekt.
+Eigene Eintragsarten aus Lesepult liest Hausgeschichte erst ab 0.8 ein.
 
 **Projektdateien werden beim ersten Öffnen umgestellt.** Eine Kopie der alten Datei bleibt daneben liegen. Hausgeschichte 0.6 und älter kann die umgestellte Datei nicht mehr öffnen.
 

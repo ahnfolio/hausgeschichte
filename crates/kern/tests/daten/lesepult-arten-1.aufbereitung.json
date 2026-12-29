@@ -1,0 +1,73 @@
+{
+  "format": "lesepult-aufbereitung/1",
+  "nummer": 2,
+  "erzeugt": "2027--0-1-T0T:14::0",
+  "pruefsumme": "936435c1bc7466defde63ea6b53f36a45b8bc9d377defa9fa756caf6561b9d6c",
+  "inhalt": {
+    "herkunft": "b98fbdb670cb4784979ff062be10030c",
+    "ziel": null,
+    "titel": "Musterdorf",
+    "umfang": null,
+    "nicht_gelesen": [{"band": "V", "seite": null}],
+    "zaehlungen": [{"name": "Zählung 1796", "von": null, "bis": 1817}, {"name": "Zählung 1817", "von": 1817, "bis": null}],
+    "baende": [{"band": "V", "von": 1808, "bis": 1808}],
+    "eintraege": [
+      {
+        "kennung": "f08f0d9495cb4bf39b92aa6e4b1f0c85",
+        "band": "V",
+        "seite": "SAM_9001",
+        "zeilen": [1],
+        "art": "Taufe",
+        "datum": "1808-03-01",
+        "haus": {
+          "nummer": "12",
+          "vermutet": false,
+          "grund": null,
+          "zaehlung": "Zählung 1796",
+          "zaehlung_vermutet": false
+        },
+        "pruefen": [],
+        "ungeklaert": [],
+        "personen": [
+          {
+            "kennung": "a5574273deed4212aecd9fa5010ed9f1",
+            "rolle": "Täufling",
+            "rolle_art": "hauptperson",
+            "vorname": "Eva",
+            "name": "Muster",
+            "geschrieben": "Eva Muster",
+            "beruf": null,
+            "stand": null,
+            "herkunftsort": null,
+            "wohnt": "ja",
+            "vater": "02fa65f27151418d903d2861c200f46d",
+            "mutter": null,
+            "erschlossen": [],
+            "namenshilfe": false,
+            "pruefen": []
+          },
+          {
+            "kennung": "02fa65f27151418d903d2861c200f46d",
+            "rolle": "Vater",
+            "rolle_art": "vater",
+            "vorname": "Johann",
+            "name": "Muster",
+            "geschrieben": "Johann Muster",
+            "beruf": "Bauer",
+            "stand": null,
+            "herkunftsort": null,
+            "wohnt": "ja",
+            "vater": null,
+            "mutter": null,
+            "erschlossen": [],
+            "namenshilfe": false,
+            "pruefen": []
+          }
+        ]
+      }
+    ],
+    "ehepaare": [],
+    "menschen": [],
+    "verschieden": []
+  }
+}

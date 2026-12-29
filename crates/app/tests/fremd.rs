@@ -118,16 +118,24 @@ fn gewaehltes_personenpaar_bleibt_gewaehlt() {
     ));
     let paar = |app: &App, i: usize| {
         let v = tab(app).personen_sichtbar();
-        (v[i].a.id, v[i].b.id)
+        {
+            let ids: Vec<i64> = v[i].personen.iter().map(|x| x.id).collect();
+            ids
+        }
     };
     assert!(tab(&app).personen_sichtbar().len() > 2);
     let _ = app.update(Message::PersonenGehe(2));
     let (erstes, gewaehlt) = (paar(&app, 0), paar(&app, 2));
-    zweites(&app)
-        .als_verschieden(&[erstes.0, erstes.1])
-        .unwrap();
+    zweites(&app).als_verschieden(&erstes).unwrap();
+    // auch die Häkchen bleiben
+    let _ = app.update(Message::PersonenHaken {
+        person: gewaehlt[0],
+        an: false,
+    });
+    let haken = tab(&app).personen_angehakt();
     let _ = app.update(Message::FremdPruefen);
     assert_eq!(paar(&app, tab(&app).personen_pos), gewaehlt);
+    assert_eq!(tab(&app).personen_angehakt(), haken);
 }
 
 #[test]

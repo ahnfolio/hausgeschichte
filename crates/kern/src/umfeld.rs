@@ -26,6 +26,23 @@ fn voll(n: &Name) -> String {
     format!("{} {}", n.0, n.1).trim().to_string()
 }
 
+/// Derselbe Name nach Schreibung? `None`, wenn Vor- oder Familienname fehlt.
+fn vergleichbar_gleich(x: &Name, y: &Name) -> Option<bool> {
+    Some(Vergleichsname::neu(&x.0, &x.1)?.aehnlich(&Vergleichsname::neu(&y.0, &y.1)?))
+}
+
+fn gleich(x: &Name, y: &Name) -> bool {
+    vergleichbar_gleich(x, y) == Some(true)
+}
+
+/// Hat eine Liste etwas mit der anderen gemeinsam? `None`, wenn sich nichts vergleichen lässt.
+fn eines<T>(a: &[T], b: &[T], gleich: impl Fn(&T, &T) -> Option<bool>) -> Option<bool> {
+    a.iter()
+        .flat_map(|x| b.iter().map(move |y| (x, y)))
+        .filter_map(|(x, y)| gleich(x, y))
+        .reduce(|x, y| x || y)
+}
+
 impl Umfeld {
     pub fn ehepartner(&self) -> Vec<String> {
         self.ehepartner.iter().map(voll).collect()
@@ -51,13 +68,6 @@ impl Umfeld {
     /// Gleiche Angehörige, für Menschen: „beide mit Eva Beispiel verheiratet“. Ein Hinweis,
     /// keine Entscheidung.
     pub fn familie_gemeinsam(&self, b: &Umfeld) -> Vec<String> {
-        let gleich = |x: &Name, y: &Name| match (
-            Vergleichsname::neu(&x.0, &x.1),
-            Vergleichsname::neu(&y.0, &y.1),
-        ) {
-            (Some(x), Some(y)) => x.aehnlich(&y),
-            _ => false,
-        };
         let treffer = |x: &[Name], y: &[Name]| -> Option<String> {
             x.iter().find(|n| y.iter().any(|m| gleich(n, m))).map(voll)
         };
@@ -93,6 +103,28 @@ impl Umfeld {
             .iter()
             .find(gleich)
             .map(|n| trf!("beide {n}", "both {n}"))
+    }
+
+    /// Passt der Beruf? `None`, wenn bei einem keiner bekannt ist.
+    pub(crate) fn beruf_passt(&self, b: &Umfeld) -> Option<bool> {
+        eines(&self.berufe, &b.berufe, |x, y| {
+            Some(vereinfachen(x) == vereinfachen(y))
+        })
+    }
+
+    /// Passt der Ehepartner?
+    pub(crate) fn ehe_passt(&self, b: &Umfeld) -> Option<bool> {
+        eines(&self.ehepartner, &b.ehepartner, vergleichbar_gleich)
+    }
+
+    /// Passt die Familie? Andere Eltern widersprechen auch bei einem gleichnamigen Kind;
+    /// verschiedene Kinder sagen nichts.
+    pub(crate) fn familie_passt(&self, b: &Umfeld) -> Option<bool> {
+        let eltern = [(&self.vater, &b.vater), (&self.mutter, &b.mutter)]
+            .into_iter()
+            .filter_map(|(x, y)| vergleichbar_gleich(x.as_ref()?, y.as_ref()?));
+        let kind = eines(&self.kinder, &b.kinder, vergleichbar_gleich).filter(|p| *p);
+        eltern.chain(kind).reduce(|x, y| x && y)
     }
 
     /// Familie und Beruf zusammen.

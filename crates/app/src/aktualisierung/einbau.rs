@@ -117,7 +117,18 @@ fn neben(ziel: &Path, was: &str) -> PathBuf {
 
 /// Solange es sie gibt, aktualisiert kein zweites Hausgeschichte im selben Ordner.
 #[derive(Debug, Clone)]
-pub struct Sperre(#[expect(dead_code, reason = "hält die Datei gesperrt")] Arc<File>);
+pub struct Sperre(#[expect(dead_code, reason = "hält die Datei gesperrt")] Arc<Gesperrt>);
+
+#[derive(Debug)]
+struct Gesperrt(File);
+
+impl Drop for Gesperrt {
+    /// Ausdrücklich: Ein Programm, das gerade gestartet wird, hat die Datei für einen Augenblick
+    /// mit offen. Schließen allein gäbe sie dann noch nicht frei.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 
 impl PartialEq for Sperre {
     fn eq(&self, _: &Self) -> bool {
@@ -134,7 +145,7 @@ impl Sperre {
         std::fs::create_dir_all(ablage)?;
         let f = File::create(ablage.join(SPERRE))?;
         match f.try_lock() {
-            Ok(()) => Ok(Some(Self(Arc::new(f)))),
+            Ok(()) => Ok(Some(Self(Arc::new(Gesperrt(f))))),
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
             Err(std::fs::TryLockError::Error(e)) => Err(e),
         }
@@ -294,10 +305,19 @@ fn aus_abbild(dmg: &Path, neu: &Path, ablage: &Path) -> Result<PathBuf, String> 
 
 fn befehl(c: &mut Command) -> Result<String, String> {
     let name = c.get_program().to_string_lossy().into_owned();
-    let aus = c
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("{name}: {e}"))?;
+    c.stdin(Stdio::null());
+    // Startet nebenher ein anderes Programm, hält es eine eben geschriebene Datei für einen
+    // Augenblick noch zum Schreiben offen; Linux startet sie so lange nicht.
+    let mut versuche = 0;
+    let aus = loop {
+        match c.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && versuche < 20 => {
+                versuche += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            aus => break aus.map_err(|e| format!("{name}: {e}"))?,
+        }
+    };
     if aus.status.success() {
         return Ok(String::from_utf8_lossy(&aus.stdout).into_owned());
     }
@@ -568,6 +588,24 @@ mod tests {
         // Verfälscht: gilt nicht.
         std::fs::write(&p, "abd").unwrap();
         assert!(laden().is_err());
+    }
+
+    /// Die neue Datei ist noch kurz zum Schreiben offen, etwa in einem eben gestarteten Programm.
+    #[cfg(unix)]
+    #[test]
+    fn noch_offene_datei_wird_abgewartet() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("neu");
+        std::fs::write(&p, "#!/bin/sh\necho 'Hausgeschichte 0.9.1'\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let offen = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
+        let warten = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(offen);
+        });
+        nennt(&p, "0.9.1").unwrap();
+        warten.join().unwrap();
     }
 
     /// Von der geladenen Datei bis zum Neustart, mit einem Skript als neuer Fassung.
