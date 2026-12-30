@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{OptionalExtension, params};
 
 use crate::abfragen::QUELLEN_REIHENFOLGE;
+use crate::folge::{BESITZER, BUERGER};
 use crate::personen::Vergleichsname;
 use crate::umfeld::{Umfeld, umfelder};
 use crate::zaehlungen::{ZuordnungsStatus, schluessel};
@@ -154,9 +155,6 @@ pub(crate) const GENERATION: i32 = 25;
 /// Momentaufnahmen mit Lücken (B VII 1–3 enden 1817, B VII 4 endet 1871, die Bürgerbücher
 /// beginnen 1875); wer in der Lücke umzieht, erscheint mit bis zu etwa zehn Jahren Abstand.
 const ANSCHLUSS: i32 = 10;
-
-const BUERGER: &str = "Bürger";
-const BESITZER: &str = "Besitzer";
 
 impl HausKennung {
     /// „Nr. 180 (Zählung 1817)“.
@@ -366,7 +364,7 @@ struct Roh {
     haeuser: Vec<HausKennung>,
     /// Rolle mit dem Haus der Nennung.
     rollen: Vec<(String, HausKennung)>,
-    /// Nummer, Kurzname, aus dem Lesepult.
+    /// Nummer, Kurzname, Kirchenbuch (aus dem Lesepult und keine Häuserliste).
     quellen: Vec<(i64, String, bool)>,
     zeitraum: Option<Zeitraum>,
     umfeld: Umfeld,
@@ -501,7 +499,7 @@ fn einschaetzen(
         .quellen
         .iter()
         // im selben Kirchenbuch kann eine Person Jahre später in einem anderen Haus stehen
-        .find(|q| !q.2 && b.quellen.iter().any(|r| r.0 == q.0));
+        .find(|q| !q.2 && b.quellen.iter().any(|r| !r.2 && r.0 == q.0));
     if let (Some(x), Some(y)) = (a.zeitraum, b.zeitraum) {
         // > 0: Lücke zwischen den Zeiträumen; ≤ 0: sie überlappen
         let abstand = x.von.max(y.von) - x.bis.min(y.bis);
@@ -632,7 +630,7 @@ impl Projekt {
             "SELECT p.id, p.vorname, p.nachname, p.vater_id, h.id, h.zaehlung_id, z.name, \
              h.hausnummer, e.typ, e.jahr, coalesce(s.abschrift_von, s.id), \
              coalesce(s.signatur, s.titel), s.von, s.bis, l.kennung IS NOT NULL, \
-             coalesce(l.haus_vermutet, 0) \
+             coalesce(l.haus_vermutet, 0), coalesce(l.zaehlt = 0, 0) \
              FROM events e JOIN persons p ON p.id = e.person_id \
              JOIN houses h ON h.id = e.haus_id JOIN zaehlungen z ON z.id = h.zaehlung_id \
              JOIN event_citations ec ON ec.event_id = e.id JOIN citations c ON c.id = ec.citation_id \
@@ -680,7 +678,7 @@ impl Projekt {
             if !p.rollen.iter().any(|r| r.0 == rolle && r.1 == haus) {
                 p.rollen.push((rolle, haus));
             }
-            let quelle: (i64, String, bool) = (z.get(10)?, z.get(11)?, z.get(14)?);
+            let quelle: (i64, String, bool) = (z.get(10)?, z.get(11)?, z.get(16)?);
             if !p.quellen.contains(&quelle) {
                 p.quellen.push(quelle);
             }

@@ -22,7 +22,7 @@ use super::projektdatei::{
 use super::projekte::Lage;
 use super::zeilen;
 use crate::datum::{iso_aus, jahr_aus};
-use crate::folge::{AUSTRITT, EINTRITT};
+use crate::folge::BESITZROLLEN;
 use crate::schreiben::Schreiber;
 use crate::{Fehler, Folge, Projekt, Result, anzeige};
 
@@ -200,9 +200,9 @@ impl Lesen<'_> {
             ("beruf", fest("beruf", &n.beruf)),
         ];
         if self.alles {
-            // Ein- und Austritt sind mitgegeben und bedeuten deshalb auch dort dasselbe
+            // Diese Rollen sind mitgegeben und bedeuten deshalb auch dort dasselbe
             let von_hier = alt.get("rolle").is_some_and(|a| *a == n.rolle)
-                || [EINTRITT, AUSTRITT].contains(&n.rolle.as_str());
+                || BESITZROLLEN.contains(&n.rolle.as_str());
             let r = if von_hier {
                 n.rolle.clone()
             } else {

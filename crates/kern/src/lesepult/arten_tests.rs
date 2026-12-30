@@ -437,6 +437,179 @@ fn eigene_daten_gehen_vor_und_fremde_besitzer_heissen_genannt() {
     assert!(weiter(&mut p, &u).geaendert == 0);
 }
 
+/// Macht aus den Personen des Brandkataster-Eintrags Bürger.
+fn als_buerger(e: &mut Value, bedeutung: &str) {
+    for n in e["personen"].as_array_mut().unwrap() {
+        n["rolle_art"] = json!(bedeutung);
+        n["rolle_name"] = json!("Bürger");
+    }
+}
+
+#[test]
+fn buerger_bleiben_buerger_und_zaehlen_ueberall_mit() {
+    let (_d, mut p) = projekt();
+    let u = anders(1, |i| als_buerger(&mut i["eintraege"][1], "besitzer"));
+    erstes(&mut p, &u);
+    let f = fund(&p, "Brandkataster");
+    assert!(f.nennungen.iter().all(|n| n.rolle == "Bürger"));
+    assert_eq!(folge(&p).len(), 3);
+    // „wohnt“ ist dort offen; im Haus stehen sie trotzdem
+    let ohne_haus: i64 = p
+        .conn
+        .query_row(
+            "SELECT count(*) FROM events WHERE typ = 'Bürger' AND haus_id IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(ohne_haus, 0);
+    // jede Person der Besitzerfolge steht auch unter den Personen, mit ihrem Beruf
+    let e = export(&p);
+    let personen = e["personen"].as_array().unwrap();
+    for b in folge(&p) {
+        let id = json!(format!("p{}", b.person_ids[0]));
+        let x = personen.iter().find(|x| x["id"] == id);
+        let x = x.unwrap_or_else(|| panic!("{} fehlt im Export", b.name));
+        assert_eq!(x["berufe"], json!(b.berufe));
+    }
+    assert_eq!(weiter(&mut p, &u).geaendert, 0);
+}
+
+/// Eine ältere Fassung hat aus den Bürgern Besitzer gemacht.
+#[test]
+fn aus_besitzern_werden_beim_naechsten_mal_wieder_buerger() {
+    let (_d, mut p) = projekt();
+    erstes(&mut p, &aus(KATASTER));
+    let b = weiter(
+        &mut p,
+        &anders(2, |i| als_buerger(&mut i["eintraege"][1], "besitzer")),
+    );
+    assert_eq!((b.geaendert, b.fragen), (1, 0));
+    let f = fund(&p, "Brandkataster");
+    assert!(f.nennungen.iter().all(|n| n.rolle == "Bürger"));
+}
+
+#[test]
+fn buerger_ohne_die_bedeutung_besitz_heissen_genannt() {
+    let (_d, mut p) = projekt();
+    erstes(
+        &mut p,
+        &anders(1, |i| als_buerger(&mut i["eintraege"][1], "sonst")),
+    );
+    // die Gebäude zählen, die Personen nicht
+    let f = fund(&p, "Brandkataster");
+    assert!(f.zaehlt() && f.nennungen.iter().all(|n| n.rolle == "Genannt"));
+    let dort = f.nennungen[0].lesepult.as_ref().unwrap();
+    assert_eq!(dort.rolle.as_deref(), Some("Bürger"));
+    assert!(folge(&p).is_empty());
+}
+
+#[test]
+fn rollen_mit_der_bedeutung_besitz_behalten_ihren_namen() {
+    let (_d, mut p) = projekt();
+    let rollen = ["Eintritt", "Urkunde", "Attest"];
+    let mit = |bedeutung: &str| {
+        anders(1, |i| {
+            let n = i["eintraege"][1]["personen"].as_array_mut().unwrap();
+            for (n, r) in n.iter_mut().zip(rollen) {
+                n["rolle_art"] = json!(bedeutung);
+                n["rolle_name"] = json!(r);
+            }
+        })
+    };
+    let hier = |p: &Projekt| -> Vec<String> {
+        let f = fund(p, "Brandkataster");
+        f.nennungen.into_iter().map(|n| n.rolle).collect()
+    };
+    erstes(&mut p, &mit("besitzer"));
+    assert_eq!(hier(&p), rollen);
+    let f = folge(&p);
+    assert_eq!(f.len(), 3);
+    assert!(f.iter().any(|b| b.ab == Some(1805)));
+    let e = export(&p);
+    let ids: Vec<&Value> = e["personen"].as_array().unwrap().iter().collect();
+    for b in &f {
+        let id = json!(format!("p{}", b.person_ids[0]));
+        assert!(ids.iter().any(|x| x["id"] == id), "{} fehlt", b.name);
+    }
+    weiter(&mut p, &mit("sonst"));
+    assert_eq!(hier(&p), ["Genannt"; 3]);
+    assert!(folge(&p).is_empty());
+}
+
+/// Der Brandkataster-Eintrag noch einmal, in Haus 13 und mit eigenen Kennungen.
+fn zweiter(i: &Value) -> Value {
+    let mut e = i["eintraege"][1].clone();
+    e["kennung"] = json!("zweiter-eintrag");
+    e["haus"]["nummer"] = json!("13");
+    for liste in ["personen", "listen"] {
+        for (k, x) in e[liste].as_array_mut().unwrap().iter_mut().enumerate() {
+            x["kennung"] = json!(format!("zweiter-{liste}-{k}"));
+        }
+    }
+    e
+}
+
+#[test]
+fn eintrag_ohne_namen_belegt_das_haus_einer_haeuserliste() {
+    let (_d, mut p) = projekt();
+    let leer = |art: Option<&str>, vermutet: bool| {
+        anders(1, |i| {
+            let mut e = zweiter(i);
+            e["personen"] = json!([]);
+            e["listen"] = json!([]);
+            e["haus"]["vermutet"] = json!(vermutet);
+            if let Some(a) = art {
+                e["art"] = json!(a);
+            }
+            i["eintraege"].as_array_mut().unwrap().push(e);
+        })
+    };
+    let da = |p: &Projekt| {
+        let e = export(p);
+        let mut h = e["haeuser"].as_array().unwrap().iter();
+        h.any(|h| h["nr"] == "13")
+    };
+    let u = leer(None, false);
+    erstes(&mut p, &u);
+    assert!(da(&p));
+    // schon mit einer älteren Fassung eingelesen
+    p.conn
+        .execute(
+            "UPDATE lesepult_eintraege SET zaehlt = 0 WHERE kennung = 'zweiter-eintrag'",
+            [],
+        )
+        .unwrap();
+    assert!(!da(&p));
+    weiter(&mut p, &u);
+    assert!(da(&p));
+    // ein nur vermutetes Haus und eine Taufe belegen weiter nichts
+    weiter(&mut p, &leer(None, true));
+    assert!(!da(&p));
+    weiter(&mut p, &leer(Some("Taufe"), false));
+    assert!(!da(&p));
+}
+
+#[test]
+fn zwei_haeuser_derselben_haeuserliste_sind_kein_umzug() {
+    let (_d, mut p) = projekt();
+    let u = anders(1, |i| {
+        als_buerger(&mut i["eintraege"][1], "besitzer");
+        let e = zweiter(i);
+        i["eintraege"].as_array_mut().unwrap().push(e);
+    });
+    erstes(&mut p, &u);
+    let k = p.personen_ueber_haeuser().unwrap();
+    assert!(!k.is_empty());
+    for h in k.iter().flat_map(|k| &k.hinweise) {
+        let arten: Vec<_> = h.einschaetzungen.iter().map(|e| e.art()).collect();
+        assert!(
+            arten.contains(&"derselben Quelle") && !arten.contains(&"Umzug?"),
+            "{arten:?}"
+        );
+    }
+}
+
 #[test]
 fn entfernen_laesst_nichts_zurueck() {
     let mut b = beispiel();
@@ -486,7 +659,10 @@ fn eigene_liste_ohne_gebaeude_steht_an_der_fundstelle() {
     assert_eq!((l.art.as_str(), l.zaehlt), ("Bürgerbuch", false));
     assert_eq!(l.angaben[0].name, "Grundstücke");
     assert_eq!(l.angaben[0].wert, "Acker: am Main, Größe: 2 Morgen");
-    assert_eq!(f.nennungen[0].rolle, "Bürger");
+    // dort hat die Rolle nicht die Bedeutung Besitz
+    assert_eq!(f.nennungen[0].rolle, "Genannt");
+    let dort = f.nennungen[0].lesepult.as_ref().unwrap();
+    assert_eq!(dort.rolle.as_deref(), Some("Bürger"));
     assert!(h.besitzerfolge().is_empty());
 }
 

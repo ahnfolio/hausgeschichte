@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::abfragen::QUELLEN_REIHENFOLGE;
 use crate::datum::jahr_aus;
-use crate::folge::{Besitzer, stufen};
+use crate::folge::{Besitzer, ereignisse_daneben, stufen};
 use crate::pruefarten::TRENNER;
 use crate::{Projekt, Result};
 
@@ -456,7 +456,7 @@ impl Projekt {
 
     /// Alle Personen mit mindestens einer Nennung an einer Fundstelle eines Hauses.
     fn export_personen(&self) -> Result<Vec<ExportPersonEintrag>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT p.id, p.vorname, p.nachname, p.beruf, CASE WHEN EXISTS (SELECT 1 \
              FROM lesepult_nennungen n JOIN events e ON e.id = n.event_id \
              WHERE e.person_id = p.id AND n.vater_gesetzt = 1) THEN NULL ELSE p.vater_id END \
@@ -464,9 +464,10 @@ impl Projekt {
              WHERE EXISTS (SELECT 1 FROM events e JOIN event_citations ec ON ec.event_id = e.id \
                            JOIN citations c ON c.id = ec.citation_id \
                            WHERE e.person_id = p.id AND c.haus_id IS NOT NULL \
-                           AND e.id NOT IN (SELECT id FROM lesepult_ereignisse_daneben)) \
+                           AND e.id NOT IN ({})) \
              ORDER BY p.nachname, p.vorname, p.id",
-        )?;
+            ereignisse_daneben()
+        ))?;
         let roh: Vec<PersonZeile> = stmt
             .query_map([], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
@@ -480,11 +481,12 @@ impl Projekt {
                 berufe.entry(*id).or_default().push(b.to_string());
             }
         }
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT person_id, trim(beruf) FROM events \
              WHERE beruf IS NOT NULL AND trim(beruf) != '' \
-             AND id NOT IN (SELECT id FROM lesepult_ereignisse_daneben) ORDER BY id",
-        )?;
+             AND id NOT IN ({}) ORDER BY id",
+            ereignisse_daneben()
+        ))?;
         let mut zeilen = stmt.query([])?;
         while let Some(z) = zeilen.next()? {
             let (id, beruf): (i64, String) = (z.get(0)?, z.get(1)?);
@@ -617,14 +619,15 @@ impl Projekt {
     }
 
     fn personen(&self, fundstelle: i64) -> Result<Vec<ExportPerson>> {
-        let mut stmt = self.conn.prepare_cached(
+        let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT p.vorname, p.nachname, e.name_original, e.zusatz, e.beruf, e.typ, \
              e.reihenfolge, e.datum_text, e.jahr, p.id FROM event_citations ec \
              JOIN events e ON e.id = ec.event_id JOIN persons p ON p.id = e.person_id \
              WHERE ec.citation_id = ?1 \
-             AND e.id NOT IN (SELECT id FROM lesepult_ereignisse_daneben) \
+             AND e.id NOT IN ({}) \
              ORDER BY e.reihenfolge, e.id",
-        )?;
+            ereignisse_daneben()
+        ))?;
         let liste = stmt
             .query_map([fundstelle], |r| {
                 let vorname: String = r.get(0)?;

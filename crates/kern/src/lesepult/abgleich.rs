@@ -13,7 +13,7 @@ use super::fragen::{self, FrageArt};
 use super::zeilen::{self, BekannteZeile, FELDER_ZEILE};
 use crate::durchgang::lesbar_ab_setzen;
 use crate::erfassen::aufraeumen;
-use crate::folge::{AUSTRITT, EINTRITT};
+use crate::folge::{BESITZER, BESITZROLLEN, besitzrollen_sql};
 use crate::hausnummer::normalisieren;
 use crate::kennung::{KennungPerson, personen_zu_kennung};
 use crate::pruefarten::TRENNER;
@@ -143,7 +143,6 @@ fn angabe(e: &Eintrag) -> String {
 }
 
 pub(super) fn rolle(art: &str, n: &Nennung) -> String {
-    const BESITZER: &str = "Besitzer";
     let dort = rolle_dort(n);
     match n.rolle_art.as_str() {
         "hauptperson" | "braeutigam" | "braut" => match art {
@@ -159,9 +158,11 @@ pub(super) fn rolle(art: &str, n: &Nennung) -> String {
         "ehepartner" => "Ehepartner",
         "pate" => "Pate",
         "zeuge" => "Zeuge",
+        // „Bürger“, „Eintritt“ … belegen das Haus ebenso und heißen hier genauso
+        "besitzer" if BESITZROLLEN.contains(&dort) => dort,
         "besitzer" => BESITZER,
         // Diese Namen bedeuten hier Besitz; im Lesepult hat die Rolle die Bedeutung nicht
-        _ if [BESITZER, EINTRITT, AUSTRITT].contains(&dort) => "Genannt",
+        _ if BESITZROLLEN.contains(&dort) => "Genannt",
         _ if dort.is_empty() => "Genannt",
         _ => dort,
     }
@@ -500,14 +501,17 @@ pub(super) fn nennung_feld_schreiben(
     Ok(())
 }
 
-/// Bei Fundstellen aus dem Lesepult steht nur im Haus, wer dort wohnt oder es besitzt; ein Pate
-/// nicht. Von Hand ergänzte Nennungen und Gebäude folgen der Fundstelle.
+/// Bei Fundstellen aus dem Lesepult steht nur im Haus, wer dort wohnt oder das Haus als
+/// Besitzer, Bürger … belegt; ein Pate nicht. Von Hand ergänzte Nennungen und Gebäude folgen der Fundstelle.
 pub(crate) fn haeuser_der_nennungen(s: &Schreiber, fundstelle: i64) -> Result<()> {
     s.tx.execute(
-        "UPDATE events SET haus_id = CASE WHEN EXISTS (SELECT 1 FROM lesepult_nennungen n \
-           WHERE n.event_id = events.id AND n.wohnt != 'ja' AND events.typ != 'Besitzer') THEN NULL \
+        &format!(
+            "UPDATE events SET haus_id = CASE WHEN EXISTS (SELECT 1 FROM lesepult_nennungen n \
+           WHERE n.event_id = events.id AND n.wohnt != 'ja' AND events.typ NOT IN {}) THEN NULL \
            ELSE (SELECT haus_id FROM citations WHERE id = ?1) END \
          WHERE id IN (SELECT event_id FROM event_citations WHERE citation_id = ?1)",
+            besitzrollen_sql()
+        ),
         [fundstelle],
     )?;
     s.tx.execute(

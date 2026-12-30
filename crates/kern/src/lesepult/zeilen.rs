@@ -149,12 +149,25 @@ pub(super) fn aus_eintrag(i: &Inhalt, e: &Eintrag) -> Vec<Zeile> {
     aus
 }
 
+/// Nennt die Eintragsart Besitzer oder Gebäude, ist sie also eine Häuserliste und kein Kirchenbuch?
+fn ist_haeuserliste(i: &Inhalt, art: &str) -> bool {
+    let gebaeude = felder_der_art(i, art)
+        .iter()
+        .any(|f| f.wo != "person" && f.bedeutet.as_deref() == Some("gebaeude"));
+    gebaeude
+        || i.eintraege
+            .iter()
+            .filter(|e| e.art == art)
+            .any(|e| e.personen.iter().any(|n| n.ist_besitzer()))
+}
+
 /// Zählt der Eintrag in Besitzerfolge, Wertgeschichte und Export mit? Ein nur vermutetes Haus
-/// belegt nichts.
+/// belegt nichts. Ein Eintrag ohne Namen („x“) belegt in einer Häuserliste, dass es das Haus gab.
 pub(super) fn zaehlt(i: &Inhalt, e: &Eintrag) -> bool {
     let vermutet = e.haus.as_ref().is_some_and(|h| h.vermutet);
     let besitzer = || e.personen.iter().any(|n| n.ist_besitzer());
-    !vermutet && (besitzer() || aus_eintrag(i, e).iter().any(|z| !z.ist_leer()))
+    let nur_haus = || e.haus.is_some() && e.personen.is_empty() && ist_haeuserliste(i, &e.art);
+    !vermutet && (besitzer() || aus_eintrag(i, e).iter().any(|z| !z.ist_leer()) || nur_haus())
 }
 
 fn eigene(i: &Inhalt, art: &str, wo: &str, werte: &[Wert]) -> Vec<EigeneAngabe> {

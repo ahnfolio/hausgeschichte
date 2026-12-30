@@ -85,14 +85,20 @@ pub fn holen(
         }
         std::thread::sleep(Duration::from_millis(250));
     };
-    if ende.success() {
-        return Ok(());
-    }
     let mut meldung = String::new();
     if let Some(mut e) = kind.stderr.take() {
         let _ = e.read_to_string(&mut meldung);
     }
-    Err(grund(&meldung))
+    geladen(ende.success(), ziel, &meldung)
+}
+
+/// Manches curl meldet Erfolg, obwohl es nichts geladen hat; dann fehlt die Datei.
+fn geladen(erfolg: bool, ziel: &Path, meldung: &str) -> Result<(), NetzFehler> {
+    if erfolg && ziel.is_file() {
+        Ok(())
+    } else {
+        Err(grund(meldung))
+    }
 }
 
 /// Holt einen kurzen Text (höchstens 2 MB und 15 Sekunden).
@@ -142,6 +148,19 @@ mod tests {
         std::fs::write(&p, "abc").unwrap();
         assert!(passt(&p, abc).unwrap());
         assert!(!passt(&p, &abc.replace('b', "c")).unwrap());
+    }
+
+    /// Das curl von macOS endet bei einem abgelehnten Protokoll mit 0, wenn es fortsetzen und
+    /// wiederholen soll.
+    #[test]
+    fn ohne_datei_ist_nichts_geladen() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("x");
+        let e = geladen(true, &p, "curl: (1) Protocol \"file\" disabled").unwrap_err();
+        assert!(e.to_string().contains("disabled"));
+        std::fs::write(&p, "abc").unwrap();
+        assert!(geladen(true, &p, "").is_ok());
+        assert!(geladen(false, &p, "curl: (28) Timeout").is_err());
     }
 
     #[test]

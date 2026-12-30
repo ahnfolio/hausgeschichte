@@ -7,8 +7,37 @@ use crate::zaehlungen::schluessel;
 use crate::{Folge, HausAnsicht};
 
 /// Rollen, die einen Übergang beschreiben; sie liefern ab/bis, aber keine Reihenfolge.
+pub(crate) const BESITZER: &str = "Besitzer";
+pub(crate) const BUERGER: &str = "Bürger";
 pub(crate) const EINTRITT: &str = "Eintritt";
 pub(crate) const AUSTRITT: &str = "Austritt";
+
+/// Rollen, die ein Haus belegen und in Besitzerfolge und Export stehen. Aus dem Lesepult heißen nur
+/// Nennungen so, die auch dort Besitz bedeuten (`lesepult::abgleich::rolle`).
+pub(crate) const BESITZROLLEN: [&str; 6] =
+    [BESITZER, BUERGER, EINTRITT, AUSTRITT, "Urkunde", "Attest"];
+
+/// [`BESITZROLLEN`] als Liste für SQL.
+pub(crate) fn besitzrollen_sql() -> String {
+    format!("('{}')", BESITZROLLEN.join("', '"))
+}
+
+/// Unterabfrage: Ereignisse aus dem Lesepult, die nicht in Besitzerfolge und Export gehören
+/// (Kirchenbücher, und wer in den übrigen Fundstellen keinen Besitz belegt). Statt der Ansicht
+/// `lesepult_ereignisse_daneben` in der Projektdatei: Die kennt nur einen Teil der Rollen.
+pub(crate) fn ereignisse_daneben() -> String {
+    format!(
+        "SELECT ec.event_id FROM event_citations ec \
+         JOIN lesepult_eintraege l ON l.citation_id = ec.citation_id \
+         JOIN events e ON e.id = ec.event_id WHERE l.zaehlt = 0 OR e.typ NOT IN {}",
+        besitzrollen_sql()
+    )
+}
+
+/// Belegt eine Nennung mit dieser Rolle das Haus in Besitzerfolge und Export?
+pub fn belegt_haus(rolle: &str) -> bool {
+    BESITZROLLEN.contains(&rolle)
+}
 
 fn ist_uebergang(rolle: &str) -> bool {
     rolle == EINTRITT || rolle == AUSTRITT
@@ -186,11 +215,13 @@ impl HausAnsicht {
                 (None, None) => None,
                 (v, b) => Some((v.or(b).unwrap_or_default(), b.or(v).unwrap_or_default())),
             };
-            // Wer in einem Haus wohnt oder getauft wird, muss es nicht besitzen
+            // Wer in einem Haus wohnt oder getauft wird, muss es nicht besitzen; wer dort
+            // Besitz belegt, zählt mit, ob die Quelle hier oder im Lesepult bearbeitet wird
             for f in q.fundstellen.iter().filter(|f| f.zaehlt()) {
-                let genannt = f.nennungen.iter().filter(|n| {
-                    f.lesepult.is_none() || n.rolle == "Besitzer" || ist_uebergang(&n.rolle)
-                });
+                let genannt = f
+                    .nennungen
+                    .iter()
+                    .filter(|n| f.lesepult.is_none() || belegt_haus(&n.rolle));
                 // die vorige und die laufende Stufe dieser Fundstelle
                 let mut davor: Vec<usize> = Vec::new();
                 let mut stufe: Vec<usize> = Vec::new();

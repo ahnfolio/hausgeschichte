@@ -1778,7 +1778,7 @@ pub fn genannt<'a>(h: &'a HausAnsicht, gewaehlt: Option<i64>) -> Option<Element<
                 .into(),
             }));
             if f.gebaeude.iter().any(|g| g.zeile.is_some())
-                || f.nennungen.iter().any(|n| n.rolle == "Besitzer")
+                || f.nennungen.iter().any(|n| kern::belegt_haus(&n.rolle))
             {
                 rechts = rechts.push(klein(tr!(
                     "Zählt bei Besitzern und Werten mit, sobald das Haus im Lesepult bestätigt ist",

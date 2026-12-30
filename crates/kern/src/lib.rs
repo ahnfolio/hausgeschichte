@@ -41,7 +41,7 @@ pub use ansicht::{
 pub use durchgang::{Durchgang, Eingetragen, KiFundstelle, Zuruecknahme};
 pub use erfassen::{ErfassteNennung, Erfassung};
 pub use export::{Export, als_json};
-pub use folge::{Beleg, Besitzer};
+pub use folge::{Beleg, Besitzer, belegt_haus};
 pub use gebaeude::{ErfasstesGebaeude, Wertgeschichte, wertgeschichte};
 pub use gegenueber::{Gegenueber, Hindernis, Merkmal, Verschiedene, Zeichen, Zelle};
 pub use karte::{
