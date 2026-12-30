@@ -5,9 +5,6 @@
 
 use hausgeschichte_app::{app::App, stil};
 
-/// Symbol des Fensters (Windows, Linux); unter macOS kommt es aus der App.
-const SYMBOL: &[u8] = include_bytes!("../../../packaging/linux/hausgeschichte.png");
-
 fn main() -> iced::Result {
     // Nur die Fassung nennen, ohne Fenster: So prüfen die CI und die Aktualisierung ein Programm.
     if std::env::args().nth(1).as_deref() == Some("--version") {
@@ -31,24 +28,11 @@ fn main() -> iced::Result {
     }
     #[cfg(windows)]
     laeuft_anzeigen("Hausgeschichte-laeuft\0");
-    let mut programm = iced::application(App::neu, App::update, App::view)
-        .title(App::titel)
+    // Kein `application`: Bereiche können eigene Fenster haben (siehe `anordnung`).
+    let mut programm = iced::daemon(App::starten, App::update, App::ansicht_von)
+        .title(App::titel_von)
         .subscription(App::abo)
-        .default_font(stil::SANS)
-        .window(iced::window::Settings {
-            size: iced::Size::new(1440.0, 900.0),
-            min_size: Some(iced::Size::new(800.0, 560.0)),
-            icon: iced::window::icon::from_file_data(SYMBOL, None).ok(),
-            // Gleicher Name wie die `.desktop`-Datei: So findet der Schreibtisch das Symbol.
-            #[cfg(target_os = "linux")]
-            platform_specific: iced::window::settings::PlatformSpecific {
-                application_id: "io.github.joberndo.hausgeschichte".into(),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        // Erst `Message::Beenden`: Ein laufender Download hört dann auf.
-        .exit_on_close_request(false);
+        .default_font(stil::SANS);
     for schrift in stil::SCHRIFTEN {
         programm = programm.font(schrift);
     }

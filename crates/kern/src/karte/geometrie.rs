@@ -23,6 +23,14 @@ impl Affin {
         f: 0.0,
     };
 
+    pub fn verschiebung(dx: f64, dy: f64) -> Affin {
+        Affin {
+            e: dx,
+            f: dy,
+            ..Affin::EINS
+        }
+    }
+
     /// Liest ein SVG-`transform` (translate, scale, rotate, skewX/Y, matrix, auch mehrere).
     pub fn aus_text(text: &str) -> Option<Affin> {
         let t: svgtypes::Transform = text.parse().ok()?;

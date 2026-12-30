@@ -62,13 +62,15 @@ fn begruessung_und_werkzeuge() {
     assert_eq!(a["result"]["protocolVersion"], "2025-11-25");
     let a = fragen(&q, "tools/list", json!({}));
     let l = a["result"]["tools"].as_array().unwrap();
-    assert_eq!(l.len(), 16);
+    assert_eq!(l.len(), 20);
     for w in l {
         let schreibt = [
             "durchgang_beginnen",
             "quelle_eintragen",
             "fundstellen_eintragen",
             "eintrag_berichtigen",
+            "aendern",
+            "aenderung_zuruecknehmen",
             "vorschlagen",
         ]
         .contains(&w["name"].as_str().unwrap());

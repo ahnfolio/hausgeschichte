@@ -7,8 +7,10 @@ use serde::{Deserialize, Serialize};
 use crate::bearbeiten::quelle_aendern_in;
 use crate::durchgang::{durchgang_offen, lesbar_ab_setzen, stand_fundstelle, stand_quelle};
 use crate::erfassen::{aufraeumen, loeschen_in, speichern_in};
+use crate::karte::zeichnen::{ZeichnungAngaben, ZeichnungArt, angaben_setzen, zeichnung};
 use crate::personen::{als_verschieden_in, personen_zusammenfuehren_in};
 use crate::ueber_haeuser::als_vater_sohn_in;
+use crate::umkehr;
 use crate::{Erfassung, Fehler, NeueQuelle, Projekt, Result, Schreiber};
 
 /// So viele Nennungen je Person stehen bei einem Vorschlag zum Zusammenführen.
@@ -50,6 +52,11 @@ pub enum VorschlagInhalt {
         quelle: i64,
         neu: NeueQuelle,
     },
+    /// Name, Häuser und Jahre eines gezeichneten Grundstücks oder einer Straße; nie die Form.
+    ZeichnungAendern {
+        zeichnung: i64,
+        neu: ZeichnungAngaben,
+    },
 }
 
 /// Ein offener Vorschlag, wie die App ihn zeigt.
@@ -65,6 +72,66 @@ pub struct Vorschlag {
     pub zeilen: Vec<Zeile>,
     /// Warum er sich nicht mehr annehmen lässt.
     pub hindernis: Option<String>,
+}
+
+/// Was eine KI an Vorhandenem selbst geändert hat.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KiAenderung {
+    pub id: i64,
+    pub durchgang: i64,
+    pub programm: String,
+    /// Ortszeit, „2026-12-29T14:12“.
+    pub zeit: String,
+    pub inhalt: VorschlagInhalt,
+    pub grund: String,
+    pub titel: String,
+    /// Wie bei [`Vorschlag::zeilen`], mit dem Stand vor der Änderung.
+    pub zeilen: Vec<Zeile>,
+}
+
+/// Was aus einer Änderung wurde, bei der die KI sicher war.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KiErgebnis {
+    /// Gilt; Nummer der Änderung.
+    Geaendert(i64),
+    /// Es geht um etwas, das schon ein Mensch entschieden hat: Nummer des Vorschlags.
+    Vorgeschlagen(i64),
+}
+
+/// Hat das schon ein Mensch entschieden? Dann ändert eine KI es nicht selbst.
+fn von_menschen_entschieden(conn: &Connection, v: &VorschlagInhalt) -> Result<bool> {
+    let ja = |sql: &str, id: i64| -> Result<bool> { Ok(conn.query_row(sql, [id], |r| r.get(0))?) };
+    match v {
+        // „Verschieden“ ist schon ein Hindernis
+        VorschlagInhalt::Zusammenfuehren { .. } | VorschlagInhalt::Verschieden { .. } => Ok(false),
+        VorschlagInhalt::VaterSohn { sohn, .. } => Ok(conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM persons WHERE kennung = ?1 AND vater_id IS NOT NULL)",
+            [sohn],
+            |r| r.get(0),
+        )?),
+        VorschlagInhalt::Zuordnung { zuordnung, .. } => ja(
+            "SELECT EXISTS (SELECT 1 FROM haus_zuordnungen WHERE id = ?1 AND status != 'vorschlag')",
+            *zuordnung,
+        ),
+        VorschlagInhalt::FundstelleAendern { fundstelle, .. }
+        | VorschlagInhalt::FundstelleLoeschen { fundstelle } => ja(
+            "SELECT EXISTS (SELECT 1 FROM citations WHERE id = ?1 AND status = 'ok')",
+            *fundstelle,
+        ),
+        VorschlagInhalt::QuelleAendern { quelle, .. } => {
+            let eigen: Option<String> = conn
+                .query_row(
+                    "SELECT durchgang_stand FROM sources WHERE id = ?1 AND durchgang_id IS NOT NULL",
+                    [quelle],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .flatten();
+            Ok(eigen.is_none() || eigen != stand_quelle(conn, *quelle)?)
+        }
+        // gezeichnet hat es immer ein Mensch
+        VorschlagInhalt::ZeichnungAendern { .. } => Ok(true),
+    }
 }
 
 fn person_id(conn: &Connection, kennung: &str) -> Result<Option<i64>> {
@@ -158,6 +225,9 @@ fn stand(conn: &Connection, v: &VorschlagInhalt) -> Result<Option<String>> {
         VorschlagInhalt::FundstelleAendern { fundstelle, .. }
         | VorschlagInhalt::FundstelleLoeschen { fundstelle } => stand_fundstelle(conn, *fundstelle),
         VorschlagInhalt::QuelleAendern { quelle, .. } => stand_quelle(conn, *quelle),
+        VorschlagInhalt::ZeichnungAendern { zeichnung: z, .. } => zeichnung(conn, *z)?
+            .map(|z| als_json(&z.angaben()))
+            .transpose(),
     }
 }
 
@@ -260,8 +330,20 @@ fn ausfuehren(s: &Schreiber, v: &VorschlagInhalt) -> Result<()> {
             lesbar_ab_setzen(s)?;
         }
         VorschlagInhalt::QuelleAendern { quelle, neu } => quelle_aendern_in(&s.tx, *quelle, neu)?,
+        VorschlagInhalt::ZeichnungAendern { zeichnung, neu } => {
+            angaben_setzen(s, *zeichnung, neu)?;
+        }
     }
     Ok(())
+}
+
+fn als_json(v: &impl Serialize) -> Result<String> {
+    serde_json::to_string(v).map_err(|e| {
+        Fehler::Ungueltig(trf!(
+            "Vorschlag nicht speicherbar: {e}",
+            "Suggestion cannot be saved: {e}"
+        ))
+    })
 }
 
 /// Geht es um dasselbe? Bei mehreren Personen genügt ein gemeinsames Paar.
@@ -314,9 +396,221 @@ impl Projekt {
         inhalt: &VorschlagInhalt,
         grund: &str,
     ) -> Result<i64> {
+        let (vorher, veraltet) = self.vorschlag_pruefen(durchgang, inhalt, grund, false)?;
+        let json = als_json(inhalt)?;
+        self.transaktion(|s| {
+            durchgang_offen(&s.tx, durchgang)?;
+            for id in veraltet {
+                s.tx.execute("DELETE FROM vorschlaege WHERE id = ?1", [id])?;
+            }
+            s.tx.execute(
+                "INSERT INTO vorschlaege (durchgang_id, inhalt, vorher, grund) VALUES (?1, ?2, ?3, ?4)",
+                params![durchgang, json, vorher, grund.trim()],
+            )?;
+            Ok(s.tx.last_insert_rowid())
+        })
+    }
+
+    /// Eine Änderung, bei der die KI sicher ist: Sie gilt sofort, bleibt gekennzeichnet und lässt
+    /// sich einzeln zurücknehmen. Was schon ein Mensch entschieden hat, wird nur vorgeschlagen.
+    pub fn ki_aendern(
+        &mut self,
+        durchgang: i64,
+        inhalt: &VorschlagInhalt,
+        grund: &str,
+    ) -> Result<KiErgebnis> {
+        if von_menschen_entschieden(&self.conn, inhalt)? {
+            return self
+                .vorschlagen(durchgang, inhalt, grund)
+                .map(KiErgebnis::Vorgeschlagen);
+        }
+        let (vorher, ersetzt) = self.vorschlag_pruefen(durchgang, inhalt, grund, true)?;
+        let (titel, zeilen) = self.beschreiben(inhalt)?;
+        let json = als_json(inhalt)?;
+        let zeilen = als_json(&zeilen)?;
+        self.mit_sicherung(durchgang, |s| {
+            // seit dem Nachsehen kann die App etwas geändert haben
+            if let Some(h) = hindernis(&s.tx, inhalt, &vorher)? {
+                return Err(Fehler::Ungueltig(h));
+            }
+            if von_menschen_entschieden(&s.tx, inhalt)? {
+                return Err(Fehler::Belegt);
+            }
+            let ((), umkehr) = umkehr::aufzeichnen(s, |s| ausfuehren(s, inhalt))?;
+            for id in ersetzt {
+                s.tx.execute("DELETE FROM vorschlaege WHERE id = ?1", [id])?;
+            }
+            s.tx.execute(
+                "INSERT INTO ki_aenderungen (durchgang_id, inhalt, titel, zeilen, grund, zeit, umkehr) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M', 'now', 'localtime'), ?6)",
+                params![durchgang, json, titel, zeilen, grund.trim(), als_json(&umkehr)?],
+            )?;
+            Ok((KiErgebnis::Geaendert(s.tx.last_insert_rowid()), true))
+        })
+    }
+
+    /// Änderungen einer KI, die noch kein Mensch angesehen hat, die neueste zuerst.
+    pub fn ki_aenderungen(&self) -> Result<Vec<KiAenderung>> {
+        type Roh = (i64, i64, String, String, String, String, String, String);
+        let roh: Vec<Roh> = self
+            .conn
+            .prepare(
+                "SELECT a.id, a.durchgang_id, d.programm, a.zeit, a.inhalt, a.grund, a.titel, a.zeilen \
+                 FROM ki_aenderungen a JOIN durchgaenge d ON d.id = a.durchgang_id \
+                 WHERE a.status = 'offen' ORDER BY a.id DESC",
+            )?
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(roh
+            .into_iter()
+            .filter_map(
+                |(id, durchgang, programm, zeit, inhalt, grund, titel, zeilen)| {
+                    Some(KiAenderung {
+                        id,
+                        durchgang,
+                        programm,
+                        zeit,
+                        // aus einer neueren Fassung: hier nicht zu verstehen
+                        inhalt: serde_json::from_str(&inhalt).ok()?,
+                        grund,
+                        titel,
+                        zeilen: serde_json::from_str(&zeilen).unwrap_or_default(),
+                    })
+                },
+            )
+            .collect())
+    }
+
+    /// Ein Mensch hat die Änderung angesehen und lässt sie gelten.
+    pub fn ki_aenderung_geprueft(&mut self, id: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE ki_aenderungen SET status = 'geprueft' WHERE id = ?1 AND status = 'offen'",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    /// Nimmt eine Änderung zurück. Dasselbe ändert oder schlägt die KI nicht noch einmal vor.
+    pub fn ki_aenderung_zuruecknehmen(&mut self, id: i64) -> Result<()> {
+        self.aenderung_umkehren(id, false)
+    }
+
+    /// Die KI nimmt eine eigene Änderung zurück, solange sie niemand geprüft hat. Das ist keine
+    /// Entscheidung des Nutzers und sperrt nichts.
+    pub fn ki_aenderung_verwerfen(&mut self, durchgang: i64, id: i64) -> Result<()> {
+        let eigen: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM ki_aenderungen WHERE id = ?1 AND durchgang_id = ?2 \
+             AND status = 'offen')",
+            [id, durchgang],
+            |r| r.get(0),
+        )?;
+        if !eigen {
+            return Err(Fehler::Ungueltig(trf!(
+                "Durchgang {durchgang} hat keine ungeprüfte Änderung {id}.",
+                "Pass {durchgang} has no unreviewed change {id}."
+            )));
+        }
+        self.aenderung_umkehren(id, true)
+    }
+
+    fn aenderung_umkehren(&mut self, id: i64, verwerfen: bool) -> Result<()> {
+        // Eingeschaltet nähmen Fremdschlüssel beim Entfernen Späteres mit; umschalten lässt es
+        // sich nur außerhalb einer Transaktion
+        self.conn.pragma_update(None, "foreign_keys", false)?;
+        let ergebnis = self.transaktion(|s| {
+            let umkehr: Option<String> =
+                s.tx.query_row(
+                    "SELECT umkehr FROM ki_aenderungen WHERE id = ?1 AND status != 'zurueckgenommen'",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let Some(umkehr) = umkehr else {
+                return Err(Fehler::Ungueltig(
+                    tr!(
+                        "Diese Änderung ist schon zurückgenommen.",
+                        "This change has already been undone."
+                    )
+                    .into(),
+                ));
+            };
+            let umkehr: Vec<umkehr::Eintrag> = serde_json::from_str(&umkehr).map_err(|e| {
+                Fehler::Ungueltig(trf!(
+                    "Änderung nicht lesbar: {e}",
+                    "Change cannot be read: {e}"
+                ))
+            })?;
+            umkehr::zuruecknehmen(s, &umkehr)?;
+            s.tx.execute(
+                if verwerfen {
+                    "DELETE FROM ki_aenderungen WHERE id = ?1"
+                } else {
+                    "UPDATE ki_aenderungen SET status = 'zurueckgenommen' WHERE id = ?1"
+                },
+                [id],
+            )?;
+            Ok(())
+        });
+        self.conn.pragma_update(None, "foreign_keys", true)?;
+        ergebnis?;
+        self.transaktion(|s| {
+            aufraeumen(s)?;
+            lesbar_ab_setzen(s)
+        })
+    }
+
+    /// Nimmt die ungeprüften Änderungen eines Durchgangs zurück (mit `alles` auch geprüfte), die
+    /// letzte zuerst. Gibt zurück, wie viele es waren und wie viele bleiben mussten.
+    pub(crate) fn ki_aenderungen_zuruecknehmen(
+        &mut self,
+        durchgang: i64,
+        alles: bool,
+    ) -> Result<(usize, usize)> {
+        let liste: Vec<(i64, bool)> = self
+            .conn
+            .prepare(
+                "SELECT id, status = 'offen' FROM ki_aenderungen WHERE durchgang_id = ?1 \
+                 AND status != 'zurueckgenommen' ORDER BY id DESC",
+            )?
+            .query_map([durchgang], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let (mut zurueck, mut geblieben) = (0, 0);
+        for (id, offen) in liste {
+            if !offen && !alles {
+                geblieben += 1;
+                continue;
+            }
+            match self.aenderung_umkehren(id, false) {
+                Ok(()) => zurueck += 1,
+                Err(Fehler::Ungueltig(_)) => geblieben += 1,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok((zurueck, geblieben))
+    }
+
+    /// Lässt sich das vorschlagen oder ändern? Gibt den heutigen Stand zurück und die offenen
+    /// Vorschläge, die damit hinfällig sind; mit `gleich_aendern` auch gültige zum selben.
+    fn vorschlag_pruefen(
+        &mut self,
+        durchgang: i64,
+        inhalt: &VorschlagInhalt,
+        grund: &str,
+        gleich_aendern: bool,
+    ) -> Result<(String, Vec<i64>)> {
         let ungueltig = |t: &str| Err(Fehler::Ungueltig(t.into()));
-        let grund = grund.trim();
-        if grund.is_empty() {
+        if grund.trim().is_empty() {
             return ungueltig(tr!(
                 "Ein Vorschlag braucht eine Begründung.",
                 "A suggestion needs a reason."
@@ -383,7 +677,9 @@ impl Projekt {
             .conn
             .prepare(
                 "SELECT id, inhalt, status, vorher FROM vorschlaege \
-                 WHERE status IN ('offen', 'abgelehnt')",
+                 WHERE status IN ('offen', 'abgelehnt') \
+                 UNION ALL SELECT id, inhalt, 'abgelehnt', '' FROM ki_aenderungen \
+                 WHERE status = 'zurueckgenommen'",
             )?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<rusqlite::Result<_>>()?;
@@ -402,7 +698,7 @@ impl Projekt {
                     "This suggestion has already been rejected."
                 ));
             }
-            if hindernis(&self.conn, &alt, &damals)?.is_none() {
+            if !gleich_aendern && hindernis(&self.conn, &alt, &damals)?.is_none() {
                 return ungueltig(tr!(
                     "Dieser Vorschlag liegt schon vor.",
                     "This suggestion already exists."
@@ -425,23 +721,7 @@ impl Projekt {
             }
             // ohne `commit` bleibt nichts davon
         }
-        let json = serde_json::to_string(inhalt).map_err(|e| {
-            Fehler::Ungueltig(trf!(
-                "Vorschlag nicht speicherbar: {e}",
-                "Suggestion cannot be saved: {e}"
-            ))
-        })?;
-        self.transaktion(|s| {
-            durchgang_offen(&s.tx, durchgang)?;
-            for id in veraltet {
-                s.tx.execute("DELETE FROM vorschlaege WHERE id = ?1", [id])?;
-            }
-            s.tx.execute(
-                "INSERT INTO vorschlaege (durchgang_id, inhalt, vorher, grund) VALUES (?1, ?2, ?3, ?4)",
-                params![durchgang, json, vorher, grund],
-            )?;
-            Ok(s.tx.last_insert_rowid())
-        })
+        Ok((vorher, veraltet))
     }
 
     /// Die offenen Vorschläge, der älteste zuerst.
@@ -508,10 +788,9 @@ impl Projekt {
                 .flat_map(|h| h.nennungen)
                 .map(|n| {
                     let jahr = n.jahr.map(|j| format!(" {j}")).unwrap_or_default();
-                    let ki = if n.ki_offen {
-                        tr!(" (KI, zu prüfen)", " (AI, needs review)")
-                    } else {
-                        ""
+                    let ki = match n.pruefstand.text() {
+                        "" => String::new(),
+                        t => format!(" ({t})"),
                     };
                     format!(
                         "{}, {}: {}{jahr}{ki}",
@@ -668,6 +947,42 @@ impl Projekt {
                             nennungen_text(&a),
                             nennungen_text(neu),
                         ),
+                    ]),
+                )
+            }
+            VorschlagInhalt::ZeichnungAendern { zeichnung: z, neu } => {
+                let Some(alt) = zeichnung(&self.conn, *z)? else {
+                    return Ok((
+                        tr!("Karte: gelöschte Zeichnung", "Map: deleted drawing").into(),
+                        Vec::new(),
+                    ));
+                };
+                let a = alt.angaben();
+                let haeuser = a.haeuser.join(", ");
+                let titel = match (alt.art, &alt.name) {
+                    (ZeichnungArt::Strasse, Some(n)) => {
+                        trf!("Straße auf der Karte: {n}", "Street on the map: {n}")
+                    }
+                    (ZeichnungArt::Strasse, None) => tr!(
+                        "Straße ohne Namen auf der Karte",
+                        "Unnamed street on the map"
+                    )
+                    .into(),
+                    (_, Some(n)) => trf!("Grundstück: {n}", "Plot: {n}"),
+                    (_, None) if !haeuser.is_empty() => {
+                        trf!("Grundstück zu Haus {haeuser}", "Plot of house {haeuser}")
+                    }
+                    _ => tr!("Grundstück ohne Haus", "Plot without a house").into(),
+                };
+                let j = |x: Option<i32>| x.map(|j| j.to_string()).unwrap_or_default();
+                let t = |x: &Option<String>| x.clone().unwrap_or_default();
+                (
+                    titel,
+                    anders(vec![
+                        (tr!("Name", "Name"), t(&a.name), t(&neu.name)),
+                        (tr!("Häuser", "Houses"), haeuser, neu.haeuser.join(", ")),
+                        (tr!("Seit", "From"), j(a.von), j(neu.von)),
+                        (tr!("Bis", "Until"), j(a.bis), j(neu.bis)),
                     ]),
                 )
             }
@@ -1062,5 +1377,331 @@ mod tests {
         p.als_verschieden(&ids[..2]).unwrap();
         assert!(p.vorschlag_annehmen(v).is_err());
         assert!(p.vorschlaege().unwrap()[0].hindernis.is_some());
+    }
+
+    /// Der ganze Inhalt der Datei, ohne die Buchführung über Durchgänge.
+    fn inhalt(p: &Projekt) -> Vec<String> {
+        let mut aus = Vec::new();
+        for t in [
+            "sources",
+            "houses",
+            "citations",
+            "persons",
+            "events",
+            "event_citations",
+            "buildings",
+            "personen_verschieden",
+            "personen_verlauf",
+            "haus_zuordnungen",
+            "ehepaare",
+        ] {
+            let mut stmt = p.conn.prepare(&format!("SELECT * FROM {t}")).unwrap();
+            let n = stmt.column_count();
+            let zeilen = stmt
+                .query_map([], |r| {
+                    (0..n)
+                        .map(|i| Ok(format!("{:?}", r.get_ref(i)?)))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .unwrap();
+            let mut l: Vec<String> = zeilen
+                .map(|z| format!("{t} {}", z.unwrap().join("|")))
+                .collect();
+            l.sort();
+            aus.extend(l);
+        }
+        aus
+    }
+
+    fn geaendert(e: KiErgebnis) -> i64 {
+        match e {
+            KiErgebnis::Geaendert(id) => id,
+            e => panic!("{e:?}"),
+        }
+    }
+
+    #[test]
+    fn sichere_aenderungen_gelten_gleich_und_gehen_spurlos_zurueck() {
+        use crate::ueber_haeuser::tests::{fall, person_ids};
+        let mut f = fall();
+        let p = &mut f.projekt;
+        let d = p.durchgang_beginnen("Claude", "Personen").unwrap();
+        let k = |p: &Projekt, id: i64| p.kennung_der_person(id).unwrap().unwrap();
+        let weber = person_ids(p, "Weber");
+        let haas = person_ids(p, "Haas");
+        let rein: Vec<String> = person_ids(p, "Rein").iter().map(|i| k(p, *i)).collect();
+        let zuordnung: i64 = p
+            .conn
+            .query_row(
+                "SELECT id FROM haus_zuordnungen WHERE status = 'vorschlag' LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let alle = [
+            VorschlagInhalt::Zusammenfuehren {
+                personen: weber.iter().map(|i| k(p, *i)).collect(),
+            },
+            VorschlagInhalt::VaterSohn {
+                vater: k(p, haas[0]),
+                sohn: k(p, haas[1]),
+            },
+            VorschlagInhalt::Verschieden { personen: rein },
+            VorschlagInhalt::Zuordnung {
+                zuordnung,
+                bestaetigen: true,
+            },
+        ];
+        let vorher = inhalt(p);
+        for v in &alle {
+            let id = geaendert(p.ki_aendern(d, v, "steht da").unwrap());
+            assert_ne!(inhalt(p), vorher, "{v:?}");
+            assert_eq!(p.ki_aenderungen().unwrap()[0].id, id);
+            p.ki_aenderung_verwerfen(d, id).unwrap();
+            assert_eq!(inhalt(p), vorher, "{v:?}");
+        }
+        // verworfen sperrt nichts; vom Nutzer zurückgenommen schon
+        for v in &alle {
+            geaendert(p.ki_aendern(d, v, "steht da").unwrap());
+        }
+        let dg = p.durchgang(d).unwrap().unwrap();
+        assert_eq!((dg.aenderungen, dg.aenderungen_offen), (4, 4));
+        assert!(dg.sicherung.is_some());
+        let l = p.ki_aenderungen().unwrap();
+        assert!(l[3].titel.starts_with("Zusammenführen: Georg Weber"));
+        assert_eq!(l[3].zeilen.len(), 2, "beide, wie sie vorher waren");
+        let z = p.durchgang_zuruecknehmen(d, false).unwrap();
+        assert_eq!((z.aenderungen, z.aenderungen_geblieben), (4, 0));
+        assert_eq!(inhalt(p), vorher);
+        let d = p.durchgang_beginnen("Claude", "nochmal").unwrap();
+        for v in &alle {
+            assert!(p.ki_aendern(d, v, "doch").is_err());
+            assert!(p.vorschlagen(d, v, "doch").is_err());
+        }
+    }
+
+    #[test]
+    fn zuruecknehmen_laesst_spaeteres_stehen() {
+        let (mut b, d) = mit_durchgang();
+        let (erste, zweite, v) = paar(&mut b);
+        let id = geaendert(b.projekt.ki_aendern(d, &v, "Umzug").unwrap());
+        assert!(b.projekt.person_ansicht(zweite).unwrap().is_none());
+        // die frei gewordene Nummer bekommt jemand anders; eine Nennung kommt dazu
+        let neu = fund(b.b1.0, "S. 10", "88", "Eva", "Neu").erfassung;
+        let f = b.projekt.fundstelle_speichern(None, &neu).unwrap();
+        let eva = b.projekt.fundstelle(f).unwrap().unwrap().nennungen[0].person_id;
+        assert_eq!(eva, zweite, "SQLite vergibt sie neu");
+        let mehr = fund(b.b1.0, "S. 11", "102", "Georg", "Weber").erfassung;
+        let g = b.projekt.fundstelle_speichern(None, &mehr).unwrap();
+
+        b.projekt.ki_aenderung_zuruecknehmen(id).unwrap();
+        let person = |b: &Beispiel, f| {
+            b.projekt.fundstelle(f).unwrap().unwrap().nennungen[0]
+                .name()
+                .clone()
+        };
+        assert_eq!(person(&b, f), "Eva Neu");
+        assert_eq!(person(&b, g), "Georg Weber");
+        let VorschlagInhalt::Zusammenfuehren { personen } = &v else {
+            unreachable!()
+        };
+        let zurueck = person_id(&b.projekt.conn, &personen[1]).unwrap().unwrap();
+        assert!(zurueck != zweite && zurueck != erste);
+        let a = b.projekt.person_ansicht(zurueck).unwrap().unwrap();
+        assert_eq!(a.haeuser[0].haus.as_ref().unwrap().nr, "88");
+        assert!(b.projekt.ki_aenderung_zuruecknehmen(id).is_err());
+    }
+
+    #[test]
+    fn eine_neue_person_mit_spaeteren_nennungen_bleibt() {
+        let (mut b, d) = mit_durchgang();
+        let fs = b.projekt.pruef_ids(None).unwrap()[0];
+        let mut neu = b.projekt.erfassung_von(fs).unwrap().unwrap();
+        neu.nennungen.push(crate::ErfassteNennung {
+            rolle: "Besitzer".into(),
+            vorname: "Eva".into(),
+            nachname: "Neu".into(),
+            ..Default::default()
+        });
+        let haus = neu.haus.clone();
+        let v = VorschlagInhalt::FundstelleAendern {
+            fundstelle: fs,
+            neu: Box::new(neu),
+        };
+        let id = geaendert(b.projekt.ki_aendern(d, &v, "steht da").unwrap());
+        let mehr = fund(b.b4.0, "S. 10", &haus, "Eva", "Neu").erfassung;
+        let f = b.projekt.fundstelle_speichern(None, &mehr).unwrap();
+        b.projekt.ki_aenderung_zuruecknehmen(id).unwrap();
+        let f = b.projekt.fundstelle(f).unwrap().unwrap();
+        assert_eq!(f.nennungen[0].name(), "Eva Neu", "geht nicht mit verloren");
+        assert!(
+            b.projekt
+                .fundstelle(fs)
+                .unwrap()
+                .unwrap()
+                .nennungen
+                .iter()
+                .all(|n| n.nachname != "Neu")
+        );
+    }
+
+    #[test]
+    fn weiterbearbeitetes_laesst_sich_nicht_zuruecknehmen() {
+        let (mut b, d) = mit_durchgang();
+        let fs = b.projekt.pruef_ids(None).unwrap()[0];
+        let aendern = |b: &mut Beispiel, text: &str| {
+            let mut e = b.projekt.erfassung_von(fs).unwrap().unwrap();
+            e.bemerkung = text.into();
+            let v = VorschlagInhalt::FundstelleAendern {
+                fundstelle: fs,
+                neu: Box::new(e),
+            };
+            geaendert(b.projekt.ki_aendern(d, &v, "x").unwrap())
+        };
+        let vorher = inhalt(&b.projekt);
+        let eins = aendern(&mut b, "eins");
+        let zwei = aendern(&mut b, "zwei");
+        let stand = inhalt(&b.projekt);
+        let f = b.projekt.ki_aenderung_zuruecknehmen(eins).unwrap_err();
+        assert!(f.to_string().contains("spätere"), "{f}");
+        assert_eq!(inhalt(&b.projekt), stand, "nichts halb zurückgenommen");
+        b.projekt.ki_aenderung_zuruecknehmen(zwei).unwrap();
+        b.projekt.ki_aenderung_zuruecknehmen(eins).unwrap();
+        assert_eq!(inhalt(&b.projekt), vorher);
+        let an: bool = b
+            .projekt
+            .conn
+            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+            .unwrap();
+        assert!(an);
+    }
+
+    #[test]
+    fn geloeschtes_kommt_zurueck_auch_wenn_das_haus_neu_angelegt_ist() {
+        let (mut b, d) = mit_durchgang();
+        let e = fund(b.b1.0, "S. 1", "77", "Eva", "Neu");
+        let f = b.projekt.ki_fundstellen_eintragen(d, &[e]).unwrap()[0].fundstelle;
+        let vorher = inhalt(&b.projekt);
+        let v = VorschlagInhalt::FundstelleLoeschen { fundstelle: f };
+        let id = geaendert(b.projekt.ki_aendern(d, &v, "doppelt").unwrap());
+        b.projekt.ki_aenderung_verwerfen(d, id).unwrap();
+        assert_eq!(inhalt(&b.projekt), vorher);
+        let id = geaendert(b.projekt.ki_aendern(d, &v, "doppelt").unwrap());
+        // Nummern von Fundstelle, Haus, Nennung und Person sind danach neu vergeben
+        let andere = fund(b.b1.0, "S. 2", "77", "Ida", "Andere").erfassung;
+        b.projekt.fundstelle_speichern(None, &andere).unwrap();
+        b.projekt.ki_aenderung_zuruecknehmen(id).unwrap();
+        let h = b.projekt.haus_ansicht("77").unwrap().unwrap();
+        let mut da: Vec<String> = h.quellen[0]
+            .fundstellen
+            .iter()
+            .map(|f| format!("{} {}", f.angabe, f.nennungen[0].name()))
+            .collect();
+        da.sort();
+        assert_eq!(da, ["S. 1 Eva Neu", "S. 2 Ida Andere"]);
+    }
+
+    #[test]
+    fn von_menschen_entschiedenes_wird_nur_vorgeschlagen() {
+        let (mut b, d) = mit_durchgang();
+        let fs = b.projekt.pruef_ids(None).unwrap()[0];
+        b.projekt.als_geprueft(fs).unwrap();
+        let vorher = inhalt(&b.projekt);
+        let v = VorschlagInhalt::FundstelleLoeschen { fundstelle: fs };
+        let q = VorschlagInhalt::QuelleAendern {
+            quelle: b.b1.0,
+            neu: NeueQuelle {
+                titel: "Anders".into(),
+                ..Default::default()
+            },
+        };
+        for v in [&v, &q] {
+            let e = b.projekt.ki_aendern(d, v, "doppelt").unwrap();
+            assert!(matches!(e, KiErgebnis::Vorgeschlagen(_)));
+        }
+        assert_eq!(inhalt(&b.projekt), vorher);
+        assert_eq!(b.projekt.vorschlaege().unwrap().len(), 2);
+        assert!(b.projekt.ki_aenderungen().unwrap().is_empty());
+    }
+
+    #[test]
+    fn aus_unsicher_wird_sicher_und_gepruefte_aenderung_bleibt() {
+        let (mut b, d) = mit_durchgang();
+        let (_, zweite, v) = paar(&mut b);
+        b.projekt.vorschlagen(d, &v, "vielleicht").unwrap();
+        let id = geaendert(b.projekt.ki_aendern(d, &v, "Umzug").unwrap());
+        assert!(b.projekt.vorschlaege().unwrap().is_empty(), "ersetzt");
+        b.projekt.ki_aenderung_geprueft(id).unwrap();
+        assert!(b.projekt.ki_aenderungen().unwrap().is_empty());
+        assert!(b.projekt.ki_aenderung_verwerfen(d, id).is_err());
+        let z = b.projekt.durchgang_zuruecknehmen(d, false).unwrap();
+        assert_eq!((z.aenderungen, z.aenderungen_geblieben), (0, 1));
+        assert!(b.projekt.person_ansicht(zweite).unwrap().is_none());
+        assert_eq!(b.projekt.durchgaenge().unwrap().len(), 1);
+        let z = b.projekt.durchgang_zuruecknehmen(d, true).unwrap();
+        assert_eq!((z.aenderungen, z.aenderungen_geblieben), (1, 0));
+        assert!(b.projekt.person_ansicht(zweite).unwrap().is_some());
+    }
+
+    #[test]
+    fn unsicheres_zaehlt_erst_nach_dem_pruefen() {
+        use crate::{ErfasstesGebaeude, Pruefstand, wertgeschichte};
+        let (mut b, d) = mit_durchgang();
+        let eintrag = |angabe: &str, jahr: i32, wert: &str, unsicher: &[&str]| {
+            let mut f = fund(b.b1.0, angabe, "300", "Eva", "Neu");
+            f.erfassung.nennungen[0].jahr = Some(jahr);
+            f.erfassung.gebaeude = vec![ErfasstesGebaeude {
+                art: angabe.into(),
+                wert: wert.into(),
+                ..Default::default()
+            }];
+            f.unsicher = unsicher.iter().map(|u| u.to_string()).collect();
+            f
+        };
+        // sonst wäre die Hausnummer neu und deshalb unsicher
+        let bekannt = fund(b.b4.0, "S. 1", "300", "Ida", "Andere").erfassung;
+        b.projekt.fundstelle_speichern(None, &bekannt).unwrap();
+        let liste = [
+            eintrag("Haus", 1800, "100 fl.", &[]),
+            eintrag("Scheuer", 1850, "50 fl.", &["Jahr"]),
+        ];
+        let e = b.projekt.ki_fundstellen_eintragen(d, &liste).unwrap();
+        let stand = |b: &Beispiel, i: usize| {
+            b.projekt
+                .fundstelle(e[i].fundstelle)
+                .unwrap()
+                .unwrap()
+                .pruefstand
+        };
+        assert_eq!(
+            (stand(&b, 0), stand(&b, 1)),
+            (Pruefstand::KiUngeprueft, Pruefstand::KiUnsicher)
+        );
+        // unsichere zuerst
+        assert_eq!(
+            b.projekt.durchgang_offene(d).unwrap(),
+            [e[1].fundstelle, e[0].fundstelle]
+        );
+        let lage = |b: &Beispiel| {
+            let h = b.projekt.haus_ansicht("300").unwrap().unwrap();
+            let q = wertgeschichte(&h).quellen[0].clone();
+            let folge = h.besitzerfolge();
+            let f = folge.iter().find(|x| x.name == "Eva Neu").unwrap();
+            (q.summe, q.vollstaendig, f.genannt, f.gesichert)
+        };
+        assert_eq!(lage(&b), (vec![100], false, Some((1800, 1800)), true));
+        b.projekt.als_geprueft(e[1].fundstelle).unwrap();
+        assert_eq!(lage(&b), (vec![150], true, Some((1800, 1850)), true));
+        // ein unsicherer Mensch zählt genauso wenig
+        b.projekt
+            .conn
+            .execute_batch("UPDATE citations SET status = 'pruefen', pruefgrund = 'Zahl' WHERE angabe IN ('Haus', 'Scheuer'); UPDATE citations SET durchgang_id = NULL")
+            .unwrap();
+        assert_eq!(stand(&b, 0), Pruefstand::Unsicher);
+        assert_eq!(
+            lage(&b),
+            (vec![0], false, Some((1800, 1850)), false),
+            "ohne Gesichertes sind die Jahre zu sehen, aber gekennzeichnet"
+        );
     }
 }

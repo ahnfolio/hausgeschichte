@@ -2,7 +2,7 @@
 
 use crate::{Projekt, Result};
 
-/// Eine Fundstelle mit Status „pruefen“.
+/// Eine Fundstelle, die ein Mensch ansehen soll.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PruefEintrag {
     /// Titel der Quelle.
@@ -31,13 +31,13 @@ fn zeilen(von: Option<u32>, bis: Option<u32>) -> Option<(u32, u32)> {
 }
 
 impl Projekt {
-    /// Alle Fundstellen mit Status „pruefen“, nach Quelle und Zeile sortiert.
+    /// Alle Fundstellen, die ein Mensch ansehen soll, nach Quelle und Zeile sortiert.
     pub fn pruefliste(&self) -> Result<Vec<PruefEintrag>> {
         let sql = format!(
             "SELECT s.titel, c.angabe, h.hausnummer, c.zeilen_von, c.zeilen_bis, \
-             coalesce(c.pruefgrund, '') FROM citations c JOIN sources s ON s.id = c.source_id \
-             LEFT JOIN houses h ON h.id = c.haus_id WHERE c.status = 'pruefen' \
-             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen) \
+             coalesce(c.pruefgrund, 'von KI eingetragen') FROM zu_pruefen z \
+             JOIN citations c ON c.id = z.id JOIN sources s ON s.id = c.source_id \
+             LEFT JOIN houses h ON h.id = c.haus_id \
              ORDER BY {QUELLEN_REIHENFOLGE}, c.zeilen_von, c.id"
         );
         let mut stmt = self.conn.prepare(&sql)?;
@@ -60,8 +60,7 @@ impl Projekt {
             Ok(self.conn.query_row(sql, [], |r| r.get::<_, i64>(0))? as u64)
         };
         let sql = format!(
-            "SELECT s.titel, count(c.id), coalesce(sum(c.status = 'pruefen' \
-             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen)), 0) FROM sources s \
+            "SELECT s.titel, count(c.id), coalesce(sum(c.id IN (SELECT id FROM zu_pruefen)), 0) FROM sources s \
              LEFT JOIN citations c ON c.source_id = s.id GROUP BY s.id \
              ORDER BY {QUELLEN_REIHENFOLGE}"
         );

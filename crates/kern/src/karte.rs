@@ -6,12 +6,14 @@
 //! Transformationen). Danach zeigt ein Abgleich, welche Nummern passen, welche nur im Plan
 //! und welche nur im Projekt vorkommen.
 
+pub mod form;
 pub mod geometrie;
 mod svg;
+pub mod zeichnen;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::hausnummer::{normalisieren, sortierung};
 use crate::{Fehler, Projekt, Result};
@@ -137,6 +139,10 @@ pub struct PlanFlaeche {
     pub von: Option<i32>,
     pub bis: Option<i32>,
     pub reihenfolge: i64,
+    /// Form aus dem geladenen Plan, wenn sie hier geändert wurde
+    pub pfad_plan: Option<String>,
+    /// In der App gezeichnet, nicht aus dem geladenen Plan
+    pub gezeichnet: bool,
 }
 
 impl PlanFlaeche {
@@ -149,6 +155,7 @@ impl PlanFlaeche {
     /// Plan steht.
     pub fn von_hand(&self) -> bool {
         self.art == FlaechenArt::Punkt
+            || self.gezeichnet
             || self
                 .nr
                 .as_ref()
@@ -185,6 +192,8 @@ pub struct PlanAnsicht {
     /// in Zeichenfolge
     pub flaechen: Vec<PlanFlaeche>,
     pub beschriftungen: Vec<PlanBeschriftung>,
+    /// In der App gezeichnete Grundstücke und Straßen
+    pub zeichnungen: Vec<zeichnen::Zeichnung>,
 }
 
 impl PlanAnsicht {
@@ -525,6 +534,36 @@ fn plan_anlegen(
     Ok(s.tx.last_insert_rowid())
 }
 
+/// Hausnummer in Normalform und das Haus dazu in dieser Zählung.
+fn haus_der_nummer(conn: &Connection, zaehlung: i64, nummer: &str) -> Result<(String, i64)> {
+    let nr = normalisieren(nummer).ok_or_else(|| {
+        Fehler::Ungueltig(trf!(
+            "„{}“ ist keine Hausnummer.",
+            "“{}” is not a house number.",
+            nummer.trim()
+        ))
+    })?;
+    let haus: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM houses WHERE zaehlung_id = ?1 AND hausnummer = ?2",
+            params![zaehlung, nr],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(haus) = haus {
+        return Ok((nr, haus));
+    }
+    let name: String = conn.query_row(
+        "SELECT name FROM zaehlungen WHERE id = ?1",
+        [zaehlung],
+        |r| r.get(0),
+    )?;
+    Err(Fehler::Ungueltig(trf!(
+        "Ein Haus Nr. {nr} gibt es in „{name}“ nicht.",
+        "There is no house no. {nr} in “{name}”."
+    )))
+}
+
 impl Projekt {
     /// Importiert ein gescanntes Bild (PNG oder JPG) als Plan. Es hat noch keine Flächen; die
     /// Häuser kommen mit [`Projekt::haus_setzen`] darauf.
@@ -703,7 +742,7 @@ impl Projekt {
             .collect();
         let mut stmt = self.conn.prepare(
             "SELECT f.id, f.art, f.pfad, f.kennung, f.beschriftung, f.text_x, f.text_y, \
-             f.haus_id, h.hausnummer, f.von, f.bis, f.reihenfolge, f.name \
+             f.haus_id, h.hausnummer, f.von, f.bis, f.reihenfolge, f.name, f.pfad_plan, f.gezeichnet \
              FROM plan_flaechen f LEFT JOIN houses h ON h.id = f.haus_id \
              WHERE f.plan_id = ?1 ORDER BY f.reihenfolge, f.id",
         )?;
@@ -734,6 +773,8 @@ impl Projekt {
                     von: r.get(9)?,
                     bis: r.get(10)?,
                     reihenfolge: r.get(11)?,
+                    pfad_plan: r.get(13)?,
+                    gezeichnet: r.get(14)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -757,6 +798,7 @@ impl Projekt {
             bild,
             flaechen,
             beschriftungen,
+            zeichnungen: zeichnen::zeichnungen(&self.conn, plan_id)?,
         }))
     }
 
@@ -799,7 +841,7 @@ impl Projekt {
     /// Verknüpft eine Fläche mit dem Haus dieser Nummer in der Zählung des Plans.
     pub fn flaeche_zuordnen_nummer(&mut self, flaeche: i64, nummer: &str) -> Result<i64> {
         let zaehlung = self.zaehlung_der_flaeche(flaeche)?;
-        let (_, haus) = self.haus_der_nummer(zaehlung, nummer)?;
+        let (_, haus) = haus_der_nummer(&self.conn, zaehlung, nummer)?;
         self.flaeche_zuordnen(flaeche, Some(haus))?;
         Ok(haus)
     }
@@ -817,7 +859,7 @@ impl Projekt {
                 .into(),
             )
         })?;
-        let (nr, haus) = self.haus_der_nummer(a.plan.zaehlung_id, nummer)?;
+        let (nr, haus) = haus_der_nummer(&self.conn, a.plan.zaehlung_id, nummer)?;
         let [rx, ry, rb, rh] = a.rahmen;
         if !((rx..=rx + rb).contains(&x) && (ry..=ry + rh).contains(&y)) {
             return Err(Fehler::Ungueltig(
@@ -862,8 +904,8 @@ impl Projekt {
         let [tx, ty] = a.freie_stelle(f, x, y);
         self.conn.execute(
             "INSERT INTO plan_flaechen (plan_id, art, pfad, kennung, name, text_x, text_y, \
-             haus_id, reihenfolge) \
-             SELECT plan_id, art, pfad, kennung, name, ?2, ?3, ?4, reihenfolge \
+             haus_id, reihenfolge, pfad_plan, gezeichnet) \
+             SELECT plan_id, art, pfad, kennung, name, ?2, ?3, ?4, reihenfolge, pfad_plan, gezeichnet \
              FROM plan_flaechen WHERE id = ?1",
             params![f.id, tx, ty, haus],
         )?;
@@ -906,36 +948,14 @@ impl Projekt {
             .iter()
             .flat_map(|a| &a.flaechen)
             .any(|g| g.id < f.id && g.pfad == f.pfad && g.kennung == f.kennung);
-        if f.art == FlaechenArt::Punkt || (f.beschriftung.is_none() && geschwister) {
+        if f.art == FlaechenArt::Punkt || f.gezeichnet || (f.beschriftung.is_none() && geschwister)
+        {
             self.conn
                 .execute("DELETE FROM plan_flaechen WHERE id = ?1", [flaeche])?;
             Ok(())
         } else {
             self.flaeche_zuordnen(flaeche, None)
         }
-    }
-
-    /// Hausnummer in Normalform und das Haus dazu in dieser Zählung.
-    fn haus_der_nummer(&self, zaehlung: i64, nummer: &str) -> Result<(String, i64)> {
-        let nr = normalisieren(nummer).ok_or_else(|| {
-            Fehler::Ungueltig(trf!(
-                "„{}“ ist keine Hausnummer.",
-                "“{}” is not a house number.",
-                nummer.trim()
-            ))
-        })?;
-        if let Some(haus) = self.haus_id(zaehlung, &nr)? {
-            return Ok((nr, haus));
-        }
-        let name: String = self.conn.query_row(
-            "SELECT name FROM zaehlungen WHERE id = ?1",
-            [zaehlung],
-            |r| r.get(0),
-        )?;
-        Err(Fehler::Ungueltig(trf!(
-            "Ein Haus Nr. {nr} gibt es in „{name}“ nicht.",
-            "There is no house no. {nr} in “{name}”."
-        )))
     }
 
     fn zaehlung_der_flaeche(&self, flaeche: i64) -> Result<i64> {

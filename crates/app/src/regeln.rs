@@ -7,6 +7,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length};
 use kern::Bedeutung;
 
+use crate::anordnung::Teil;
 use crate::app::{App, Message, ProjektTab};
 use crate::stil;
 use crate::ui::{self, halbfett, klein, t};
@@ -128,9 +129,8 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
         )
         .padding(12),
     ])
-    .width(300)
+    .width(Length::Fill)
     .height(Length::Fill)
-    .style(stil::grund_hell)
     .into()
 }
 
@@ -207,7 +207,7 @@ fn formular(e: &RegelEntwurf) -> Element<'_, Message> {
     .into()
 }
 
-pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
+pub fn teile(p: &ProjektTab) -> Vec<Teil<'_>> {
     let mut zeilen = column![
         row![
             container(klein(tr!("Muster", "Pattern"))).width(Length::FillPortion(3)),
@@ -298,5 +298,8 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     )
     .width(Length::Fill)
     .height(Length::Fill);
-    row![liste(p), ui::trenner(10000.0), mitte].into()
+    vec![
+        Teil::liste(liste(p)),
+        Teil::mitte(tr!("Regeln", "Rules"), mitte),
+    ]
 }

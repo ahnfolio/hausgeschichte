@@ -52,6 +52,21 @@ pub const ESC: (Wort, Wort) = (
     ),
 );
 
+pub const ECKE: (Wort, Wort) = (
+    Wort::neu("Entf", "Delete"),
+    Wort::neu(
+        "Karte bearbeiten: gewählte Ecke löschen",
+        "Edit map: delete the chosen corner",
+    ),
+);
+pub const SCHLUSS: (Wort, Wort) = (
+    Wort::neu("Eingabe", "Enter"),
+    Wort::neu(
+        "Karte bearbeiten: fertig gezeichnet",
+        "Edit map: finish drawing",
+    ),
+);
+
 /// Alle Tastenkürzel: (Taste, Bedeutung), in der Reihenfolge des Dialogs.
 pub const KUERZEL: &[(Wort, Wort)] = &[
     HAEUSER,
@@ -66,6 +81,8 @@ pub const KUERZEL: &[(Wort, Wort)] = &[
     WIEDERHOLEN,
     FELD,
     ESC,
+    ECKE,
+    SCHLUSS,
 ];
 
 /// Dialog „Tastenkürzel“.

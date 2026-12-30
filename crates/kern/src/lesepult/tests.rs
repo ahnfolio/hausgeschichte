@@ -1248,3 +1248,91 @@ fn grosses_kirchenbuch() {
     p.haeuser_kurz().unwrap();
     miss("Häuserliste", t);
 }
+
+#[test]
+fn eintraege_der_ki_aus_dem_lesepult_sind_hier_zu_pruefen() {
+    let mut b = beispiel();
+    let p = &mut b.projekt;
+    let vorher = p.pruef_ids(None).unwrap();
+    let ki = |geprueft: bool| json!({ "programm": "Claude", "geprueft": geprueft });
+    let mut sicher = taufe();
+    sicher["ki"] = ki(false);
+    let mut unsicher = eintrag(
+        2,
+        "Tod",
+        "1810-01-01",
+        "114",
+        vec![person(9, "hauptperson", "Ida", "Muster")],
+    );
+    unsicher["ki"] = ki(false);
+    unsicher["pruefen"] = json!([{ "feld": "datum", "grund": "schwer lesbar" }]);
+    let mut mensch = eintrag(
+        3,
+        "Tod",
+        "1811-01-01",
+        "114",
+        vec![person(10, "hauptperson", "Max", "Muster")],
+    );
+    mensch["pruefen"] = unsicher["pruefen"].clone();
+    erstes(
+        p,
+        &inhalt(vec![sicher.clone(), unsicher.clone(), mensch.clone()]),
+    );
+    let (s, u, m) = (fundstelle(p, 1), fundstelle(p, 2), fundstelle(p, 3));
+    let stand = |p: &Projekt, id| p.fundstelle(id).unwrap().unwrap().pruefstand;
+    use crate::Pruefstand::*;
+    assert_eq!(
+        [stand(p, s), stand(p, u), stand(p, m)],
+        [KiUngeprueft, KiUnsicher, Unsicher]
+    );
+    // unsichere zuerst; was ein Mensch dort offen ließ, bleibt dort
+    let liste = p.pruef_ids(None).unwrap();
+    assert_eq!(liste.len(), vorher.len() + 2);
+    assert_eq!(liste.last(), Some(&s));
+    assert!(liste.contains(&u) && !liste.contains(&m));
+    assert_eq!(p.lesepult_ki_offene().unwrap(), [u, s]);
+    assert!(p.als_geprueft(m).is_err());
+    assert_eq!(
+        p.fundstelle(s).unwrap().unwrap().pruefgruende,
+        ["von KI eingetragen"]
+    );
+
+    // hier geprüft und bearbeitet: Dieselbe Übergabe überschreibt es nicht
+    p.als_geprueft(s).unwrap();
+    p.als_geprueft(u).unwrap();
+    let (_, mut e) = maske(p, 2);
+    e.nennungen[0].beruf = "Weber".into();
+    p.fundstelle_speichern(Some(u), &e).unwrap();
+    assert_eq!(p.pruef_ids(None).unwrap(), vorher);
+    let mut verschoben = sicher.clone();
+    verschoben["zeilen"] = json!([7, 8]);
+    weiter(
+        p,
+        2,
+        &inhalt(vec![mensch.clone(), verschoben, unsicher.clone()]),
+    );
+    assert_eq!([stand(p, s), stand(p, u)], [Geprueft, Geprueft]);
+    let f = p.fundstelle(u).unwrap().unwrap();
+    assert_eq!(f.nennungen[0].beruf.as_deref(), Some("Weber"));
+
+    // dort geändert: wieder zu prüfen, bis es dort oder hier jemand bestätigt
+    sicher["personen"][1]["beruf"] = json!("Schmied");
+    weiter(
+        p,
+        3,
+        &inhalt(vec![sicher.clone(), unsicher.clone(), mensch.clone()]),
+    );
+    assert_eq!([stand(p, s), stand(p, u)], [KiUngeprueft, Geprueft]);
+    sicher["ki"] = ki(true);
+    weiter(p, 4, &inhalt(vec![sicher, unsicher, mensch]));
+    assert_eq!(stand(p, s), Geprueft);
+    assert!(
+        p.fundstelle(s)
+            .unwrap()
+            .unwrap()
+            .lesepult
+            .unwrap()
+            .ki
+            .is_some()
+    );
+}

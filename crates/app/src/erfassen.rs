@@ -4,7 +4,7 @@ use iced::widget::{
     Space, button, column, container, pick_list, row, scrollable, text, text_editor, text_input,
 };
 use iced::{Alignment, Element, Length};
-use kern::{ErfassteNennung, Erfassung};
+use kern::{ErfassteNennung, Erfassung, Pruefstand};
 
 use crate::anzeige;
 use crate::app::{
@@ -117,6 +117,12 @@ fn entwurf_von(p: &ProjektTab, id: i64) -> Result<Option<ErfassungsEntwurf>, Str
     }
     let fundstelle = p.projekt.fundstelle(id).map_err(|e| e.to_string())?;
     let aus_lesepult = fundstelle.as_ref().is_some_and(|f| f.lesepult.is_some());
+    // was nur im Lesepult zu klären ist, lässt sich hier nicht als geprüft markieren
+    let pruefbar = fundstelle.as_ref().is_some_and(|f| match f.pruefstand {
+        Pruefstand::Geprueft => false,
+        Pruefstand::Unsicher => f.lesepult.is_none(),
+        Pruefstand::KiUngeprueft | Pruefstand::KiUnsicher => true,
+    });
     let lesepult_angaben = fundstelle.as_ref().map(eigene_angaben).unwrap_or_default();
     let pruefgruende = fundstelle
         .filter(|f| f.status_pruefen)
@@ -124,6 +130,7 @@ fn entwurf_von(p: &ProjektTab, id: i64) -> Result<Option<ErfassungsEntwurf>, Str
         .unwrap_or_default();
     Ok(Some(ErfassungsEntwurf {
         aus_pruefen: false,
+        pruefbar,
         aus_lesepult,
         lesepult_angaben,
         pruefgruende,
@@ -182,6 +189,9 @@ pub fn update(app: &mut App, m: Message) {
                 .or(p.quellen.first().map(|q| q.id));
                 let haus = match (p.workspace, &p.haus) {
                     (Workspace::Haeuser, Some(h)) => h.nr.clone(),
+                    (Workspace::Karte, _) => p
+                        .haus_neben_der_karte()
+                        .map_or_else(String::new, |h| h.nr.clone()),
                     _ => String::new(),
                 };
                 p.erfassung = Some(ErfassungsEntwurf {
@@ -195,6 +205,7 @@ pub fn update(app: &mut App, m: Message) {
                     gebaeude: Vec::new(),
                     gebaeude_arten: gebaeude_arten(p),
                     aus_pruefen: false,
+                    pruefbar: false,
                     pruefgruende: Vec::new(),
                     aus_lesepult: false,
                     lesepult_angaben: Vec::new(),
@@ -376,7 +387,7 @@ fn speichern(
         .erfassung
         .as_ref()
         .ok_or(tr!("Keine Fundstelle offen.", "No source entry open."))?;
-    let aus_pruefen = entwurf.aus_pruefen;
+    let (aus_pruefen, pruefbar) = (entwurf.aus_pruefen, entwurf.pruefbar);
     let e = erfassung(entwurf)?;
     let was = match (aus_pruefen, id.is_some()) {
         (true, _) => tr!("Fundstelle berichtigen", "Correct source entry"),
@@ -402,6 +413,8 @@ fn speichern(
                     "Corrected and marked as reviewed. On to the next entry."
                 )
                 .into()
+            } else if !pruefbar {
+                tr!("Berichtigt.", "Corrected.").into()
             } else {
                 tr!(
                     "Berichtigt. Die Stelle bleibt zu prüfen.",
@@ -423,9 +436,12 @@ fn speichern(
         ))?;
     match &f.haus {
         Some(nr) => {
-            p.workspace = Workspace::Haeuser;
-            p.haus = p.projekt.haus_ansicht(nr).map_err(|e| e.to_string())?;
-            p.auswahl = None;
+            // neben der Karte bearbeitet: Dort geht es weiter, `neu_laden` frischt das Haus auf
+            if p.haus_neben_der_karte().is_none_or(|h| h.nr != *nr) {
+                p.workspace = Workspace::Haeuser;
+                p.haus = p.projekt.haus_ansicht(nr).map_err(|e| e.to_string())?;
+                p.auswahl = None;
+            }
         }
         None => {
             p.workspace = Workspace::Quellen;
@@ -803,7 +819,7 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
             .on_press(Message::ErfAbbrechen),
         button(t(tr!("Speichern", "Save")))
             .padding([7, 16])
-            .style(if e.aus_pruefen {
+            .style(if e.pruefbar {
                 stil::knopf
             } else {
                 stil::knopf_primaer
@@ -811,7 +827,7 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
             .on_press(Message::ErfSpeichern),
     ]
     .spacing(8);
-    if e.aus_pruefen {
+    if e.pruefbar {
         knoepfe = knoepfe.push(
             button(t(tr!(
                 "Speichern und als geprüft markieren",
@@ -843,7 +859,7 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
     let mut spalte = column![kopf].spacing(16).max_width(1180);
     if !e.pruefgruende.is_empty() {
         let mut gruende = column![halbfett(
-            if e.aus_lesepult {
+            if e.aus_lesepult && !e.pruefbar {
                 tr!("Offen im Lesepult", "Open in Lesepult")
             } else {
                 tr!("Zu prüfen", "Needs review")
@@ -859,7 +875,7 @@ pub fn maske<'a>(p: &'a ProjektTab, e: &'a ErfassungsEntwurf) -> Element<'a, Mes
                     .style(stil::bernstein),
             );
         }
-        gruende = gruende.push(klein(if e.aus_lesepult {
+        gruende = gruende.push(klein(if e.aus_lesepult && !e.pruefbar {
             tr!("Wird im Lesepult am Foto geklärt; der Vermerk verschwindet danach von selbst.", "Will be settled in Lesepult using the photo; the note then disappears by itself.")
         } else {
             tr!("Im Originaltext nachsehen, was gemeint ist, und unten berichtigen. Nichts ergänzen, was dort nicht steht.", "Check the original text to see what is meant and correct it below. Do not add anything that is not there.")

@@ -112,6 +112,12 @@ fn gebaeude_werden_gespeichert() {
         ]
     );
     let w = kern::wertgeschichte(&h);
+    // „ges. 70“ ist unklar: Die Stelle zählt erst, wenn sie geprüft ist
+    assert!(w.quellen[0].unsicher);
+    assert_eq!(w.quellen[0].summe, [0, 0]);
+    p.als_geprueft(h.quellen[0].fundstellen[0].id).unwrap();
+    let h = p.haus_ansicht("102").unwrap().unwrap();
+    let w = kern::wertgeschichte(&h);
     assert_eq!(w.quellen[0].summe, [1600, 1900]);
     assert!(!w.quellen[0].vollstaendig);
 }
