@@ -868,11 +868,34 @@ impl<'a> Lauf<'a, '_> {
         Some(f)
     }
 
-    /// Prüfstatus, vermutetes Haus und Platz: Das klärt nur das Lesepult, hier folgt es immer.
+    /// Hat ein Mensch genau diesen von einer KI gelesenen Eintrag hier schon geprüft?
+    fn hier_geprueft(&self, e: &Eintrag) -> Result<bool> {
+        if e.ki.is_none() {
+            return Ok(false);
+        }
+        let summe: Option<String> = self
+            .s
+            .tx
+            .query_row(
+                "SELECT geprueft_hier FROM lesepult_eintraege WHERE kennung = ?1",
+                [&e.kennung],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        Ok(summe.is_some_and(|s| s == e.summe()))
+    }
+
+    /// Prüfstatus, vermutetes Haus und Platz: Das klärt das Lesepult, hier folgt es. Nur was eine
+    /// KI gelesen und ein Mensch hier geprüft hat, bleibt geprüft, bis sich der Inhalt ändert.
     fn kopf_schreiben(&self, e: &Eintrag, platz: usize, fundstelle: i64) -> Result<bool> {
         let gruende = pruefgruende(self.inhalt, e);
         let grund = (!gruende.is_empty()).then(|| gruende.join(TRENNER));
-        let status = if gruende.is_empty() { "ok" } else { "pruefen" };
+        let status = if gruende.is_empty() || self.hier_geprueft(e)? {
+            "ok"
+        } else {
+            "pruefen"
+        };
         // `zeilen_von` ordnet die Fundstellen einer Quelle; ohne `zeilen_bis` zeigt es niemand an
         let n = self.s.tx.execute(
             "UPDATE citations SET status = ?1, pruefgrund = ?2 WHERE id = ?3 \
@@ -894,13 +917,19 @@ impl<'a> Lauf<'a, '_> {
         stand: &Felder,
     ) -> Result<()> {
         let haus = e.haus.as_ref();
+        let ki_offen = match &e.ki {
+            None => None,
+            Some(k) => Some(!k.geprueft && !self.hier_geprueft(e)?),
+        };
         self.s.tx.execute(
             "INSERT INTO lesepult_eintraege (kennung, herkunft, citation_id, band, seite, platz, \
-             haus_vermutet, haus_grund, stand, zaehlt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+             haus_vermutet, haus_grund, stand, zaehlt, ki_offen, ki_programm, inhalt_summe) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
              ON CONFLICT (kennung) DO UPDATE SET band = excluded.band, seite = excluded.seite, \
              platz = excluded.platz, haus_vermutet = excluded.haus_vermutet, \
              haus_grund = excluded.haus_grund, entfallen = 0, stand = excluded.stand, \
-             zaehlt = excluded.zaehlt",
+             zaehlt = excluded.zaehlt, ki_offen = excluded.ki_offen, \
+             ki_programm = excluded.ki_programm, inhalt_summe = excluded.inhalt_summe",
             params![
                 e.kennung,
                 self.herkunft,
@@ -912,6 +941,9 @@ impl<'a> Lauf<'a, '_> {
                 haus.and_then(|h| h.grund.as_deref()),
                 als_text(stand),
                 zeilen::zaehlt(self.inhalt, e),
+                ki_offen,
+                e.ki.as_ref().and_then(|k| k.programm.as_deref()),
+                e.summe(),
             ],
         )?;
         Ok(())
@@ -1171,6 +1203,8 @@ impl<'a> Lauf<'a, '_> {
                     eintrag_feld_schreiben(self.s, fid, feld, n.map(String::as_str))?;
                     geaendert = true;
                 }
+                // nur der Fundort zum Anzeigen: Wer ihn hier benannt hat („Nr. 12“), behält ihn
+                Fall::Fragen if feld == "angabe" => {}
                 Fall::Fragen => {
                     self.feld_fragen("eintrag", &e.kennung, feld, a, h, n)?;
                     stand.remove(feld);

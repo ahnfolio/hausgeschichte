@@ -1,13 +1,12 @@
 //! Workspace Prüfen: ein Prüfgrund nach dem anderen, Originaltext mit markierter Zeile.
 
-use iced::widget::{
-    Space, button, column, container, responsive, row, scrollable, text, text_input,
-};
+use iced::widget::{Space, button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Length};
 use kern::{FundstelleDetail, NennungDetail};
 
+use crate::anordnung::{Bereich, Breite, Teil};
 use crate::anzeige;
-use crate::app::{App, Message, ProjektTab};
+use crate::app::{App, KiAuswahl, Message, ProjektTab};
 use crate::stil;
 use crate::ui::{self, halbfett, klein, pfad, symbol, t};
 
@@ -43,7 +42,7 @@ pub fn update(app: &mut App, m: Message) {
     match m {
         Message::PruefenQuelle(q) => {
             p.pruef_quelle = q;
-            p.pruef_durchgang = None;
+            p.pruef_ki = None;
             p.pruef_pos = 0;
         }
         Message::PruefenGehe(i) => p.pruef_pos = i,
@@ -122,8 +121,8 @@ pub fn update(app: &mut App, m: Message) {
 /// Filter der Prüfliste nach Quelle („Alle“ und je Quelle mit offenen Fundstellen).
 pub fn quellen_filter(p: &ProjektTab) -> Element<'_, Message> {
     let alle = p.quellen.iter().map(|q| q.pruefen).sum::<u64>();
-    let durchgang = p
-        .pruef_durchgang
+    let ki = p
+        .pruef_ki
         .filter(|_| p.pruef_art == crate::app::PruefArt::Fundstellen);
     let mut filter = row![
         button(
@@ -132,26 +131,27 @@ pub fn quellen_filter(p: &ProjektTab) -> Element<'_, Message> {
                 .font(stil::SANS)
         )
         .padding([4, 10])
-        .style(stil::filter(
-            p.pruef_quelle.is_none() && durchgang.is_none()
-        ))
+        .style(stil::filter(p.pruef_quelle.is_none() && ki.is_none()))
         .on_press(Message::PruefenQuelle(None))
     ]
     .spacing(6);
-    if let Some(d) = durchgang {
+    if let Some(auswahl) = ki {
+        let n = p.pruef_liste.len();
+        let (name, m) = match auswahl {
+            KiAuswahl::Durchgang(d) => (
+                trf!("KI, Durchgang {d}: {n}", "AI, pass {d}: {n}"),
+                Message::KiDurchgangPruefen(d),
+            ),
+            KiAuswahl::Lesepult => (
+                trf!("KI im Lesepult: {n}", "AI in Lesepult: {n}"),
+                Message::KiLesepultPruefen,
+            ),
+        };
         filter = filter.push(
-            button(
-                text(trf!(
-                    "KI, Durchgang {d}: {}",
-                    "AI, pass {d}: {}",
-                    p.pruef_liste.len()
-                ))
-                .size(13)
-                .font(stil::SANS),
-            )
-            .padding([4, 10])
-            .style(stil::filter(true))
-            .on_press(Message::KiDurchgangPruefen(d)),
+            button(text(name).size(13).font(stil::SANS))
+                .padding([4, 10])
+                .style(stil::filter(true))
+                .on_press(m),
         );
     }
     for q in p.quellen.iter().filter(|q| q.pruefen > 0) {
@@ -170,15 +170,7 @@ pub fn quellen_filter(p: &ProjektTab) -> Element<'_, Message> {
     filter.wrap().vertical_spacing(6).into()
 }
 
-/// Breite der Liste links, wenn genug Platz ist.
-const SEITE_BREIT: f32 = 300.0;
-
-/// Breite der Liste links in einem Bereich mit `breite` Punkten.
-pub(crate) fn seite_breite(breite: f32) -> f32 {
-    (breite * 0.28).clamp(220.0, SEITE_BREIT)
-}
-
-fn warteschlange(p: &ProjektTab, breite: f32) -> Element<'_, Message> {
+fn warteschlange(p: &ProjektTab) -> Element<'_, Message> {
     let mut liste = column![];
     for (i, k) in p.pruef_liste.iter().enumerate() {
         let erster = k
@@ -216,9 +208,8 @@ fn warteschlange(p: &ProjektTab, breite: f32) -> Element<'_, Message> {
         ui::linie(),
         scrollable(liste).height(Length::Fill)
     ])
-    .width(breite)
+    .width(Length::Fill)
     .height(Length::Fill)
-    .style(stil::grund_hell)
     .into()
 }
 
@@ -307,11 +298,7 @@ fn name_felder<'a>(p: &'a ProjektTab, n: &'a NennungDetail) -> Element<'a, Messa
     .into()
 }
 
-fn grund_karte<'a>(
-    p: &'a ProjektTab,
-    f: &'a FundstelleDetail,
-    breite: f32,
-) -> Element<'a, Message> {
+fn grund_karte<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail) -> Element<'a, Message> {
     let n = f.pruefgruende.len();
     let grund = f
         .pruefgruende
@@ -361,6 +348,17 @@ fn grund_karte<'a>(
             .font(stil::SANS)
             .style(stil::text2),
     );
+    inhalt = inhalt.push(klein(if f.pruefstand.zaehlt() {
+        tr!(
+            "Zählt schon. Mit dem Original vergleichen und bestätigen oder berichtigen.",
+            "Already counts. Compare it with the original and confirm or correct it."
+        )
+    } else {
+        tr!(
+            "Zählt erst, wenn du es geprüft hast.",
+            "Only counts once you have reviewed it."
+        )
+    }));
 
     // „Vertauschen“ bei vermutlich vertauschten Namen
     if grund.starts_with(kern::pruefarten::ART_VERTAUSCHT)
@@ -484,51 +482,61 @@ fn grund_karte<'a>(
         ui::linie(),
         container(fuss).padding([14, 18]),
     ])
-    .width(breite)
+    .width(Length::Fill)
     .height(Length::Fill)
     .style(stil::weiss)
     .into()
 }
 
-pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
+pub fn teile(p: &ProjektTab) -> Vec<Teil<'_>> {
     match p.pruef_art {
-        crate::app::PruefArt::Namen => return crate::namen::ansicht(p),
-        crate::app::PruefArt::Arten => return crate::pruefarten::ansicht(p),
-        crate::app::PruefArt::Personen => return crate::personen::ansicht(p),
-        crate::app::PruefArt::Regeln => return crate::regeln::ansicht(p),
-        crate::app::PruefArt::Ki => return crate::ki::ansicht(p),
-        crate::app::PruefArt::Familien => return crate::familien::ansicht(p),
-        crate::app::PruefArt::Lesepult => return crate::lesepult::ansicht(p),
+        crate::app::PruefArt::Namen => return crate::namen::teile(p),
+        crate::app::PruefArt::Arten => return crate::pruefarten::teile(p),
+        crate::app::PruefArt::Personen => return crate::personen::teile(p),
+        crate::app::PruefArt::Regeln => return crate::regeln::teile(p),
+        crate::app::PruefArt::Ki => return crate::ki::teile(p),
+        crate::app::PruefArt::Familien => return crate::familien::teile(p),
+        crate::app::PruefArt::Lesepult => return crate::lesepult::teile(p),
         crate::app::PruefArt::Fundstellen => {}
     }
     let Some(f) = &p.pruef_aktuell else {
-        return row![
-            warteschlange(p, SEITE_BREIT),
-            ui::trenner(10000.0),
-            container(
-                column![
-                    halbfett(tr!("Nichts zu prüfen", "Nothing to review"), 22),
-                    t(tr!(
-                        "Alle Fundstellen dieser Auswahl sind geprüft.",
-                        "All source entries in this selection have been reviewed."
-                    ))
-                ]
-                .spacing(6)
-            )
-            .padding(40),
-        ]
-        .into();
+        return vec![
+            Teil::liste(warteschlange(p)),
+            Teil::mitte(
+                tr!("Fundstelle", "Source entry"),
+                container(
+                    column![
+                        halbfett(tr!("Nichts zu prüfen", "Nothing to review"), 22),
+                        t(tr!(
+                            "Alle Fundstellen dieser Auswahl sind geprüft.",
+                            "All source entries in this selection have been reviewed."
+                        ))
+                    ]
+                    .spacing(6),
+                )
+                .padding(40),
+            ),
+        ];
     };
-    // Schmale Fenster: Die Seiten geben Platz ab, damit die Mitte lesbar bleibt.
-    responsive(move |platz| fundstelle(p, f, platz.width)).into()
+    vec![
+        Teil::liste(warteschlange(p)),
+        Teil::mitte(tr!("Fundstelle", "Source entry"), fundstelle(p, f)),
+        Teil::neu(
+            Bereich::Daneben,
+            "grund",
+            tr!("Prüfgrund", "Reason for review"),
+            Breite::Anteil(0.4, 320.0, 420.0),
+            grund_karte(p, f),
+        ),
+    ]
 }
 
-fn fundstelle<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail, breite: f32) -> Element<'a, Message> {
+fn fundstelle<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail) -> Element<'a, Message> {
     let jetzt = f
         .pruefgruende
         .get(p.grund_pos)
         .and_then(|g| pruefgrund_zeile(&f.original, g));
-    let mitte = column![
+    column![
         column![
             klein(trf!(
                 "Fundstelle {} von {}",
@@ -538,10 +546,15 @@ fn fundstelle<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail, breite: f32) -> El
             )),
             row![
                 halbfett(format!("{}, {}", f.quelle_titel, f.angabe), 22),
-                f.von_ki.then(|| crate::ki::marke(true)),
+                f.lesepult
+                    .as_ref()
+                    .map(|_| crate::lesepult::marke(f.lesepult_offen())),
+                crate::ki::marke(f.pruefstand, f.von_ki),
             ]
             .spacing(10)
-            .align_y(Alignment::Center),
+            .align_y(Alignment::Center)
+            .wrap()
+            .vertical_spacing(4),
             text(trf!(
                 "{}{}. Der Punkt am Rand markiert Zeilen mit offenem Prüfgrund.",
                 "{}{}. The dot at the edge marks lines with an open reason for review.",
@@ -565,13 +578,6 @@ fn fundstelle<'a>(p: &'a ProjektTab, f: &'a FundstelleDetail, breite: f32) -> El
     ]
     .spacing(12)
     .padding([20, 24])
-    .width(Length::Fill);
-    row![
-        warteschlange(p, seite_breite(breite)),
-        ui::trenner(10000.0),
-        mitte,
-        ui::trenner(10000.0),
-        grund_karte(p, f, (breite * 0.4).clamp(320.0, 420.0))
-    ]
+    .width(Length::Fill)
     .into()
 }

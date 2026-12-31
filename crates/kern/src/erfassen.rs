@@ -397,7 +397,8 @@ pub(crate) fn aufraeumen(s: &Schreiber) -> Result<()> {
         "DELETE FROM houses WHERE id NOT IN (SELECT haus_id FROM citations WHERE haus_id IS NOT NULL) \
          AND id NOT IN (SELECT haus_id FROM events WHERE haus_id IS NOT NULL) \
          AND id NOT IN (SELECT haus_id FROM buildings WHERE haus_id IS NOT NULL) \
-         AND id NOT IN (SELECT haus_id FROM plan_flaechen WHERE haus_id IS NOT NULL)",
+         AND id NOT IN (SELECT haus_id FROM plan_flaechen WHERE haus_id IS NOT NULL) \
+         AND id NOT IN (SELECT haus_id FROM plan_zeichnung_haeuser)",
         [],
     )?;
     Ok(())

@@ -39,25 +39,33 @@ pub(crate) fn quelle_aendern_in(conn: &Connection, id: i64, q: &NeueQuelle) -> R
 }
 
 impl Projekt {
-    /// Setzt die Fundstelle auf „ok“. Der Prüfgrund bleibt als Vermerk erhalten.
+    /// Ein Mensch hat die Fundstelle geprüft. Der Prüfgrund bleibt als Vermerk erhalten.
     pub fn als_geprueft(&mut self, fundstelle: i64) -> Result<()> {
-        let aus_lesepult: bool = self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM lesepult_fundstellen WHERE id = ?1)",
+        // Was eine KI dort gelesen hat, darf ein Mensch auch hier prüfen
+        let nur_dort: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM lesepult_eintraege WHERE citation_id = ?1 AND ki_offen IS NOT 1)",
             [fundstelle],
             |r| r.get(0),
         )?;
-        if aus_lesepult {
+        if nur_dort {
             return Err(Fehler::Ungueltig(
                 tr!("Offenes aus dem Lesepult wird im Lesepult geklärt. Der Vermerk verschwindet dann \
                  von selbst.", "What is open from Lesepult is settled in Lesepult. The note then disappears by itself.")
                     .into(),
             ));
         }
-        self.conn.execute(
-            "UPDATE citations SET status = 'ok' WHERE id = ?1",
-            [fundstelle],
-        )?;
-        Ok(())
+        self.transaktion(|s| {
+            s.tx.execute(
+                "UPDATE citations SET status = 'ok' WHERE id = ?1",
+                [fundstelle],
+            )?;
+            s.tx.execute(
+                "UPDATE lesepult_eintraege SET ki_offen = 0, geprueft_hier = inhalt_summe \
+                 WHERE citation_id = ?1",
+                [fundstelle],
+            )?;
+            Ok(())
+        })
     }
 
     /// Ändert Vor- und Nachnamen einer Person (wirkt auf alle ihre Nennungen).

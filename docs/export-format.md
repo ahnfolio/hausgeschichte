@@ -10,6 +10,8 @@
 |---|---|
 | erste Fassung | `quellen`, `haeuser` mit `fundstellen` |
 | Issue #7 | `zaehlungen`, `zuordnungen`, `personen`, `plaene`; je Quelle `abschrift_von`; je Haus `zaehlung` und `besitzerfolge`; je Fundstelle `pruefgrund`; je Nennung `person_id` |
+| KI zählt mit | `unsicher` je Fundstelle und Beleg, `gesichert` je Besitzer; `ab`, `bis` und `genannt` ohne Unsicheres; `von_ki` auch bei Fundstellen, die im Lesepult eine KI gelesen hat |
+| Karte zeichnen | je Plan `zeichnungen` (Grundstücke und Straßen) |
 
 ## Aufbau
 
@@ -110,6 +112,14 @@
       ],
       "beschriftungen": [
         { "text": "Hauptstraße", "x": 600.0, "y": 300.0, "groesse": 12.0, "winkel": -8.5 }
+      ],
+      "zeichnungen": [
+        { "art": "grundstueck", "name": "Fl.-Nr. 112", "haeuser": ["180"],
+          "punkte": [[400.0, 210.0], [460.0, 210.0], [460.0, 270.0], [400.0, 270.0]],
+          "breiten": [], "von": null, "bis": 1861 },
+        { "art": "strasse", "name": "Kirchgasse", "haeuser": [],
+          "punkte": [[380.0, 280.0], [600.0, 275.0]], "breiten": [8.0, 12.0],
+          "von": null, "bis": null }
       ] }
   ]
 }
@@ -156,7 +166,8 @@
 - `zeilen`: erste und letzte Zeile in der Abschrift (Tabellenzeilen wie in LibreOffice), oder `null`.
 - `status`: `ok` oder `pruefen`, wenn eine Deutung unsicher ist. Die Website kennzeichnet solche Angaben als „Lesung unsicher“.
 - `pruefgrund`: die offenen Prüfgründe als Liste, etwa `["unbekannter Zusatz: Ki. („Killian Graus Ki.“)", "Zeile 3: nicht zugeordnet"]`; leer bei `ok`. Ein Grund kann am Ende in „(„…“)“ den Namen nennen, an dem er auffiel.
-- `von_ki`: `true`, wenn eine KI die Fundstelle eingetragen hat, sonst `false`. Zusammen mit `status: "pruefen"` hat sie noch kein Mensch bestätigt.
+- `von_ki`: `true`, wenn eine KI die Fundstelle eingetragen hat, sonst `false`. Auch, wenn eine KI sie im Lesepult gelesen hat.
+- `unsicher`: `true`, wenn die Fundstelle erst nach dem Prüfen zählen soll, gleich ob eine KI oder ein Mensch sie eingetragen hat. Was eine KI ohne Zweifel eingetragen hat, steht mit `status: "pruefen"`, aber `unsicher: false` da: Es zählt und gehört als „KI, ungeprüft“ gekennzeichnet.
 - `original`: der Wortlaut der Abschrift, eine Zeile pro Eintrag, Spalten mit Tabulator getrennt.
 - `lage`: Lagehinweise aus der Quelle („in der Kirchgasse“), oder `null`.
 - `bemerkung`: Inhalt der Bemerkungsspalte, ungedeutet, oder `null`.
@@ -193,8 +204,9 @@ Jede Person steht einmal, mit allen ihren Nennungen als Belegen, über alle Quel
   - `berufe`: alle genannten Berufe, in der Reihenfolge der Nennung.
   - `ab`: frühestes Jahr eines Eintritts, `bis`: spätestes Jahr eines Austritts; sonst `null`.
   - `genannt`: `[kleinstes, größtes]` Jahr der übrigen Nennungen, nur wenn die Quelle ein Jahr angibt, sonst `null`.
+  - `gesichert`: `false`, wenn alle Belege noch unsicher sind. Sonst stammen `ab`, `bis` und `genannt` nur aus den sicheren.
   - `zeitraum_quellen`: `[frühestes von, spätestes bis]` der Quellen mit Belegen, oder `null`. Ein Anhaltspunkt, keine Besitzzeit.
-  - `belege`: die Nennungen in der Reihenfolge der Folge, je mit `quelle` (`id`), `angabe`, `rolle`, `jahr`, `name_original` und `als`: der Hausverweis, wenn die Fundstelle bei einem anderen Haus steht (frühere Nummer in einer anderen Zählung), sonst `null`. `ki_offen` ist `true`, wenn eine KI die Fundstelle eingetragen und noch kein Mensch sie bestätigt hat. Über `quelle`, `angabe` und das Haus (`als` oder das eigene) findet man die Fundstelle in `haeuser`.
+  - `belege`: die Nennungen in der Reihenfolge der Folge, je mit `quelle` (`id`), `angabe`, `rolle`, `jahr`, `name_original` und `als`: der Hausverweis, wenn die Fundstelle bei einem anderen Haus steht (frühere Nummer in einer anderen Zählung), sonst `null`. `ki_offen` ist `true`, wenn eine KI die Fundstelle eingetragen und noch kein Mensch sie bestätigt hat, `unsicher` wie bei der Fundstelle. Über `quelle`, `angabe` und das Haus (`als` oder das eigene) findet man die Fundstelle in `haeuser`.
 
 **Zuordnung**
 - `alt`, `neu`: Hausverweise auf die frühere und die spätere Nummer. Meist stehen beide Häuser in `haeuser`; ein Haus ohne Fundstelle fehlt dort.
@@ -215,6 +227,7 @@ Jede Person steht einmal, mit allen ihren Nennungen als Belegen, über alle Quel
 - `rahmen`: sichtbarer Ausschnitt in Plankoordinaten `[x, y, Breite, Höhe]`, passend als SVG-`viewBox`.
 - `flaechen`: die Flächen in Zeichenfolge (spätere liegen oben).
 - `beschriftungen`: Texte außerhalb der Flächen (Straßennamen, Titel, Hinweise).
+- `zeichnungen`: in der App gezeichnete Grundstücke und Straßen; sie liegen unter den Häusern, die Straßen zuunterst.
 
 Die Grundlage selbst (SVG oder Bild) steht nicht im Export; bei einem Bild sind die Plankoordinaten Pixel, und ohne das Bild bleiben nur die gesetzten Punkte. Bei einer SVG lässt sich der Plan aus `rahmen`, `flaechen` und `beschriftungen` zeichnen.
 
@@ -227,6 +240,14 @@ Die Grundlage selbst (SVG oder Bild) steht nicht im Export; bei einem Bild sind 
 - `name`: Name eines besonderen Gebäudes, oder `null`.
 - `text`: Lage der Beschriftung `[x, y]` (Mitte des Textes), oder `null`.
 - `von`, `bis`: Gültigkeit der Fläche in Jahren, oder `null`.
+
+**Zeichnung**
+- `art`: `grundstueck` oder `strasse`.
+- `name`: Straßenname, beim Grundstück Name oder Flurnummer, oder `null`.
+- `haeuser`: Hausnummern in der Zählung des Plans, zu denen das Grundstück gehört; nur Häuser, die in `haeuser` oben stehen. Bei Straßen leer.
+- `punkte`: Ecken des Grundstücks (Vieleck, ohne Wiederholung der ersten) oder Mittellinie der Straße.
+- `breiten`: Breite der Straße an jedem Punkt, dazwischen gleichmäßig; beim Grundstück leer.
+- `von`, `bis`: gibt es seit diesem Jahr und bis vor dieses Jahr, oder `null`.
 
 **Beschriftung**
 - `text`; `x`, `y`: geschätzte Mitte des Textes (zeichnen mit `text-anchor="middle"` und `dominant-baseline="central"`); `groesse`: Schriftgröße in Plankoordinaten; `winkel`: Drehung in Grad im Uhrzeigersinn um diesen Punkt.

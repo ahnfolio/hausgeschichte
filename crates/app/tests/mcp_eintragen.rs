@@ -66,6 +66,8 @@ fn ohne_freigabe_schreibt_kein_werkzeug() {
         "fundstellen_eintragen",
         "eintrag_berichtigen",
         "vorschlagen",
+        "aendern",
+        "aenderung_zuruecknehmen",
     ];
     for name in alle {
         let f = rufen(&d.q, name, json!({})).unwrap_err();
@@ -347,4 +349,161 @@ fn personen_entscheidet_der_nutzer() {
     assert_eq!(verschiedene(&d.q)["insgesamt"], 2);
     let g = rufen(&d.q, "personen_vergleichen", json!({"personen": b})).unwrap();
     assert_eq!(g["nicht_dieselbe_person"][0]["grund"], "Vater und Sohn");
+}
+
+#[test]
+fn aendern_gilt_sofort_und_laesst_sich_zuruecknehmen() {
+    let mut d = dorf(true);
+    let nr = beginnen(&d);
+    let l = rufen(&d.q, "personen_vergleichen", json!({})).unwrap();
+    let paar = l["faelle"][0]["hinweise"][0]["personen"].clone();
+    let verschiedene = |q: &Quellen| {
+        rufen(q, "personen_vergleichen", json!({"liste": "verschieden"})).unwrap()["insgesamt"]
+            .clone()
+    };
+    let a = json!({"durchgang": nr, "art": "verschieden", "personen": paar, "begruendung": "zwei Höfe"});
+    let r = rufen(&d.q, "aendern", a.clone()).unwrap();
+    assert_eq!(r["geaendert"], true);
+    assert_eq!(verschiedene(&d.q), 1, "gilt sofort");
+    let g = rufen(&d.q, "durchgang_lesen", json!({"durchgang": nr})).unwrap();
+    assert_eq!(g["ungepruefte_aenderungen"][0]["begruendung"], "zwei Höfe");
+    assert_eq!(g["davon_aenderungen_ungeprueft"], 1);
+
+    // die KI nimmt ihre eigene zurück und darf es danach noch einmal
+    let weg = json!({"durchgang": nr, "aenderung": r["aenderung"]});
+    rufen(&d.q, "aenderung_zuruecknehmen", weg.clone()).unwrap();
+    assert_eq!(verschiedene(&d.q), 0);
+    rufen(&d.q, "aenderung_zuruecknehmen", weg).unwrap_err();
+    let r = rufen(&d.q, "aendern", a).unwrap();
+    assert_eq!(r["geaendert"], true);
+
+    // was ein Mensch eingetragen hat, bleibt: nur ein Vorschlag
+    let fs = d
+        .app
+        .projekt()
+        .unwrap()
+        .fundstellen
+        .iter()
+        .find(|f| !f.pruefen)
+        .unwrap()
+        .id;
+    let r = rufen(
+        &d.q,
+        "aendern",
+        json!({"durchgang": nr, "art": "fundstelle_loeschen", "fundstelle": fs, "begruendung": "doppelt"}),
+    )
+    .unwrap();
+    assert_eq!(r["geaendert"], false);
+    assert!(r["vorschlag"].is_i64() && r["warum"].is_string());
+
+    // in der App steht es zum Prüfen da
+    let _ = d.app.update(Message::FremdPruefen);
+    let p = d.app.projekt().unwrap();
+    assert_eq!((p.ki_aenderungen.len(), p.vorschlaege.len()), (1, 1));
+    assert_eq!(hausgeschichte_app::ki::offen(p), 2);
+}
+
+#[test]
+fn karte_lesen_und_vorschlagen() {
+    use kern::karte::NeuerPlan;
+    use kern::{NeueZeichnung, ZeichnungAngaben, ZeichnungArt};
+    let d = dorf(true);
+    let pfad = d.app.projekt().unwrap().pfad.clone();
+    let leer = rufen(&d.q, "karten_auflisten", json!({})).unwrap();
+    assert_eq!(leer["karten"], json!([]));
+    assert!(rufen(&d.q, "karte_lesen", json!({})).is_err());
+
+    let mut p = kern::Projekt::oeffnen(&pfad).unwrap();
+    let zaehlung = p.zaehlungen().unwrap()[0].id;
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50">
+      <path d="M10 10 h10 v10 h-10 z" fill="#ff5555"/><text x="13" y="17" style="font-size:4px">55</text></svg>"##;
+    let plan = p
+        .plan_importieren_svg(
+            &NeuerPlan {
+                name: "Ortsplan".into(),
+                zaehlung_id: zaehlung,
+                jahr: Some(1833),
+                ..Default::default()
+            },
+            svg,
+        )
+        .unwrap()
+        .plan_id;
+    let mut zeichne = |art, punkte: &[[f64; 2]], bis| {
+        p.zeichnung_anlegen(
+            plan,
+            &NeueZeichnung {
+                art,
+                punkte: punkte.to_vec(),
+                breiten: if art == ZeichnungArt::Strasse {
+                    vec![4.0; punkte.len()]
+                } else {
+                    Vec::new()
+                },
+                angaben: ZeichnungAngaben {
+                    bis,
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap()
+    };
+    let grund = ZeichnungArt::Grundstueck;
+    let a = zeichne(
+        grund,
+        &[[5.0, 5.0], [25.0, 5.0], [25.0, 25.0], [5.0, 25.0]],
+        None,
+    );
+    let b = zeichne(
+        grund,
+        &[[25.0, 5.0], [45.0, 5.0], [45.0, 25.0], [25.0, 25.0]],
+        Some(1861),
+    );
+    let s = zeichne(ZeichnungArt::Strasse, &[[0.0, 30.0], [90.0, 30.0]], None);
+    drop(p);
+
+    let k = &rufen(&d.q, "karten_auflisten", json!({})).unwrap()["karten"][0];
+    assert_eq!(k["name"], "Ortsplan");
+    assert_eq!(k["grundstuecke"], 2);
+    let k = rufen(&d.q, "karte_lesen", json!({})).unwrap();
+    assert_eq!(k["haeuser"], json!(["55"]));
+    assert_eq!(k["grundstuecke"][0]["grenzt_an"], json!([b]));
+    assert_eq!(k["strassen"][0]["zeichnung"], s);
+    let k = rufen(&d.q, "karte_lesen", json!({"jahr": 1861})).unwrap();
+    assert_eq!(k["insgesamt"], 1);
+
+    let durchgang = beginnen(&d);
+    let mut wunsch = json!({
+        "durchgang": durchgang, "art": "karte_aendern", "zeichnung": a,
+        "begruendung": "Urbar, S. 4: Hofraite zu Nr. 55, Flurnummer 112",
+        "neu": {"name": "Fl.-Nr. 112", "haeuser": ["55"], "von": 1817},
+    });
+    // Auch „aendern“ gilt nicht sofort: Gezeichnet hat es ein Mensch
+    let r = rufen(&d.q, "aendern", wunsch.clone()).unwrap();
+    assert_eq!(r["geaendert"], false);
+    let mut p = kern::Projekt::oeffnen(&pfad).unwrap();
+    assert_eq!(p.zeichnung(a).unwrap().unwrap().name, None);
+    let v = &p.vorschlaege().unwrap()[0];
+    assert_eq!(v.titel, "Grundstück ohne Haus");
+    assert_eq!(v.zeilen.len(), 3, "{:?}", v.zeilen);
+    let id = v.id;
+    p.vorschlag_annehmen(id).unwrap();
+    let z = p.zeichnung(a).unwrap().unwrap();
+    assert_eq!(z.name.as_deref(), Some("Fl.-Nr. 112"));
+    assert_eq!((z.haeuser[0].1.as_str(), z.von), ("55", Some(1817)));
+    drop(p);
+
+    wunsch["neu"] = json!({"haeuser": ["9999"]});
+    assert!(
+        rufen(&d.q, "vorschlagen", wunsch.clone())
+            .unwrap_err()
+            .contains("9999")
+    );
+    wunsch["neu"] = json!({"von": null});
+    rufen(&d.q, "vorschlagen", wunsch.clone()).unwrap();
+    wunsch["neu"] = json!({"punkte": []});
+    assert!(
+        rufen(&d.q, "vorschlagen", wunsch).is_err(),
+        "Formen ändert sie nicht"
+    );
 }

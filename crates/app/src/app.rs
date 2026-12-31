@@ -73,6 +73,13 @@ impl Workspace {
     }
 }
 
+/// Einträge einer KI, auf die sich „Prüfen“ beschränkt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KiAuswahl {
+    Durchgang(i64),
+    Lesepult,
+}
+
 /// Was im Workspace Prüfen geprüft wird.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PruefArt {
@@ -161,6 +168,11 @@ pub enum Message {
     KiFreigeben(bool),
     /// Die offenen Fundstellen dieses Durchgangs der Reihe nach prüfen.
     KiDurchgangPruefen(i64),
+    /// Ebenso, was im Lesepult eine KI gelesen hat.
+    KiLesepultPruefen,
+    /// Eine Änderung der KI gelten lassen oder zurücknehmen.
+    KiAenderungPasst(i64),
+    KiAenderungZuruecknehmen(i64),
     /// Vor dem Zurücknehmen fragen; `None` bricht ab.
     KiZuruecknehmenFragen(Option<i64>),
     KiZuruecknehmen {
@@ -273,7 +285,12 @@ pub enum Message {
     FokusWeiter(bool),
     // Tabs und Menüs
     /// Das Fenster ist offen (dann lässt sich die macOS-Menüleiste einrichten).
-    FensterOffen,
+    FensterOffen(iced::window::Id),
+    /// Größe, Lage oder Skalierung eines Fensters ist anders.
+    Fenster(iced::window::Id, crate::anordnung::FensterArt),
+    FensterSchliessen(iced::window::Id),
+    /// Bereiche verschieben, eigene Fenster.
+    Anordnung(crate::anordnung::Nachricht),
     /// Nachsehen, ob ein anderes Programm eine offene Projektdatei geändert hat.
     FremdPruefen,
     AktivenTabSchliessen,
@@ -369,6 +386,13 @@ pub enum Message {
     /// Fläche unter der Maus.
     KarteSchweben(Option<i64>),
     KarteKlick(i64),
+    /// Klick auf ein Grundstück: zeigt das Haus, zu dem es gehört.
+    KarteGrundstueck(i64),
+    /// Zeigt dieses Haus der Zählung des Plans neben der Karte und rückt es in die Mitte.
+    KarteHaus(String),
+    KarteHausZu,
+    /// Das Haus neben der Karte im Bereich Häuser öffnen.
+    KarteHausGross,
     /// Die Karte mit dieser Fläche in der Mitte öffnen (aus der Hausansicht).
     KarteZeigen(i64),
     KarteNummer(String),
@@ -382,6 +406,8 @@ pub enum Message {
     /// Ein von Hand gesetztes Haus zeigen und zum Wegnehmen wählen.
     KarteAnwaehlen(i64),
     KarteWegnehmen,
+    /// Karte bearbeiten.
+    Zeichnen(crate::zeichnen::Nachricht),
 }
 
 /// Eintrag der Prüf-Warteschlange.
@@ -463,6 +489,8 @@ pub struct ErfassungsEntwurf {
     pub gebaeude_arten: Vec<String>,
     /// Aus „Prüfen“ geöffnet: nach dem Speichern zurück in die Prüfliste.
     pub aus_pruefen: bool,
+    /// Lässt sich beim Speichern als geprüft markieren.
+    pub pruefbar: bool,
     /// Prüfgründe der Fundstelle, oben in der Maske angezeigt.
     pub pruefgruende: Vec<String>,
     /// Die bestehende Fundstelle, wie sie beim Öffnen der Maske war.
@@ -533,11 +561,15 @@ pub struct ProjektTab {
     pub quelle_entwurf: Option<QuelleEntwurf>,
     /// Prüfen: Filter auf eine Quelle, Warteschlange, Position, aktueller Prüfgrund.
     pub pruef_quelle: Option<i64>,
-    /// Nur die offenen Fundstellen dieses Durchgangs einer KI.
-    pub pruef_durchgang: Option<i64>,
+    /// Nur diese offenen Fundstellen einer KI.
+    pub pruef_ki: Option<KiAuswahl>,
     /// Prüfen › Von KI: Durchgänge, offene Vorschläge, ob eingetragen werden darf, Rückfrage.
     pub durchgaenge: Vec<kern::Durchgang>,
     pub vorschlaege: Vec<kern::Vorschlag>,
+    /// Was die KI selbst geändert und noch kein Mensch angesehen hat.
+    pub ki_aenderungen: Vec<kern::KiAenderung>,
+    /// Offene Fundstellen, die im Lesepult eine KI gelesen hat.
+    pub lesepult_ki: Vec<i64>,
     pub ki_frei: bool,
     pub ki_zuruecknehmen: Option<i64>,
     pub pruef_liste: Vec<PruefKurz>,
@@ -607,9 +639,13 @@ pub struct ProjektTab {
     pub karte_nummer: String,
     /// Hausnummer, die der nächste Klick auf die Karte setzt.
     pub karte_setzen: Option<String>,
+    /// Neben der Karte steht [`ProjektTab::haus`] statt der Legende.
+    pub karte_haus: bool,
     /// Bild unter dem gewählten Plan, mit dessen Kennung.
     pub plan_bild: Option<(i64, iced::widget::image::Handle)>,
     pub karten_import: Option<karte::KartenImport>,
+    /// Karte bearbeiten: Werkzeug, Auswahl, Entwurf
+    pub zeichnen: crate::zeichnen::Zustand,
     /// Prüfen › Regeln: die Zuordnungsregeln und die Regel im Formular.
     pub regeln: Vec<kern::Zuordnungsregel>,
     pub regel_entwurf: regeln::RegelEntwurf,
@@ -680,9 +716,11 @@ impl ProjektTab {
             fundstellen_nur_pruefen: false,
             quelle_entwurf: None,
             pruef_quelle: None,
-            pruef_durchgang: None,
+            pruef_ki: None,
             durchgaenge: Vec::new(),
             vorschlaege: Vec::new(),
+            ki_aenderungen: Vec::new(),
+            lesepult_ki: Vec::new(),
             ki_frei: false,
             ki_zuruecknehmen: None,
             pruef_liste: Vec::new(),
@@ -733,8 +771,10 @@ impl ProjektTab {
             karte_auswahl: None,
             karte_nummer: String::new(),
             karte_setzen: None,
+            karte_haus: false,
             plan_bild: None,
             karten_import: None,
+            zeichnen: Default::default(),
             regeln: Vec::new(),
             regel_entwurf: regeln::RegelEntwurf::default(),
             nachzuladen: None,
@@ -966,7 +1006,7 @@ impl ProjektTab {
             self.personen_laden()?;
         }
         // die Herkunft-Leiste braucht die Paare nur, wenn sie zu sehen ist
-        if self.workspace == Workspace::Haeuser {
+        if self.workspace == Workspace::Haeuser || self.haus_neben_der_karte().is_some() {
             self.herkunft_laden()?;
         }
         self.regeln = self.projekt.zuordnungsregeln()?.0;
@@ -996,8 +1036,11 @@ impl ProjektTab {
         };
         self.durchgaenge = self.projekt.durchgaenge()?;
         self.vorschlaege = self.projekt.vorschlaege()?;
-        let nur: Option<Vec<i64>> = match self.pruef_durchgang {
-            Some(d) => Some(self.projekt.durchgang_offene(d)?),
+        self.ki_aenderungen = self.projekt.ki_aenderungen()?;
+        self.lesepult_ki = self.projekt.lesepult_ki_offene()?;
+        let nur: Option<Vec<i64>> = match self.pruef_ki {
+            Some(KiAuswahl::Durchgang(d)) => Some(self.projekt.durchgang_offene(d)?),
+            Some(KiAuswahl::Lesepult) => Some(self.lesepult_ki.clone()),
             None => None,
         };
         self.pruef_liste = self
@@ -1063,6 +1106,7 @@ impl ProjektTab {
             .take_if(|nr| !fehlt.is_some_and(|f| f.contains(nr)));
         self.karte_schwebe = da(self.karte_schwebe, &self.plan);
         self.karte_auswahl = da(self.karte_auswahl, &self.plan);
+        self.zeichnen.angleichen(self.plan.as_ref());
         Ok(())
     }
 
@@ -1135,6 +1179,8 @@ pub struct App {
     /// Nach dem Anlegen gleich eine Tabelle zum Import wählen („Aus einer Tabelle“).
     pub tabelle_nach_neu: bool,
     pub aktualisierung: aktualisierung::Zustand,
+    /// Fenster und was gerade verschoben wird.
+    pub(crate) lage: crate::anordnung::Lage,
 }
 
 impl App {
@@ -1168,6 +1214,7 @@ impl App {
             tabs: vec![Tab::Start],
             aktiv: 0,
             aktualisierung: aktualisierung::Zustand::laden(zuletzt_datei.as_deref()),
+            lage: Default::default(),
             zuletzt,
             zuletzt_datei,
             systemsprache: Sprache::Deutsch,
@@ -1251,7 +1298,7 @@ impl App {
             p.and_then(|p| p.wiederholen_text()),
             p.is_some(),
         );
-        task
+        Task::batch([task, self.fenster_abgleichen()])
     }
 
     fn verarbeiten(&mut self, m: Message) -> Task<Message> {
@@ -1262,8 +1309,21 @@ impl App {
                 }
                 return self.aktualisierung_nachricht(n);
             }
-            Message::Beenden => return self.beenden(),
+            Message::Beenden => {
+                self.fenster_merken();
+                return self.beenden();
+            }
+            Message::FensterSchliessen(id) => return self.fenster_schliessen(id),
+            Message::Fenster(id, art) => {
+                self.fenster_ereignis(id, art);
+                return Task::none();
+            }
+            Message::Anordnung(n) => {
+                self.menue = None;
+                return self.anordnung_nachricht(n);
+            }
             Message::FremdPruefen => {
+                self.fenster_merken();
                 return self.fremd_pruefen();
             }
             Message::Lesepult(n) => {
@@ -1369,6 +1429,9 @@ impl App {
             m,
             Message::KiFreigeben(_)
                 | Message::KiDurchgangPruefen(_)
+                | Message::KiLesepultPruefen
+                | Message::KiAenderungPasst(_)
+                | Message::KiAenderungZuruecknehmen(_)
                 | Message::KiZuruecknehmenFragen(_)
                 | Message::KiZuruecknehmen { .. }
                 | Message::VorschlagAnnehmen(_)
@@ -1442,6 +1505,9 @@ impl App {
             zaehlungen::update(self, m);
             return Task::none();
         }
+        if let Message::Zeichnen(n) = m {
+            return crate::zeichnen::update(self, n);
+        }
         if matches!(
             m,
             Message::KarteImportieren
@@ -1459,6 +1525,10 @@ impl App {
                 | Message::KarteGanz
                 | Message::KarteSchweben(_)
                 | Message::KarteKlick(_)
+                | Message::KarteGrundstueck(_)
+                | Message::KarteHaus(_)
+                | Message::KarteHausZu
+                | Message::KarteHausGross
                 | Message::KarteZeigen(_)
                 | Message::KarteNummer(_)
                 | Message::KarteZuordnen
@@ -1513,6 +1583,16 @@ impl App {
         }
         match m {
             Message::Rueckgaengig | Message::Wiederholen => {
+                // beim Zeichnen nimmt Strg+Z nur den letzten Punkt weg
+                if let Some(p) = self
+                    .projekt_mut()
+                    .filter(|p| p.workspace == Workspace::Karte && p.zeichnen.zeichnet())
+                {
+                    if matches!(m, Message::Rueckgaengig) {
+                        p.zeichnen.punkt_zurueck();
+                    }
+                    return Task::none();
+                }
                 // beim Tippen soll Strg+Z keine gespeicherte Änderung zurücknehmen
                 if self
                     .projekt()
@@ -1553,7 +1633,10 @@ impl App {
             Message::EinstellungenZeigen => self.dialog = Some(Dialog::Einstellungen),
             Message::TastenkuerzelZeigen => self.dialog = Some(Dialog::Tastenkuerzel),
             Message::DialogSchliessen => self.dialog = None,
-            Message::FensterOffen => menueleiste::einrichten(),
+            Message::FensterOffen(id) => {
+                menueleiste::einrichten();
+                return self.fenster_offen(id);
+            }
             Message::AktivenTabSchliessen => {
                 if matches!(self.tabs.get(self.aktiv), Some(Tab::Projekt(_))) {
                     return self.verarbeiten(Message::TabSchliessen(self.aktiv));
@@ -1589,13 +1672,23 @@ impl App {
                 self.aktualisierung.dialog = false;
             }
             Message::MenueSchliessen if self.dialog.is_some() => self.dialog = None,
+            Message::MenueSchliessen if self.lage.menue_zu() => {}
             Message::MenueSchliessen => {
+                let nichts_offen = self.menue.is_none() && !self.datei_offen;
                 if self.menue.is_none() {
                     self.datei_offen = false;
                 }
                 if let Some(p) = self.projekt_mut() {
-                    p.karte_setzen = None;
+                    let sonst = p.karte_setzen.take().is_some() || !p.treffer.is_empty();
                     p.treffer.clear();
+                    if nichts_offen && !sonst && p.workspace == Workspace::Karte {
+                        if p.haus_neben_der_karte().is_none() {
+                            p.zeichnen.abbrechen();
+                        } else if p.auswahl.take().is_none() {
+                            // erst die Herkunft, dann das Haus
+                            p.karte_haus = false;
+                        }
+                    }
                 }
             }
             Message::MeldungSchliessen => self.meldung = None,
@@ -1705,8 +1798,9 @@ impl App {
     pub fn abo(&self) -> Subscription<Message> {
         Subscription::batch([
             event::listen_with(taste),
-            iced::window::open_events().map(|_| Message::FensterOffen),
-            iced::window::close_requests().map(|_| Message::Beenden),
+            event::listen_with(fenster_ereignis),
+            iced::window::open_events().map(Message::FensterOffen),
+            iced::window::close_requests().map(Message::FensterSchliessen),
             menueleiste::abo(),
             if self.tabs.iter().any(|t| matches!(t, Tab::Projekt(_))) {
                 Subscription::run(fremd_takt)
@@ -1727,7 +1821,7 @@ impl App {
             spalte = spalte.push(shell::meldung(m));
         }
         let inhalt: Element<'_, Message> = match self.tabs.get(self.aktiv) {
-            Some(Tab::Projekt(p)) if !self.datei_offen => shell::workspace(p),
+            Some(Tab::Projekt(p)) if !self.datei_offen => shell::workspace(self, p),
             _ => start::datei_ansicht(self),
         };
         spalte = spalte.push(container(inhalt).width(Length::Fill).height(Length::Fill));
@@ -1787,13 +1881,39 @@ fn fremd_takt() -> impl iced::futures::Stream<Item = Message> {
     rx
 }
 
+/// Größe beim Öffnen und bei Änderung, Lage und Skalierung der Fenster.
+fn fenster_ereignis(
+    ereignis: Event,
+    _status: event::Status,
+    id: iced::window::Id,
+) -> Option<Message> {
+    use crate::anordnung::FensterArt;
+    use iced::window::Event as F;
+    let art = match ereignis {
+        Event::Window(F::Opened { size, .. } | F::Resized(size)) => FensterArt::Groesse(size),
+        Event::Window(F::Rescaled(f)) => FensterArt::Skalierung(f),
+        Event::Window(F::Moved(p)) => FensterArt::Ort(p),
+        _ => return None,
+    };
+    Some(Message::Fenster(id, art))
+}
+
 /// Tastenkürzel, aufgeführt in [`hilfe::KUERZEL`].
-fn taste(ereignis: Event, _status: event::Status, _fenster: iced::window::Id) -> Option<Message> {
+fn taste(ereignis: Event, status: event::Status, _fenster: iced::window::Id) -> Option<Message> {
     let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = ereignis else {
         return None;
     };
     match key.as_ref() {
         keyboard::Key::Named(keyboard::key::Named::Escape) => Some(Message::MenueSchliessen),
+        // in einem Textfeld gehören diese Tasten dem Feld
+        keyboard::Key::Named(keyboard::key::Named::Delete | keyboard::key::Named::Backspace)
+            if status == event::Status::Ignored =>
+        {
+            Some(crate::zeichnen::Nachricht::EckeLoeschen.into())
+        }
+        keyboard::Key::Named(keyboard::key::Named::Enter) if status == event::Status::Ignored => {
+            Some(crate::zeichnen::Nachricht::Fertig.into())
+        }
         keyboard::Key::Named(keyboard::key::Named::Tab) => {
             Some(Message::FokusWeiter(!modifiers.shift()))
         }

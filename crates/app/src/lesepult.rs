@@ -17,6 +17,7 @@ use kern::lesepult::{
 };
 use kern::{FundstelleDetail, HausAnsicht, NennungDetail};
 
+use crate::anordnung::Teil;
 use crate::anzeige;
 use crate::app::{App, Message, ProjektTab, PruefArt, Tab, Workspace};
 use crate::stil;
@@ -1061,9 +1062,8 @@ fn seitenleiste(p: &ProjektTab) -> Element<'_, Message> {
         ))
         .padding(12),
     ])
-    .width(300)
+    .width(Length::Fill)
     .height(Length::Fill)
-    .style(stil::grund_hell)
     .into()
 }
 
@@ -1328,7 +1328,7 @@ fn frage_karte<'a>(p: &'a ProjektTab, f: &'a Frage) -> Element<'a, Message> {
 /// Höchstens so viele Fragen auf einmal; die nächsten rücken nach.
 const FRAGEN_MAX: usize = 50;
 
-pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
+pub fn teile(p: &ProjektTab) -> Vec<Teil<'_>> {
     let l = &p.lesepult;
     let mut mitte = column![].spacing(14);
     if let Some((herkunft, e)) = &l.entfernen
@@ -1437,8 +1437,8 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
             (
                 tr!("Noch nichts aus dem Lesepult", "Nothing from Lesepult yet"),
                 tr!(
-                    "Liegt eine Übergabedatei neben der Projektdatei, erscheint sie hier. Sonst lässt sie sich unten links wählen.",
-                    "If there is a handover file next to the project file, it appears here. Otherwise you can choose it at the bottom left."
+                    "Liegt eine Übergabedatei neben der Projektdatei, erscheint sie hier. Sonst lässt sie sich unten in der Auswahl wählen.",
+                    "If there is a handover file next to the project file, it appears here. Otherwise you can choose it at the bottom of the selection."
                 ),
             )
         } else {
@@ -1452,14 +1452,15 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
         };
         mitte = mitte.push(halbfett(kopf, 22)).push(absatz(satz));
     }
-    row![
-        seitenleiste(p),
-        ui::trenner(10000.0),
-        scrollable(mitte.padding([20, 24]).max_width(900))
-            .width(Length::Fill)
-            .height(Length::Fill)
+    vec![
+        Teil::liste(seitenleiste(p)),
+        Teil::mitte(
+            tr!("Aus dem Lesepult", "From Lesepult"),
+            scrollable(mitte.padding([20, 24]).max_width(900))
+                .width(Length::Fill)
+                .height(Length::Fill),
+        ),
     ]
-    .into()
 }
 
 /// Eintrag einer Auswahlliste; ohne Nummer: neu anlegen.
@@ -1798,7 +1799,8 @@ pub fn genannt<'a>(h: &'a HausAnsicht, gewaehlt: Option<i64>) -> Option<Element<
                 .width(48),
                 t(anzeige::rolle(&l.art)).width(92),
                 rechts.width(Length::Fill),
-                marke(f.status_pruefen),
+                marke(f.lesepult_offen()),
+                l.ki.as_ref().map(|_| crate::ki::marke(f.pruefstand, true)),
             ]
             .spacing(12)
             .align_y(Alignment::Center),

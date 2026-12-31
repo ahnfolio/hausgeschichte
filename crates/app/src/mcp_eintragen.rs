@@ -1,9 +1,9 @@
-//! Werkzeuge der KI-Anbindung, die schreiben: eintragen, berichtigen, vorschlagen. Jeder Aufruf
+//! Werkzeuge der KI-Anbindung, die schreiben: eintragen, berichtigen, ändern, vorschlagen. Jeder Aufruf
 //! prüft neu, ob das Projekt dafür freigegeben ist (siehe `freigabe`).
 
 use kern::{
-    ErfassteNennung, ErfasstesGebaeude, Erfassung, Folge, KiFundstelle, NeueQuelle, Projekt,
-    VorschlagInhalt,
+    ErfassteNennung, ErfasstesGebaeude, Erfassung, Folge, KiErgebnis, KiFundstelle, NeueQuelle,
+    Projekt, VorschlagInhalt,
 };
 use serde_json::{Value, json};
 
@@ -132,7 +132,7 @@ fn fundstelle(quelle: i64, v: &Value) -> Result<KiFundstelle, String> {
     nur_felder(v, FELDER)?;
     let nennungen = alle(liste(v, "personen")?, |n| {
         if n.get("nennung").is_some() {
-            return Err("„nennung“ gibt es nur beim Vorschlagen.".into());
+            return Err("„nennung“ gibt es nur beim Ändern und Vorschlagen.".into());
         }
         nennung(n)
     })?;
@@ -254,6 +254,8 @@ pub(crate) fn durchgang_lesen(p: &Projekt, a: &Value) -> Antwort {
             "quellen": d.quellen,
             "fundstellen": d.fundstellen,
             "davon_von_menschen_geprueft": d.fundstellen - d.offen,
+            "aenderungen": d.aenderungen,
+            "davon_aenderungen_ungeprueft": d.aenderungen_offen,
             "vorschlaege_offen": d.vorschlaege_offen,
         })
     };
@@ -267,12 +269,18 @@ pub(crate) fn durchgang_lesen(p: &Projekt, a: &Value) -> Antwort {
         .ok_or_else(|| format!("Durchgang {id} gibt es nicht."))?;
     let mut v = kurz(&d);
     v["offene_fundstellen"] = json!(p.durchgang_offene(id).map_err(kern_fehler)?);
+    v["ungepruefte_aenderungen"] = p
+        .ki_aenderungen()
+        .map_err(kern_fehler)?
+        .iter()
+        .filter(|x| x.durchgang == id)
+        .map(|x| json!({"aenderung": x.id, "was": x.titel, "begruendung": x.grund}))
+        .collect();
     Ok(v)
 }
 
-pub(crate) fn vorschlagen(p: &mut Projekt, a: &Value) -> Antwort {
-    let d = durchgang(a)?;
-    let grund = noetig(text_angabe(a, "begruendung")?, "begruendung")?;
+/// Was sich am Vorhandenen ändern soll, für `aendern` und `vorschlagen`.
+fn inhalt(p: &Projekt, a: &Value) -> Result<VorschlagInhalt, String> {
     let nummer = |name: &str| noetig(zahl_angabe(a, name)?, name);
     let kennung = |id: i64| {
         p.kennung_der_person(id)
@@ -281,7 +289,7 @@ pub(crate) fn vorschlagen(p: &mut Projekt, a: &Value) -> Antwort {
     };
     let leer = json!({});
     let neu = a.get("neu").unwrap_or(&leer);
-    let inhalt = match noetig(text_angabe(a, "art")?, "art")? {
+    Ok(match noetig(text_angabe(a, "art")?, "art")? {
         art @ ("zusammenfuehren" | "verschieden") => {
             let mut personen = Vec::new();
             for v in liste(a, "personen")? {
@@ -368,10 +376,77 @@ pub(crate) fn vorschlagen(p: &mut Projekt, a: &Value) -> Antwort {
                 neu: angaben(&ganz)?,
             }
         }
+        "karte_aendern" => {
+            let id = nummer("zeichnung")?;
+            let mut n = p
+                .zeichnung(id)
+                .map_err(kern_fehler)?
+                .ok_or_else(|| format!("Kein Grundstück und keine Straße mit der Nummer {id}."))?
+                .angaben();
+            nur_felder(neu, &["name", "haeuser", "von", "bis"])?;
+            if neu.get("name").is_some() {
+                n.name = Some(text(neu, "name")?);
+            }
+            if neu.get("haeuser").is_some() {
+                n.haeuser = liste(neu, "haeuser")?
+                    .iter()
+                    .map(|h| match h {
+                        Value::Number(n) => Ok(n.to_string()),
+                        Value::String(s) => Ok(s.clone()),
+                        _ => Err("„haeuser“ sind Hausnummern.".to_owned()),
+                    })
+                    .collect::<Result<_, _>>()?;
+            }
+            // `null` nimmt ein Jahr weg
+            let jahr = |name: &str, bisher: Option<i32>| -> Result<Option<i32>, String> {
+                match neu.get(name) {
+                    None => Ok(bisher),
+                    Some(Value::Null) => Ok(None),
+                    Some(_) => zahl_angabe(neu, name)?
+                        .map(|j| i32::try_from(j).map_err(|_| format!("„{name}“ ist kein Jahr.")))
+                        .transpose(),
+                }
+            };
+            (n.von, n.bis) = (jahr("von", n.von)?, jahr("bis", n.bis)?);
+            VorschlagInhalt::ZeichnungAendern {
+                zeichnung: id,
+                neu: n,
+            }
+        }
         art => return Err(format!("Die Art „{art}“ gibt es nicht.")),
-    };
+    })
+}
+
+fn begruendung(a: &Value) -> Result<&str, String> {
+    noetig(text_angabe(a, "begruendung")?, "begruendung")
+}
+
+const ENTSCHEIDET: &str = "der Nutzer in Hausgeschichte: Prüfen › Von KI";
+
+pub(crate) fn aendern(p: &mut Projekt, a: &Value) -> Antwort {
+    let (d, grund, inhalt) = (durchgang(a)?, begruendung(a)?, inhalt(p, a)?);
+    Ok(
+        match p.ki_aendern(d, &inhalt, grund).map_err(kern_fehler)? {
+            KiErgebnis::Geaendert(id) => json!({"geaendert": true, "aenderung": id}),
+            KiErgebnis::Vorgeschlagen(id) => json!({
+                "geaendert": false, "vorschlag": id, "entscheidet": ENTSCHEIDET,
+                "warum": "Das hat schon ein Mensch entschieden. Deshalb ist es nur ein Vorschlag.",
+            }),
+        },
+    )
+}
+
+pub(crate) fn aenderung_zuruecknehmen(p: &mut Projekt, a: &Value) -> Antwort {
+    let id = noetig(zahl_angabe(a, "aenderung")?, "aenderung")?;
+    p.ki_aenderung_verwerfen(durchgang(a)?, id)
+        .map_err(kern_fehler)?;
+    Ok(json!({"zurueckgenommen": id}))
+}
+
+pub(crate) fn vorschlagen(p: &mut Projekt, a: &Value) -> Antwort {
+    let (d, grund, inhalt) = (durchgang(a)?, begruendung(a)?, inhalt(p, a)?);
     let id = p.vorschlagen(d, &inhalt, grund).map_err(kern_fehler)?;
-    Ok(json!({"vorschlag": id, "entscheidet": "der Nutzer in Hausgeschichte: Prüfen › Von KI"}))
+    Ok(json!({"vorschlag": id, "entscheidet": ENTSCHEIDET}))
 }
 
 /// Beschreibung der schreibenden Werkzeuge: Name, Titel, Text, Felder, nötige Felder.
@@ -421,11 +496,11 @@ pub(crate) fn werkzeuge(
         }), json!(["art"]))},
         "unsicher": {
             "type": "array", "items": {"type": "string"},
-            "description": "Was unsicher gelesen oder gedeutet ist, je ein kurzer Satz",
+            "description": "Was unsicher gelesen oder gedeutet ist, je ein kurzer Satz. Die Stelle zählt dann erst, wenn der Nutzer sie geprüft hat",
         },
     });
     let fundstelle = obj(felder.clone(), json!(["angabe", "wortlaut"]));
-    // Beim Vorschlagen: nur was sich ändert, Personen mit der Nummer ihrer Nennung
+    // Beim Ändern und Vorschlagen: nur was sich ändert, Personen mit der Nummer ihrer Nennung
     let mut person_neu = person;
     person_neu["nennung"] =
         z("Nummer der bestehenden Nennung aus fundstelle_lesen; ohne sie entsteht eine neue");
@@ -444,6 +519,11 @@ pub(crate) fn werkzeuge(
     }
     felder["von"] = z("Erstes Jahr");
     felder["bis"] = z("Letztes Jahr");
+    felder["name"] = t("Straßenname, beim Grundstück Name oder Flurnummer");
+    felder["haeuser"] = json!({
+        "type": "array", "items": {"type": "string"},
+        "description": "Alle Hausnummern, zu denen das Grundstück gehört",
+    });
     for weg in ["gebaeude", "unsicher"] {
         felder.as_object_mut().map(|m| m.remove(weg));
     }
@@ -459,11 +539,31 @@ pub(crate) fn werkzeuge(
     ] {
         quelle_neu[f] = felder[f].clone();
     }
+    const ARTEN: &str = "zusammenfuehren: personen (die erste bleibt). verschieden: personen gleichen Namens, die nicht dieselbe sind. vater_sohn: vater und sohn. Vor diesen dreien personen_vergleichen. zuordnung_bestaetigen und zuordnung_ablehnen: zuordnung. fundstelle_aendern: fundstelle und neu, nur mit dem, was sich ändert. fundstelle_loeschen: fundstelle. quelle_aendern: quelle und neu. karte_aendern: zeichnung und neu mit name, haeuser, von (gibt es seit) und bis (bis vor dieses Jahr), null nimmt ein Jahr weg; immer nur ein Vorschlag, Lage und Form zeichnet der Nutzer.";
+    let was_neu = json!({
+        "durchgang": durchgang,
+        "art": {
+            "type": "string", "description": ARTEN,
+            "enum": [
+                "zusammenfuehren", "verschieden", "vater_sohn", "zuordnung_bestaetigen", "zuordnung_ablehnen",
+                "fundstelle_aendern", "fundstelle_loeschen", "quelle_aendern", "karte_aendern",
+            ],
+        },
+        "begruendung": t("Woran es zu erkennen ist, mit Fundstellen"),
+        "personen": {"type": "array", "items": {"type": "integer"}, "description": "Nummern der Personen"},
+        "vater": z("Nummer der Person, die der Vater ist"),
+        "sohn": z("Nummer der Person, die der Sohn ist"),
+        "zuordnung": z("Nummer der Zuordnung aus haus_lesen"),
+        "fundstelle": z("Nummer der Fundstelle"),
+        "zeichnung": z("Nummer eines Grundstücks oder einer Straße aus karte_lesen"),
+        "quelle": quelle,
+        "neu": obj(felder, json!([])),
+    });
     vec![
         (
             "durchgang_beginnen",
             "Durchgang beginnen",
-            "Vor dem Eintragen oder Vorschlagen: ein Durchgang je Auftrag. Der Nutzer kann ihn in Hausgeschichte als Ganzes zurücknehmen.",
+            "Vor dem Eintragen, Ändern oder Vorschlagen: ein Durchgang je Auftrag. Der Nutzer kann ihn in Hausgeschichte als Ganzes zurücknehmen.",
             json!({"beschreibung": t("Was eingetragen wird, z. B. „Bürgerbuch 1820 bis 1830, S. 12 bis 19“")}),
             &["beschreibung"],
         ),
@@ -477,7 +577,7 @@ pub(crate) fn werkzeuge(
         (
             "fundstellen_eintragen",
             "Fundstellen eintragen",
-            "Trägt bis zu 100 Stellen einer Quelle ein, alle oder keine. Möglichst viele auf einmal: Jeder Aufruf unterbricht den Nutzer in der App. Danach sind sie für den Nutzer „von KI, zu prüfen“.",
+            "Trägt bis zu 100 Stellen einer Quelle ein, alle oder keine. Möglichst viele auf einmal: Jeder Aufruf unterbricht den Nutzer in der App. Sie gelten sofort und stehen beim Nutzer unter „Prüfen“; mit „unsicher“ zählen sie erst nach seinem Prüfen.",
             json!({
                 "durchgang": durchgang, "quelle": quelle,
                 "fundstellen": {"type": "array", "minItems": 1, "maxItems": 100, "items": fundstelle},
@@ -487,7 +587,7 @@ pub(crate) fn werkzeuge(
         (
             "eintrag_berichtigen",
             "Eigenen Eintrag berichtigen",
-            "Ersetzt eine Fundstelle aus demselben Durchgang ganz, solange kein Mensch sie geprüft oder geändert hat. Alles andere: vorschlagen.",
+            "Ersetzt eine Fundstelle aus demselben Durchgang ganz, solange kein Mensch sie geprüft oder geändert hat. Alles andere: aendern oder vorschlagen.",
             json!({
                 "durchgang": durchgang, "fundstelle": z("Nummer der Fundstelle"), "neu": fundstelle,
             }),
@@ -496,29 +596,32 @@ pub(crate) fn werkzeuge(
         (
             "durchgang_lesen",
             "Durchgang lesen",
-            "Ohne Nummer: alle Durchgänge. Mit Nummer: was davon noch offen ist, etwa um später weiterzumachen.",
+            "Ohne Nummer: alle Durchgänge. Mit Nummer: was davon noch kein Mensch geprüft hat, mit den Nummern der Änderungen, etwa um später weiterzumachen.",
             json!({"durchgang": durchgang}),
             &[],
         ),
         (
-            "vorschlagen",
-            "Änderung vorschlagen",
-            "Schlägt vor, Vorhandenes zu ändern; der Nutzer entscheidet. zusammenfuehren: personen (die erste bleibt). verschieden: personen gleichen Namens, die nicht dieselbe sind. vater_sohn: vater und sohn. Vor diesen dreien personen_vergleichen. zuordnung_bestaetigen und zuordnung_ablehnen: zuordnung. fundstelle_aendern: fundstelle und neu, nur mit dem, was sich ändert. fundstelle_loeschen: fundstelle. quelle_aendern: quelle und neu.",
+            "aendern",
+            "Vorhandenes ändern",
+            "Ändert Vorhandenes sofort. Nur wenn die Belege es sicher machen, sonst vorschlagen. Der Nutzer sieht jede Änderung unter „Prüfen“ und kann sie einzeln zurücknehmen. Was schon ein Mensch entschieden hat, wird nur vorgeschlagen; die Antwort sagt es. Die Angaben sind dieselben wie bei vorschlagen.",
+            was_neu.clone(),
+            &["durchgang", "art", "begruendung"],
+        ),
+        (
+            "aenderung_zuruecknehmen",
+            "Eigene Änderung zurücknehmen",
+            "Nimmt eine Änderung aus demselben Durchgang zurück, solange kein Mensch sie geprüft hat.",
             json!({
                 "durchgang": durchgang,
-                "art": {"type": "string", "enum": [
-                    "zusammenfuehren", "verschieden", "vater_sohn", "zuordnung_bestaetigen", "zuordnung_ablehnen",
-                    "fundstelle_aendern", "fundstelle_loeschen", "quelle_aendern",
-                ]},
-                "begruendung": t("Woran es zu erkennen ist, mit Fundstellen"),
-                "personen": {"type": "array", "items": {"type": "integer"}, "description": "Nummern der Personen"},
-                "vater": z("Nummer der Person, die der Vater ist"),
-                "sohn": z("Nummer der Person, die der Sohn ist"),
-                "zuordnung": z("Nummer der Zuordnung aus haus_lesen"),
-                "fundstelle": z("Nummer der Fundstelle"),
-                "quelle": quelle,
-                "neu": obj(felder, json!([])),
+                "aenderung": z("Nummer aus aendern oder durchgang_lesen"),
             }),
+            &["durchgang", "aenderung"],
+        ),
+        (
+            "vorschlagen",
+            "Änderung vorschlagen",
+            "Schlägt vor, Vorhandenes zu ändern, wenn es nicht sicher ist; der Nutzer entscheidet, bis dahin gilt es nicht.",
+            was_neu,
             &["durchgang", "art", "begruendung"],
         ),
     ]

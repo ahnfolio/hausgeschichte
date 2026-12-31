@@ -10,7 +10,7 @@ use crate::aktualisierung::AktualisierungNachricht;
 use crate::app::{Message, Workspace};
 
 /// Kennungen aller eigenen Einträge (die Standardeinträge wie „Beenden“ kommen von macOS).
-pub const IDS: [&str; 18] = [
+pub const IDS: [&str; 19] = [
     "neu",
     "oeffnen",
     "datei-ansicht",
@@ -26,6 +26,7 @@ pub const IDS: [&str; 18] = [
     "ansicht-karte",
     "ansicht-quellen",
     "ansicht-pruefen",
+    "standardanordnung",
     "neue-fassung",
     "einstellungen",
     "tastenkuerzel",
@@ -49,6 +50,7 @@ pub fn nachricht(id: &str) -> Option<Message> {
         "ansicht-karte" => Message::WorkspaceWaehlen(Workspace::Karte),
         "ansicht-quellen" => Message::WorkspaceWaehlen(Workspace::Quellen),
         "ansicht-pruefen" => Message::WorkspaceWaehlen(Workspace::Pruefen),
+        "standardanordnung" => Message::Anordnung(crate::anordnung::Nachricht::Standard),
         "neue-fassung" => Message::Aktualisierung(AktualisierungNachricht::Suchen),
         "einstellungen" => Message::EinstellungenZeigen,
         "tastenkuerzel" => Message::TastenkuerzelZeigen,
@@ -272,6 +274,7 @@ mod macos {
                 tr!("Prüfen", "Review"),
                 Some("CmdOrCtrl+4"),
             ),
+            eintrag("standardanordnung", crate::anordnung::STANDARD.t(), None),
         ];
         let ansicht = Submenu::with_items(
             tr!("Ansicht", "View"),
@@ -281,6 +284,8 @@ mod macos {
                 &ansichten[1],
                 &ansichten[2],
                 &ansichten[3],
+                &trenner(),
+                &ansichten[4],
                 &trenner(),
                 &PredefinedMenuItem::fullscreen(Some(tr!("Vollbild", "Full Screen"))),
             ],

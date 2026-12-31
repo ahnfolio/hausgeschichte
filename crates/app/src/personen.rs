@@ -9,6 +9,7 @@ use kern::{
     PersonAnsicht, PersonenKandidat, Zeichen, ZuordnungsStatus,
 };
 
+use crate::anordnung::Teil;
 use crate::anzeige;
 use crate::app::{App, Message, ProjektTab, PruefArt, Workspace};
 use crate::stil;
@@ -934,11 +935,7 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
         }
         c = c.push(scrollable(l).height(Length::Fill));
     }
-    container(c)
-        .width(300)
-        .height(Length::Fill)
-        .style(stil::grund_hell)
-        .into()
+    container(c).width(Length::Fill).height(Length::Fill).into()
 }
 
 /// Jahr einer Nennung, sonst der Zeitraum der Quelle (gedämpft).
@@ -986,8 +983,8 @@ fn nennungen<'a>(p: &'a ProjektTab, ansicht: Option<&'a PersonAnsicht>) -> Eleme
             if let Some(j) = jahr_text(n) {
                 zeile = zeile.push(j);
             }
-            if n.ki_offen {
-                zeile = zeile.push(crate::ki::marke(true));
+            if let Some(m) = crate::ki::marke(n.pruefstand, false) {
+                zeile = zeile.push(m);
             }
             let mut c = column![zeile].spacing(3);
             if let Some(o) = &n.name_original {
@@ -1322,7 +1319,7 @@ fn kopf<'a>(p: &'a ProjektTab, g: &'a Gegenueber) -> Element<'a, Message> {
     c.padding([18, 24]).into()
 }
 
-pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
+pub fn teile(p: &ProjektTab) -> Vec<Teil<'_>> {
     let g = p.personen_gegenueber.as_ref();
     let Some(g) = g.filter(|g| !g.personen.is_empty()) else {
         let satz = match p.personen_abschnitt {
@@ -1343,19 +1340,20 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
                 "Nobody has been marked as different yet."
             ),
         };
-        return row![
-            liste(p),
-            ui::trenner(10000.0),
-            container(
-                column![
-                    halbfett(tr!("Niemand zu zeigen", "Nobody to show"), 22),
-                    t(satz)
-                ]
-                .spacing(6)
-            )
-            .padding(40),
-        ]
-        .into();
+        return vec![
+            Teil::liste(liste(p)),
+            Teil::mitte(
+                tr!("Vergleich", "Comparison"),
+                container(
+                    column![
+                        halbfett(tr!("Niemand zu zeigen", "Nobody to show"), 22),
+                        t(satz)
+                    ]
+                    .spacing(6),
+                )
+                .padding(40),
+            ),
+        ];
     };
     let tabelle = responsive(move |platz| {
         scrollable(container(spalten(p, g, platz.width - 48.0)).padding([16, 24]))
@@ -1367,12 +1365,13 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
             .height(Length::Fill)
             .into()
     });
-    row![
-        liste(p),
-        ui::trenner(10000.0),
-        column![kopf(p, g), ui::linie(), tabelle]
-            .width(Length::Fill)
-            .height(Length::Fill),
+    vec![
+        Teil::liste(liste(p)),
+        Teil::mitte(
+            tr!("Vergleich", "Comparison"),
+            column![kopf(p, g), ui::linie(), tabelle]
+                .width(Length::Fill)
+                .height(Length::Fill),
+        ),
     ]
-    .into()
 }

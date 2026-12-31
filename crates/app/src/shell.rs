@@ -8,6 +8,7 @@ use gestalt::menue::eintrag;
 use gestalt::titelzeile::{HALBFETT, HOEHE, wort};
 
 use crate::aktualisierung::AktualisierungNachricht;
+use crate::anordnung;
 use crate::app::{App, Menue, Message, ProjektTab, Workspace};
 use crate::ui::{self, klein, pfad, symbol, t};
 use crate::{hilfe, stil};
@@ -22,6 +23,8 @@ const RAND: f32 = 10.0;
 pub(crate) enum Teil<'a> {
     /// Symbol, Name; ohne Nachricht aus.
     Knopf(&'static str, &'static str, Option<Message>),
+    /// Wie `Knopf`, aber an oder aus.
+    Schalter(&'static str, &'static str, bool, Option<Message>),
     Strich,
     /// Auswahlliste und ihre Breite.
     Auswahl(Element<'a, Message>, f32),
@@ -31,7 +34,9 @@ impl<'a> Teil<'a> {
     /// Breite mit den Wörtern.
     fn breite(&self) -> f32 {
         match self {
-            Teil::Knopf(_, name, _) => wort(name, 14.0) + 16.0 + 6.0 + 20.0,
+            Teil::Knopf(_, name, _) | Teil::Schalter(_, name, ..) => {
+                wort(name, 14.0) + 16.0 + 6.0 + 20.0
+            }
             Teil::Strich => 1.0,
             Teil::Auswahl(_, b) => *b,
         }
@@ -55,6 +60,32 @@ impl<'a> Teil<'a> {
                 )
             }
             Teil::Knopf(p, name, nachricht) => gestalt::werkzeug(p, name, None, nachricht),
+            Teil::Schalter(p, name, an, nachricht) => {
+                let farbe = match (an, nachricht.is_some()) {
+                    (_, false) => stil::RAND,
+                    (true, _) => stil::BLAU_DUNKEL,
+                    _ => stil::TEXT2,
+                };
+                let inhalt = row![symbol(p, if kurz { 18.0 } else { 16.0 }, farbe)]
+                    .push((!kurz).then(|| t(name)))
+                    .spacing(6)
+                    .align_y(Alignment::Center);
+                let knopf = button(inhalt)
+                    .padding(if kurz { [7, 9] } else { [6, 10] })
+                    .style(move |t, s| {
+                        if an {
+                            stil::knopf_an(true)(t, s)
+                        } else {
+                            stil::flach(t, s)
+                        }
+                    })
+                    .on_press_maybe(nachricht);
+                if kurz {
+                    hinweis(knopf, name)
+                } else {
+                    knopf.into()
+                }
+            }
             Teil::Strich => ui::trenner(28.0),
             Teil::Auswahl(e, _) => e,
         }
@@ -203,7 +234,10 @@ pub fn meldung(m: &crate::app::Meldung) -> Element<'_, Message> {
 }
 
 /// Inhalt des aktiven Workspace.
-pub fn workspace(p: &ProjektTab) -> Element<'_, Message> {
+pub fn workspace<'a>(app: &'a App, p: &'a ProjektTab) -> Element<'a, Message> {
+    if let Some(teile) = teile(p) {
+        return anordnung::ansicht(app, p.sicht(), teile);
+    }
     if let Some(imp) = &p.tabellen_import {
         return crate::tabelle::ansicht(p, imp);
     }
@@ -220,13 +254,27 @@ pub fn workspace(p: &ProjektTab) -> Element<'_, Message> {
         return crate::erfassen::maske(p, e);
     }
     match p.workspace {
-        Workspace::Haeuser => match &p.haus {
-            Some(h) => crate::haeuser::haus(p, h),
-            None => crate::haeuser::uebersicht(p),
-        },
-        Workspace::Karte => crate::karte::ansicht(p),
-        Workspace::Quellen => crate::quellen::ansicht(p),
-        Workspace::Pruefen => crate::pruefen::ansicht(p),
+        Workspace::Karte => crate::karte::leer(),
+        _ => crate::haeuser::uebersicht(p),
+    }
+}
+
+/// Die verschiebbaren Bereiche des Workspace; `None`, wenn etwas ohne Bereiche zu sehen ist
+/// (Eingabemaske, Import, alle Häuser, noch keine Karte).
+pub fn teile(p: &ProjektTab) -> Option<Vec<anordnung::Teil<'_>>> {
+    if p.tabellen_import.is_some()
+        || p.lesepult.vorschau.is_some()
+        || p.karten_import.is_some()
+        || p.zaehlungen_offen
+        || p.erfassung.is_some()
+    {
+        return None;
+    }
+    match p.workspace {
+        Workspace::Haeuser => p.haus.as_ref().map(|h| crate::haeuser::haus(p, h)),
+        Workspace::Karte => p.plan.as_ref().map(|a| crate::karte::teile(p, a)),
+        Workspace::Quellen => Some(crate::quellen::teile(p)),
+        Workspace::Pruefen => Some(crate::pruefen::teile(p)),
     }
 }
 
@@ -253,7 +301,17 @@ pub fn menue_overlay(app: &App, menue: Menue) -> Element<'_, Message> {
         };
         let inhalt = match menue {
             Menue::Workspace => bereiche(true),
-            Menue::Ansicht => bereiche(false),
+            Menue::Ansicht => bereiche(false).push(eintrag(
+                anordnung::STANDARD.t(),
+                Some(tr!(
+                    "Stellt die Bereiche dieser Ansicht wieder wie am Anfang",
+                    "Puts the areas of this view back where they were at first"
+                )),
+                "",
+                offen.then_some(Message::Anordnung(anordnung::Nachricht::Standard)),
+                None,
+                false,
+            )),
             Menue::Bearbeiten => {
                 let zurueck = app.projekt().and_then(|p| p.rueckgaengig_text());
                 let vor = app.projekt().and_then(|p| p.wiederholen_text());
