@@ -4,3 +4,5 @@ __pycache__/
 # Forschungsdaten gehören nicht ins Repo
 *.hausgeschichte
 *.hausgeschichte-journal
+# das erfundene Beispiel steckt im Programm
+!/beispiel/Haselbronn.hausgeschichte

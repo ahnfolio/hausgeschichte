@@ -19,8 +19,13 @@ struct Aufruf {
     befehl: Befehl,
 }
 
-/// Hinter Angaben einer KI, die noch niemand bestätigt hat.
-const KI_OFFEN: &str = " (KI, zu prüfen)";
+/// Steht hinter Angaben, die unsicher sind oder die nur eine KI gelesen hat.
+fn stand(p: kern::Pruefstand) -> String {
+    match p.text() {
+        "" => String::new(),
+        t => format!(" ({t})"),
+    }
+}
 
 #[derive(Subcommand)]
 enum Befehl {
@@ -385,10 +390,10 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
                 werte
                     .iter()
                     .map(|s| {
-                        let ki = match (s.ki_offen, s.lesepult_offen) {
-                            (true, _) => " (KI)",
-                            (_, true) => " (offen im Lesepult)",
-                            _ => "",
+                        let ki = if s.lesepult_offen {
+                            " (offen im Lesepult)".to_string()
+                        } else {
+                            stand(s.pruefstand)
                         };
                         match (s.wert, &s.text) {
                             (Some(w), _) => format!("{w}{ki}"),
@@ -471,11 +476,10 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
                         if let Some(j) = x.jahr {
                             s.push_str(&format!(" {j}"));
                         }
-                        if x.ki_offen {
-                            s.push_str(KI_OFFEN);
-                        }
                         if x.lesepult_offen {
                             s.push_str(" (offen im Lesepult)");
+                        } else {
+                            s.push_str(&stand(x.pruefstand));
                         }
                         s
                     })
@@ -640,7 +644,7 @@ fn ausfuehren(aufruf: Aufruf) -> Result<()> {
                         .filter(|o| **o != a.name)
                         .map(|o| format!("  als „{o}“"))
                         .unwrap_or_default();
-                    let ki = if n.ki_offen { KI_OFFEN } else { "" };
+                    let ki = stand(n.pruefstand);
                     println!(
                         "  {jahr:<11} {}, {}  {}{original}{ki}",
                         n.quelle, n.angabe, n.rolle

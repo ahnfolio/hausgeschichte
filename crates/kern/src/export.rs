@@ -6,10 +6,11 @@ use std::collections::{HashMap, HashSet};
 use serde::Serialize;
 
 use crate::abfragen::QUELLEN_REIHENFOLGE;
+use crate::ansicht::PRUEFSTAND;
 use crate::datum::jahr_aus;
-use crate::folge::{Besitzer, stufen};
+use crate::folge::{Besitzer, ereignisse_daneben, stufen};
 use crate::pruefarten::TRENNER;
-use crate::{Projekt, Result};
+use crate::{Projekt, Pruefstand, Result};
 
 pub const FORMAT: &str = "hausgeschichte/1";
 
@@ -77,6 +78,8 @@ pub struct ExportBesitzer {
     pub bis: Option<i32>,
     pub genannt: Option<[i32; 2]>,
     pub zeitraum_quellen: Option<[i32; 2]>,
+    /// Mindestens ein Beleg ist nicht unsicher.
+    pub gesichert: bool,
     pub belege: Vec<ExportBeleg>,
 }
 
@@ -91,6 +94,8 @@ pub struct ExportBeleg {
     pub als: Option<HausVerweis>,
     /// Von einer KI eingetragen und noch von keinem Menschen bestätigt.
     pub ki_offen: bool,
+    /// Noch unsicher, gleich ob KI oder Mensch: zählt erst nach dem Prüfen.
+    pub unsicher: bool,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -104,6 +109,23 @@ pub struct ExportPlan {
     pub rahmen: [f64; 4],
     pub flaechen: Vec<ExportFlaeche>,
     pub beschriftungen: Vec<ExportBeschriftung>,
+    pub zeichnungen: Vec<ExportZeichnung>,
+}
+
+/// Ein in der App gezeichnetes Grundstück oder eine Straße.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct ExportZeichnung {
+    /// `grundstueck` oder `strasse`
+    pub art: String,
+    pub name: Option<String>,
+    /// Hausnummern in der Zählung des Plans
+    pub haeuser: Vec<String>,
+    /// Ecken des Grundstücks oder Mittellinie der Straße
+    pub punkte: Vec<[f64; 2]>,
+    /// Breite der Straße an jedem Punkt
+    pub breiten: Vec<f64>,
+    pub von: Option<i32>,
+    pub bis: Option<i32>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -158,6 +180,8 @@ pub struct ExportFundstelle {
     pub pruefgrund: Vec<String>,
     /// Von einer KI eingetragen; mit `status` „pruefen“ noch unbestätigt.
     pub von_ki: bool,
+    /// Siehe [`ExportBeleg::unsicher`].
+    pub unsicher: bool,
     pub original: Vec<String>,
     pub lage: Option<String>,
     pub bemerkung: Option<String>,
@@ -235,6 +259,7 @@ fn besitzerfolge(
                     bis: b.bis,
                     genannt: b.genannt.map(|(a, z)| [a, z]),
                     zeitraum_quellen: b.zeitraum_quellen.map(|(a, z)| [a, z]),
+                    gesichert: b.gesichert,
                     belege: b
                         .belege
                         .iter()
@@ -248,7 +273,8 @@ fn besitzerfolge(
                             jahr: x.jahr,
                             name_original: x.name_original.clone(),
                             als: als(x.fundstelle_id),
-                            ki_offen: x.ki_offen,
+                            ki_offen: x.pruefstand.ki_offen(),
+                            unsicher: !x.pruefstand.zaehlt(),
                         })
                         .collect(),
                 })
@@ -456,7 +482,7 @@ impl Projekt {
 
     /// Alle Personen mit mindestens einer Nennung an einer Fundstelle eines Hauses.
     fn export_personen(&self) -> Result<Vec<ExportPersonEintrag>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT p.id, p.vorname, p.nachname, p.beruf, CASE WHEN EXISTS (SELECT 1 \
              FROM lesepult_nennungen n JOIN events e ON e.id = n.event_id \
              WHERE e.person_id = p.id AND n.vater_gesetzt = 1) THEN NULL ELSE p.vater_id END \
@@ -464,9 +490,10 @@ impl Projekt {
              WHERE EXISTS (SELECT 1 FROM events e JOIN event_citations ec ON ec.event_id = e.id \
                            JOIN citations c ON c.id = ec.citation_id \
                            WHERE e.person_id = p.id AND c.haus_id IS NOT NULL \
-                           AND e.id NOT IN (SELECT id FROM lesepult_ereignisse_daneben)) \
+                           AND e.id NOT IN ({})) \
              ORDER BY p.nachname, p.vorname, p.id",
-        )?;
+            ereignisse_daneben()
+        ))?;
         let roh: Vec<PersonZeile> = stmt
             .query_map([], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
@@ -480,11 +507,12 @@ impl Projekt {
                 berufe.entry(*id).or_default().push(b.to_string());
             }
         }
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT person_id, trim(beruf) FROM events \
              WHERE beruf IS NOT NULL AND trim(beruf) != '' \
-             AND id NOT IN (SELECT id FROM lesepult_ereignisse_daneben) ORDER BY id",
-        )?;
+             AND id NOT IN ({}) ORDER BY id",
+            ereignisse_daneben()
+        ))?;
         let mut zeilen = stmt.query([])?;
         while let Some(z) = zeilen.next()? {
             let (id, beruf): (i64, String) = (z.get(0)?, z.get(1)?);
@@ -522,19 +550,38 @@ impl Projekt {
                 continue;
             };
             let zaehlung = a.plan.zaehlung;
+            let kommt_vor = |nr: &String| {
+                haeuser.contains(&HausVerweis {
+                    zaehlung: zaehlung.clone(),
+                    nr: nr.clone(),
+                })
+            };
             liste.push(ExportPlan {
+                zeichnungen: a
+                    .zeichnungen
+                    .into_iter()
+                    .map(|z| ExportZeichnung {
+                        art: z.art.als_text().into(),
+                        name: z.name,
+                        haeuser: z
+                            .haeuser
+                            .into_iter()
+                            .map(|h| h.1)
+                            .filter(kommt_vor)
+                            .collect(),
+                        punkte: z.punkte,
+                        breiten: z.breiten,
+                        von: z.von,
+                        bis: z.bis,
+                    })
+                    .collect(),
                 flaechen: a
                     .flaechen
                     .into_iter()
                     .map(|f| ExportFlaeche {
                         art: f.art.als_text().into(),
                         pfad: f.pfad,
-                        nr: f.nr.filter(|nr| {
-                            haeuser.contains(&HausVerweis {
-                                zaehlung: zaehlung.clone(),
-                                nr: nr.clone(),
-                            })
-                        }),
+                        nr: f.nr.filter(kommt_vor),
                         beschriftung: f.beschriftung,
                         name: f.name,
                         text: f.anker,
@@ -572,8 +619,9 @@ impl Projekt {
     ) -> Result<Vec<ExportFundstelle>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT c.id, c.source_id, c.angabe, c.zeilen_von, c.zeilen_bis, c.status, \
-             c.originaltext, c.lage, c.bemerkung, c.pruefgrund, c.durchgang_id IS NOT NULL \
-             FROM citations c \
+             c.originaltext, c.lage, c.bemerkung, c.pruefgrund, \
+             c.durchgang_id IS NOT NULL OR l.ki_offen IS NOT NULL, {PRUEFSTAND} \
+             FROM citations c LEFT JOIN lesepult_eintraege l ON l.citation_id = c.id \
              JOIN sources s ON s.id = c.source_id WHERE c.haus_id = ?1 \
              AND c.id NOT IN (SELECT id FROM lesepult_fundstellen_daneben) \
              ORDER BY {QUELLEN_REIHENFOLGE}, c.zeilen_von, c.id"
@@ -596,6 +644,7 @@ impl Projekt {
                         status: r.get(5)?,
                         pruefgrund: pruefgruende(r.get(9)?),
                         von_ki: r.get(10)?,
+                        unsicher: !Pruefstand::aus(r.get(11)?).zaehlt(),
                         original: original
                             .map(|t| t.split('\n').map(str::to_string).collect())
                             .unwrap_or_default(),
@@ -617,14 +666,15 @@ impl Projekt {
     }
 
     fn personen(&self, fundstelle: i64) -> Result<Vec<ExportPerson>> {
-        let mut stmt = self.conn.prepare_cached(
+        let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT p.vorname, p.nachname, e.name_original, e.zusatz, e.beruf, e.typ, \
              e.reihenfolge, e.datum_text, e.jahr, p.id FROM event_citations ec \
              JOIN events e ON e.id = ec.event_id JOIN persons p ON p.id = e.person_id \
              WHERE ec.citation_id = ?1 \
-             AND e.id NOT IN (SELECT id FROM lesepult_ereignisse_daneben) \
+             AND e.id NOT IN ({}) \
              ORDER BY e.reihenfolge, e.id",
-        )?;
+            ereignisse_daneben()
+        ))?;
         let liste = stmt
             .query_map([fundstelle], |r| {
                 let vorname: String = r.get(0)?;

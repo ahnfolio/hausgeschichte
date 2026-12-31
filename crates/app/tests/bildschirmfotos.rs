@@ -28,6 +28,17 @@ pub fn foto(app: &App, name: &str) {
 
 /// Bildschirmfoto in einer bestimmten Fenstergröße.
 pub fn foto_in(app: &App, name: &str, groesse: (f32, f32)) {
+    foto_beim_ziehen(app, name, groesse, None);
+}
+
+/// Bildschirmfoto, während die Maus von der ersten zur zweiten Stelle zieht.
+fn foto_beim_ziehen(
+    app: &App,
+    name: &str,
+    groesse: (f32, f32),
+    zug: Option<(iced::Point, iced::Point)>,
+) {
+    use iced::{Event, mouse};
     if std::env::var_os("HAUSGESCHICHTE_ENGLISCH").is_some() {
         sprache::setzen(sprache::Sprache::Englisch);
     }
@@ -37,6 +48,13 @@ pub fn foto_in(app: &App, name: &str, groesse: (f32, f32)) {
         ..Default::default()
     };
     let mut ui = Simulator::with_size(settings, groesse, app.view());
+    if let Some((von, nach)) = zug {
+        ui.point_at(von);
+        let druck = mouse::Event::ButtonPressed(mouse::Button::Left);
+        let _ = ui.simulate([Event::Mouse(druck)]);
+        ui.point_at(nach);
+        let _ = ui.simulate([Event::Mouse(mouse::Event::CursorMoved { position: nach })]);
+    }
     let bild = ui.snapshot(&Theme::Light).unwrap();
     let ziel = ordner().join(name);
     for eintrag in std::fs::read_dir(ordner()).into_iter().flatten().flatten() {
@@ -45,6 +63,18 @@ pub fn foto_in(app: &App, name: &str, groesse: (f32, f32)) {
         }
     }
     assert!(bild.matches_image(&ziel).unwrap());
+}
+
+#[test]
+#[ignore]
+fn beispiel() {
+    use hausgeschichte_app::app::Message;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::mit_zuletzt(Some(dir.path().join("z.json")));
+    app.beispiel_ordner = vec![dir.path().to_path_buf()];
+    foto(&app, "01b-start-beispiel");
+    let _ = app.update(Message::BeispielOeffnen);
+    foto(&app, "01c-beispiel-offen");
 }
 
 #[test]
@@ -419,6 +449,283 @@ fn karte() {
     foto(&app, "14f-haus-auf-der-karte");
 }
 
+/// Karte bearbeiten:
+/// `cargo test -p hausgeschichte-app --test bildschirmfotos zeichnen -- --ignored`
+#[test]
+#[ignore]
+fn zeichnen() {
+    use hausgeschichte_app::app::Message;
+    use hausgeschichte_app::karte::KartenSicht;
+    use hausgeschichte_app::zeichnen::{Griff, Nachricht as N, Werkzeug};
+    let (_d, mut app) = gemeinsam::haselbronn();
+    let svg =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../beispiel/Hausnummernplan 1833.svg");
+    let _ = app.update(Message::KarteGewaehlt(Some(svg)));
+    let _ = app.update(Message::KarteImpJahr("1833".into()));
+    let _ = app.update(Message::KarteImpImportieren);
+    let _ = app.update(Message::KarteImpFertig);
+    let _ = app.update(Message::MeldungSchliessen);
+    let tu = |app: &mut App, n: N| {
+        let _ = app.update(Message::Zeichnen(n));
+        assert!(
+            app.meldung.is_none(),
+            "{}",
+            app.meldung.as_ref().unwrap().text
+        );
+    };
+    let sicht = |app: &mut App| {
+        let p = app.projekt_mut().unwrap();
+        p.karten_sicht = KartenSicht {
+            zoom: 3.6,
+            mitte: Some([950.0, 385.0]),
+        };
+    };
+    let klick = |app: &mut App, stelle: [f64; 2]| {
+        tu(
+            app,
+            N::Klick {
+                stelle,
+                radius: 0.5,
+                griff: None,
+            },
+        );
+    };
+    let ziehen = |app: &mut App, griff: Griff, von: [f64; 2], nach: [f64; 2]| {
+        tu(
+            app,
+            N::Ziehen {
+                griff,
+                von,
+                nach,
+                radius: 0.5,
+            },
+        );
+    };
+    tu(&mut app, N::Umschalten);
+    sicht(&mut app);
+    foto(&app, "15a-karte-bearbeiten");
+    tu(&mut app, N::Werkzeug(Werkzeug::Strasse));
+    for (stelle, breite) in [
+        ([380.0, 415.0], 18.0),
+        ([560.0, 408.0], 17.0),
+        ([700.0, 400.0], 16.0),
+        ([865.0, 393.0], 16.0),
+        ([932.0, 391.0], 22.0),
+        ([998.0, 391.0], 36.0),
+        ([1063.0, 391.0], 32.0),
+        ([1133.0, 392.0], 18.0),
+        ([1420.0, 400.0], 18.0),
+    ] {
+        app.projekt_mut().unwrap().zeichnen.breite = breite;
+        klick(&mut app, stelle);
+    }
+    tu(&mut app, N::Fertig);
+    tu(&mut app, N::Name("Kirchgasse".into()));
+    tu(&mut app, N::Speichern);
+    tu(&mut app, N::Werkzeug(Werkzeug::Grundstueck));
+    let ringe: &[&[[f64; 2]]] = &[
+        &[
+            [662.0, 294.0],
+            [730.0, 291.0],
+            [729.0, 389.8],
+            [661.0, 393.1],
+        ],
+        &[
+            [730.0, 291.0],
+            [790.0, 280.0],
+            [867.0, 284.0],
+            [865.0, 384.0],
+            [729.0, 389.8],
+        ],
+        &[
+            [867.0, 284.0],
+            [905.0, 268.0],
+            [934.0, 280.0],
+            [932.0, 379.0],
+            [865.0, 384.0],
+        ],
+        &[
+            [934.0, 280.0],
+            [1066.0, 281.0],
+            [1065.0, 301.0],
+            [1000.0, 301.0],
+            [998.0, 372.0],
+            [932.0, 379.0],
+        ],
+        &[
+            [1000.0, 301.0],
+            [1065.0, 301.0],
+            [1063.0, 374.0],
+            [998.0, 372.0],
+        ],
+        &[
+            [1066.0, 281.0],
+            [1136.0, 281.0],
+            [1133.0, 382.0],
+            [1063.0, 374.0],
+            [1065.0, 301.0],
+        ],
+        &[
+            [1136.0, 281.0],
+            [1202.0, 284.0],
+            [1200.0, 383.9],
+            [1133.0, 382.0],
+        ],
+        &[
+            [661.0, 411.4],
+            [730.0, 407.7],
+            [728.0, 508.0],
+            [697.0, 520.0],
+            [659.0, 510.0],
+        ],
+        &[
+            [730.0, 407.7],
+            [797.0, 404.9],
+            [797.0, 503.0],
+            [728.0, 508.0],
+        ],
+        &[
+            [797.0, 404.9],
+            [864.0, 402.0],
+            [862.0, 480.0],
+            [885.0, 482.0],
+            [884.0, 500.0],
+            [797.0, 503.0],
+        ],
+        &[
+            [864.0, 402.0],
+            [930.0, 403.0],
+            [928.0, 496.0],
+            [884.0, 500.0],
+            [885.0, 482.0],
+            [862.0, 480.0],
+        ],
+        &[
+            [930.0, 403.0],
+            [1000.0, 409.9],
+            [1001.0, 470.0],
+            [985.0, 494.0],
+            [928.0, 496.0],
+        ],
+        &[
+            [1000.0, 409.9],
+            [1063.0, 408.0],
+            [1063.0, 493.0],
+            [985.0, 494.0],
+            [1001.0, 470.0],
+        ],
+        &[
+            [1063.0, 408.0],
+            [1134.0, 402.0],
+            [1133.0, 493.0],
+            [1063.0, 493.0],
+        ],
+    ];
+    for ring in ringe {
+        for e in *ring {
+            klick(&mut app, *e);
+        }
+        tu(&mut app, N::Fertig);
+        tu(&mut app, N::Speichern);
+    }
+    for e in [[600.0, 298.0], [661.0, 294.0], [661.0, 393.2]] {
+        klick(&mut app, e);
+    }
+    tu(
+        &mut app,
+        N::Zeiger {
+            stelle: Some([640.0, 380.0]),
+            radius: 0.5,
+        },
+    );
+    {
+        let p = app.projekt_mut().unwrap();
+        p.karten_sicht.mitte = Some([760.0, 385.0]);
+    }
+    foto(&app, "15b-grundstueck-zeichnen");
+    tu(&mut app, N::Fertig);
+    tu(&mut app, N::Name("Fl.-Nr. 110".into()));
+    foto(&app, "15c-grundstueck-angaben");
+    tu(&mut app, N::Speichern);
+    sicht(&mut app);
+    tu(&mut app, N::Werkzeug(Werkzeug::Aendern));
+    klick(&mut app, [965.0, 295.0]);
+    tu(&mut app, N::Name("Fl.-Nr. 112".into()));
+    tu(&mut app, N::Bis("1861".into()));
+    tu(&mut app, N::Speichern);
+    tu(
+        &mut app,
+        N::Klick {
+            stelle: [1000.0, 301.0],
+            radius: 0.5,
+            griff: Some(Griff::Ecke(0, 3)),
+        },
+    );
+    foto(&app, "15d-grundstueck-aendern");
+    klick(&mut app, [965.0, 391.0]);
+    tu(
+        &mut app,
+        N::Klick {
+            stelle: [998.0, 391.0],
+            radius: 0.5,
+            griff: Some(Griff::Ecke(0, 5)),
+        },
+    );
+    foto(&app, "15e-strasse-aendern");
+    klick(&mut app, [968.0, 340.0]);
+    let ecke = {
+        let p = app.projekt().unwrap();
+        let hausgeschichte_app::zeichnen::Ding::Flaeche(id) = p.zeichnen.wahl.unwrap() else {
+            panic!()
+        };
+        p.plan.as_ref().unwrap().flaeche(id).unwrap().ecken()[0][0]
+    };
+    ziehen(&mut app, Griff::Ecke(0, 0), ecke, [ecke[0], ecke[1] + 8.0]);
+    tu(&mut app, N::Losgelassen);
+    foto(&app, "15f-haus-aendern");
+    foto_in(&app, "15g-karte-bearbeiten-klein", (800.0, 560.0));
+    tu(&mut app, N::Umschalten);
+    foto(&app, "15h-karte-danach");
+    // Karte und Haus nebeneinander, über das Grundstück gewählt
+    let grund = |app: &App, nr: &str| {
+        let a = app.projekt().unwrap().plan.as_ref().unwrap();
+        a.zeichnungen
+            .iter()
+            .find(|z| z.haeuser.iter().any(|h| h.1 == nr))
+            .unwrap()
+            .id
+    };
+    let id = grund(&app, "55 ½");
+    let _ = app.update(Message::KarteGrundstueck(id));
+    foto(&app, "16a-karte-und-haus-gemeinsam");
+    let id = grund(&app, "57");
+    let _ = app.update(Message::KarteGrundstueck(id));
+    foto(&app, "16b-karte-und-haus");
+    foto_in(&app, "16c-karte-und-haus-klein", (800.0, 560.0));
+    let ereignis = {
+        let h = app.projekt().unwrap().haus.as_ref().unwrap();
+        h.quellen[0].fundstellen[0].nennungen[0].ereignis_id
+    };
+    let _ = app.update(Message::NennungWaehlen(ereignis));
+    foto(&app, "16d-karte-und-herkunft");
+    // Bereiche verschieben: das Werkzeug unter den Plan ziehen
+    use hausgeschichte_app::anordnung::{Bereich, Nachricht as A, Seite};
+    use iced::Point;
+    let _ = app.update(Message::KarteHausZu);
+    tu(&mut app, N::Umschalten);
+    let zug = (Point::new(1300.0, 124.0), Point::new(150.0, 700.0));
+    foto_beim_ziehen(&app, "17a-bereich-ziehen", (1440.0, 900.0), Some(zug));
+    let _ = app.update(Message::Anordnung(A::Stellen {
+        bereich: Bereich::Daneben,
+        an: Bereich::Liste,
+        seite: Seite::Unten,
+    }));
+    foto(&app, "17b-bereich-verschoben");
+    let _ = app.update(Message::Anordnung(A::Menue(Some(Bereich::Mitte))));
+    foto(&app, "17c-bereich-menue");
+    let _ = app.update(Message::Anordnung(A::Standard));
+}
+
 /// Nur die Ansichten zu Gebäuden und Werten:
 /// `cargo test -p hausgeschichte-app --test bildschirmfotos gebaeude -- --ignored`
 #[test]
@@ -624,7 +931,11 @@ fn von_ki() {
                 }],
                 ..Default::default()
             },
-            unsicher: vec!["Neu oder Neun".into()],
+            unsicher: if i > 16 {
+                vec!["Neu oder Neun".into()]
+            } else {
+                Vec::new()
+            },
         })
         .collect();
     let e = p.ki_fundstellen_eintragen(d, &liste).unwrap();
@@ -634,7 +945,12 @@ fn von_ki() {
     let paar = VorschlagInhalt::Zusammenfuehren {
         personen: vec![k(0), k(1)],
     };
+    let anderes = VorschlagInhalt::Zusammenfuehren {
+        personen: vec![k(2), k(3)],
+    };
     p.vorschlagen(d, &paar, "gleicher Beruf, 1819 Umzug laut S. 14")
+        .unwrap();
+    p.ki_aendern(d, &anderes, "in beiden Quellen Müller, Umzug 1822")
         .unwrap();
     let f = tab.fundstellen[0].id;
     let mut neu = p.erfassung_von(f).unwrap().unwrap();
@@ -652,6 +968,7 @@ fn von_ki() {
     let _ = app.update(Message::FremdPruefen);
     let _ = app.update(Message::MeldungSchliessen);
     foto(&app, "20b-von-ki");
+    foto_in(&app, "20b-von-ki-lang", (1280.0, 1700.0));
     foto_in(&app, "20c-von-ki-klein", (900.0, 600.0));
     let _ = app.update(Message::KiDurchgangPruefen(d));
     foto(&app, "20d-pruefen");

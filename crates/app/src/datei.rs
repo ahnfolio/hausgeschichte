@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use iced::Task;
 
 use crate::app::{App, Message, ProjektTab, Tab};
-use crate::zuletzt;
+use crate::{beispiel, zuletzt};
 
 const ENDUNG: &str = "hausgeschichte";
 
@@ -61,6 +61,14 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
         ),
         Message::OeffnenGewaehlt(Some(pfad)) | Message::ZuletztOeffnen(pfad) => {
             oeffnen(app, &pfad);
+            Task::none()
+        }
+        Message::BeispielOeffnen => {
+            match beispiel::kopie(&app.beispiel_ordner) {
+                Ok(k) if oeffnen(app, &k.pfad) => app.melden(beispiel_meldung(&k), false),
+                Ok(_) => {}
+                Err(e) => app.melden(e, true),
+            }
             Task::none()
         }
         Message::TabelleImportieren => dialog_tabelle(),
@@ -216,7 +224,23 @@ pub(crate) fn gleiche_datei(a: &Path, b: &Path) -> bool {
     }
 }
 
-fn oeffnen(app: &mut App, pfad: &Path) {
+fn beispiel_meldung(k: &beispiel::Kopie) -> String {
+    let ort = k.pfad.display();
+    if k.neu {
+        trf!(
+            "Das ist deine eigene Kopie des Beispiels. Du kannst darin alles ausprobieren und ändern. Alle Namen und Häuser sind erfunden. Gespeichert unter {ort}",
+            "This is your own copy of the example. You can try out and change everything in it. All names and houses are invented. Saved as {ort}"
+        )
+    } else {
+        trf!(
+            "Das ist deine Kopie des Beispiels von vorher, mit allen Änderungen. Für ein frisches Beispiel lösche diese Datei oder benenne sie um: {ort}",
+            "This is your earlier copy of the example, with all changes. For a fresh example, delete or rename this file: {ort}"
+        )
+    }
+}
+
+/// Öffnet die Datei oder wechselt zu ihrem Tab; `false`, wenn es nicht ging (ist gemeldet).
+fn oeffnen(app: &mut App, pfad: &Path) -> bool {
     let offen = app
         .tabs
         .iter()
@@ -225,7 +249,7 @@ fn oeffnen(app: &mut App, pfad: &Path) {
         app.letztes_projekt = Some(i);
         app.aktiv = i;
         app.datei_offen = false;
-        return;
+        return true;
     }
     match ProjektTab::oeffnen(pfad) {
         Ok(tab) => {
@@ -234,8 +258,12 @@ fn oeffnen(app: &mut App, pfad: &Path) {
             if let Some(text) = umgestellt {
                 app.melden(text, false);
             }
+            true
         }
-        Err(e) => app.melden(e.to_string(), true),
+        Err(e) => {
+            app.melden(e.to_string(), true);
+            false
+        }
     }
 }
 

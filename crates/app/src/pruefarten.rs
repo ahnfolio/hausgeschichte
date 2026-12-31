@@ -6,6 +6,7 @@ use iced::{Alignment, Element, Length};
 use kern::pruefarten::{ART_GENITIV, ART_VERTAUSCHT, ART_ZEILE};
 use kern::{PruefFall, PruefRegel, Pruefgruppe};
 
+use crate::anordnung::{Bereich, Breite, Teil};
 use crate::anzeige;
 use crate::app::{App, Message, ProjektTab};
 use crate::stil;
@@ -180,9 +181,8 @@ fn arten_liste(p: &ProjektTab) -> Element<'_, Message> {
         ui::linie(),
         scrollable(liste).height(Length::Fill)
     ])
-    .width(300)
+    .width(Length::Fill)
     .height(Length::Fill)
-    .style(stil::grund_hell)
     .into()
 }
 
@@ -291,7 +291,7 @@ fn mitte<'a>(p: &'a ProjektTab, g: &'a Pruefgruppe) -> Element<'a, Message> {
         ui::linie(),
         scrollable(karten.padding([16, 24])).height(Length::Fill),
     ]
-    .width(Length::FillPortion(1))
+    .width(Length::Fill)
     .height(Length::Fill)
     .into()
 }
@@ -381,44 +381,48 @@ fn faelle<'a>(p: &'a ProjektTab, g: &'a Pruefgruppe) -> Element<'a, Message> {
         ui::linie(),
         scrollable(liste).height(Length::Fill),
     ])
-    .width(Length::FillPortion(1))
+    .width(Length::Fill)
     .height(Length::Fill)
     .style(stil::weiss)
     .into()
 }
 
-pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
+pub fn teile(p: &ProjektTab) -> Vec<Teil<'_>> {
     let gruppe = p
         .arten_art
         .as_ref()
         .and_then(|a| p.pruef_gruppen.iter().find(|g| g.art == *a));
     let Some(g) = gruppe else {
-        return row![
-            arten_liste(p),
-            ui::trenner(10000.0),
-            container(
-                column![
-                    halbfett(
-                        tr!("Keine offenen Prüfgründe", "No open reasons for review"),
-                        22
-                    ),
-                    t(tr!(
-                        "Alle Fundstellen dieser Auswahl sind geprüft.",
-                        "All source entries in this selection have been reviewed."
-                    ))
-                ]
-                .spacing(6)
-            )
-            .padding(40),
-        ]
-        .into();
+        return vec![
+            Teil::liste(arten_liste(p)),
+            Teil::mitte(
+                tr!("Prüfgründe", "Reasons for review"),
+                container(
+                    column![
+                        halbfett(
+                            tr!("Keine offenen Prüfgründe", "No open reasons for review"),
+                            22
+                        ),
+                        t(tr!(
+                            "Alle Fundstellen dieser Auswahl sind geprüft.",
+                            "All source entries in this selection have been reviewed."
+                        ))
+                    ]
+                    .spacing(6),
+                )
+                .padding(40),
+            ),
+        ];
     };
-    row![
-        arten_liste(p),
-        ui::trenner(10000.0),
-        mitte(p, g),
-        ui::trenner(10000.0),
-        faelle(p, g)
+    vec![
+        Teil::liste(arten_liste(p)),
+        Teil::mitte(tr!("Prüfgründe", "Reasons for review"), mitte(p, g)),
+        Teil::neu(
+            Bereich::Daneben,
+            "faelle",
+            tr!("Fälle", "Cases"),
+            Breite::Anteil(0.4, 320.0, 900.0),
+            faelle(p, g),
+        ),
     ]
-    .into()
 }

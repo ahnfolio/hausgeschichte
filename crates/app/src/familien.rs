@@ -9,6 +9,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length};
 use kern::familiennamen::{Familienname, Namensform};
 
+use crate::anordnung::Teil;
 use crate::app::{App, Message, ProjektTab};
 use crate::stil;
 use crate::ui::{self, halbfett, klein, t};
@@ -175,9 +176,8 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
         ui::linie(),
         scrollable(l).height(Length::Fill)
     ])
-    .width(300)
+    .width(Length::Fill)
     .height(Length::Fill)
-    .style(stil::grund_hell)
     .into()
 }
 
@@ -238,14 +238,18 @@ fn form<'a>(z: &'a Zustand, f: &'a Namensform, eng: bool) -> Element<'a, Message
     .into()
 }
 
-pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
-    responsive(move |platz| ansicht_breit(p, platz.width < 1000.0)).into()
+pub fn teile(p: &ProjektTab) -> Vec<Teil<'_>> {
+    let mitte = responsive(move |platz| mitte(p, platz.width < 700.0));
+    vec![
+        Teil::liste(liste(p)),
+        Teil::mitte(tr!("Schreibungen", "Spellings"), mitte),
+    ]
 }
 
-fn ansicht_breit(p: &ProjektTab, eng: bool) -> Element<'_, Message> {
+fn mitte(p: &ProjektTab, eng: bool) -> Element<'_, Message> {
     let z = &p.familien;
     let sichtbar = z.sichtbar();
-    let mitte: Element<'_, Message> = match sichtbar.get(z.pos) {
+    match sichtbar.get(z.pos) {
         None => container(
             column![
                 halbfett(tr!("Nichts zu vereinheitlichen", "Nothing to unify"), 22),
@@ -321,6 +325,5 @@ fn ansicht_breit(p: &ProjektTab, eng: bool) -> Element<'_, Message> {
             .height(Length::Fill)
             .into()
         }
-    };
-    row![liste(p), ui::trenner(10000.0), mitte].into()
+    }
 }

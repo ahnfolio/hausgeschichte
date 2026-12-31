@@ -45,7 +45,21 @@ Von Hand geht es auch: Hausgeschichte schließen und die neue Datei genauso öff
 
 ## Ausprobieren
 
-Ein erfundenes Dorf mit Quellen und Hausnummernplan liegt im Ordner [`beispiel`](https://github.com/ahnfolio/hausgeschichte/tree/main/beispiel). Dort steht auch, wie man es einliest.
+Auf der Startseite **Beispiel öffnen** wählen. Tabellen zum Einlesen liegen im Ordner [`beispiel`](https://github.com/ahnfolio/hausgeschichte/tree/main/beispiel). Dort steht auch, wie man es einliest.
+
+## Neu in 0.9
+
+- **Beispiel öffnen:** Auf der Startseite wartet ein erfundenes Dorf mit Häusern, Besitzern, Quellen und Ortsplan. Du arbeitest darin in einer eigenen Kopie und kannst nichts kaputt machen.
+- **Karte bearbeiten:** Zeichne Grundstücke, Straßen und Häuser direkt in der App und ändere, was schon auf der Karte ist. Grundstücke haben beliebig viele Ecken, Straßen dürfen an jeder Stelle anders breit sein. Mit „seit“ und „bis“ zeigt **Stand im Jahr**, was es damals gab.
+- **Karte und Haus nebeneinander:** Klickst du auf der Karte ein Haus an, steht es rechts daneben.
+- **Bereiche verschieben:** In Karte, Quellen, Prüfen und Haus lassen sich die Bereiche am Griff mit den sechs Punkten umstellen oder als eigenes Fenster herausziehen. „Standardanordnung“ im Menü Ansicht stellt alles zurück.
+- **Die KI arbeitet selbst, du prüfst:** Hast du einer KI das Eintragen erlaubt, gilt jetzt sofort, was sie sicher weiß. Sie darf dann auch ändern, zusammenführen und löschen, aber nicht, was du selbst eingetragen oder entschieden hast. Alles davon steht unter **Prüfen › Von KI** und lässt sich dort bestätigen, bearbeiten oder zurücknehmen.
+- **Unsicheres zählt erst nach dem Prüfen:** Unsichere Einträge gehen nicht mehr in Wertsummen und Jahre der Besitzerfolge ein, egal ob sie von dir oder von einer KI sind.
+- **Bürger aus Lesepult bleiben Bürger:** Bisher fehlten sie teils in der Besitzerfolge und im Export oder wurden zu „Besitzer“. Jetzt behalten Bürger, Urkunde und Attest ihren Namen und zählen beim Haus mit. Schon Eingelesenes stellt sich um, wenn du die Quelle in Lesepult das nächste Mal änderst und übergibst.
+
+**Projektdateien werden beim ersten Öffnen umgestellt.** Eine Kopie der alten Datei bleibt daneben liegen. Hausgeschichte 0.8 und älter kann die umgestellte Datei nicht mehr öffnen; Lesepult 0.7.0 und neuer liest sie weiter.
+
+*English, new in 0.9: **Open example** on the start page gives you your own copy of an invented village to try things out. You can now draw and edit plots, streets and houses on the map, see a house next to the map, and rearrange the panels. If you allow an AI program to make entries, whatever it is sure of now counts at once; you check, edit or undo it under **Review**. Uncertain entries only count after you have checked them. Citizens imported from Lesepult keep their role and count in the list of owners. Project files are converted when first opened, with a copy of the old file kept next to it; version 0.8 and older cannot open them afterwards.*
 
 ## Neu in 0.8
 

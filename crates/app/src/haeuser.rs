@@ -4,6 +4,7 @@ use iced::widget::{Space, button, column, container, row, scrollable, stack, tex
 use iced::{Alignment, Element, Length, Padding};
 use kern::HausKurz;
 
+use crate::anordnung::{Bereich, Breite, Teil};
 use crate::anzeige;
 use crate::app::{FolgeAnsicht, Message, ProjektTab};
 use crate::stil;
@@ -221,7 +222,9 @@ pub fn uebersicht(p: &ProjektTab) -> Element<'_, Message> {
 
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
 use iced::{Point, Rectangle, Renderer, Size, Theme, mouse};
-use kern::{Beleg, Besitzer, FundstelleDetail, HausAnsicht, NennungDetail, QuelleImHaus};
+use kern::{
+    Beleg, Besitzer, FundstelleDetail, HausAnsicht, NennungDetail, Pruefstand, QuelleImHaus,
+};
 
 /// Indizes der Zeilen im Originaltext, die den Namen wie geschrieben enthalten.
 ///
@@ -427,17 +430,18 @@ fn namen<'a>(q: &'a QuelleImHaus, gewaehlt: Option<i64>) -> Element<'a, Message>
     if !irgendwer {
         reihe = reihe.push(klein(tr!("keine Besitzer genannt", "no owners named")));
     }
-    let offen = |f: &FundstelleDetail| f.status_pruefen && f.lesepult.is_none();
-    if q.fundstellen.iter().any(offen) {
-        reihe = reihe.push(
-            container(
-                text(tr!("prüfen", "review"))
-                    .size(12)
-                    .font(stil::SANS_HALBFETT),
-            )
-            .padding([2, 8])
-            .style(stil::pruefen_marke),
-        );
+    for stand in [
+        Pruefstand::Unsicher,
+        Pruefstand::KiUnsicher,
+        Pruefstand::KiUngeprueft,
+    ] {
+        // was im Lesepult offen ist, hat unten sein eigenes Kennzeichen
+        let da = |f: &FundstelleDetail| {
+            f.pruefstand == stand && (f.lesepult.is_none() || stand.ki_offen())
+        };
+        if q.fundstellen.iter().any(da) {
+            reihe = reihe.push(crate::ki::marke(stand, false));
+        }
     }
     if q.fundstellen
         .iter()
@@ -487,11 +491,11 @@ fn beleg_text(b: &Beleg) -> String {
     if let Some(z) = zusatz {
         s.push_str(&format!(" · {z}"));
     }
-    if b.ki_offen {
-        s.push_str(tr!(" · KI, zu prüfen", " · AI, needs review"));
-    }
     if b.lesepult_offen {
         s.push_str(tr!(" · offen im Lesepult", " · open in Lesepult"));
+    }
+    if !b.pruefstand.text().is_empty() && !(b.lesepult_offen && !b.pruefstand.ki_offen()) {
+        s.push_str(&format!(" · {}", b.pruefstand.text()));
     }
     s
 }
@@ -529,6 +533,8 @@ fn stufe_jahre(stufe: &[Besitzer]) -> (String, bool) {
     jahre(&gesamt)
 }
 
+/// Mit `schmal` stehen die Belege unter den Namen statt daneben.
+///
 /// Fortlaufende Besitzerfolge: eine Zeile je Stufe (gemeinsame Besitzer zusammen, „und“)
 /// mit Jahren, Namen und Belegen. Eine ausdrücklich genannte Nachfolge („nun“) ohne eigenes
 /// Jahr steht als „Nachfolger, ohne Jahr“ da.
@@ -536,6 +542,7 @@ fn folge<'a>(
     folge: &[Besitzer],
     auswahl: Option<i64>,
     person: Option<i64>,
+    schmal: bool,
 ) -> Element<'a, Message> {
     if folge.is_empty() {
         return klein(tr!("keine Besitzer genannt", "no owners named")).into();
@@ -604,6 +611,12 @@ fn folge<'a>(
                     ),
             );
         }
+        if stufe.iter().any(|b| !b.gesichert) {
+            namen = namen.push(
+                klein(tr!("unsicher, erst prüfen", "uncertain, review first"))
+                    .style(stil::bernstein),
+            );
+        }
         let mut belege = row![].spacing(4);
         for beleg in stufe.iter().flat_map(|b| &b.belege) {
             let knopf = button(text(beleg_text(beleg)).size(12).font(stil::SANS))
@@ -616,23 +629,174 @@ fn folge<'a>(
         if i > 0 {
             liste = liste.push(crate::ui::linie());
         }
-        liste = liste.push(
+        let (namen, belege) = (
+            namen.wrap().vertical_spacing(4),
+            belege.wrap().vertical_spacing(4),
+        );
+        let zeile = if schmal {
+            row![
+                container(jahre).width(110),
+                column![namen, belege].spacing(5).width(Length::Fill),
+            ]
+        } else {
             row![
                 container(jahre).width(150),
-                container(namen.wrap().vertical_spacing(4)).width(Length::FillPortion(2)),
-                container(belege.wrap().vertical_spacing(4)).width(Length::FillPortion(3)),
+                container(namen).width(Length::FillPortion(2)),
+                container(belege).width(Length::FillPortion(3)),
             ]
-            .spacing(18)
-            .align_y(Alignment::Center)
-            .padding([8, 0]),
-        );
+        };
+        liste = liste.push(zeile.spacing(18).align_y(Alignment::Center).padding([8, 0]));
     }
     liste.into()
 }
 
+/// Was aus dem Lesepult nicht mitzählt, etwa Kirchenbücher, steht in einem eigenen Abschnitt.
+fn zaehlende_quellen(h: &HausAnsicht) -> Vec<&QuelleImHaus> {
+    h.quellen
+        .iter()
+        .filter(|q| q.fundstellen.iter().any(|f| f.zaehlt()))
+        .collect()
+}
+
+/// Der Satz unter der Hausnummer: Lage, Jahre und Zahl der Quellen.
+fn zusammenfassung(h: &HausAnsicht) -> String {
+    let quellen = zaehlende_quellen(h);
+    let mut jahre: Vec<i32> = quellen
+        .iter()
+        .flat_map(|q| [q.quelle.von, q.quelle.bis])
+        .flatten()
+        .collect();
+    jahre.extend(
+        quellen
+            .iter()
+            .flat_map(|q| &q.fundstellen)
+            .filter(|f| f.zaehlt())
+            .flat_map(|f| &f.nennungen)
+            .filter_map(|n| n.jahr),
+    );
+    let lage = h
+        .lage
+        .as_ref()
+        .map(|l| format!("{}. ", erster_gross(l)))
+        .unwrap_or_default();
+    if quellen.is_empty() && !crate::lesepult::nur_kirchenbuecher(h) {
+        trf!(
+            "{lage}Bisher nur im Lesepult genannt.",
+            "{lage}So far only named in Lesepult."
+        )
+    } else if quellen.is_empty() && !h.quellen.is_empty() {
+        trf!(
+            "{lage}Bisher nur aus Kirchenbüchern bekannt.",
+            "{lage}So far only known from church registers."
+        )
+    } else {
+        trf!(
+            "{lage}Genannt {} in {} {}.",
+            "{lage}Named {} in {} {}.",
+            match (jahre.iter().min(), jahre.iter().max()) {
+                (Some(x), Some(y)) => trf!("von {x} bis {y}", "from {x} to {y}"),
+                _ => tr!("ohne Jahr", "no year").into(),
+            },
+            quellen.len(),
+            if quellen.len() == 1 {
+                tr!("Quelle", "Source")
+            } else {
+                tr!("Quellen", "sources")
+            }
+        )
+    }
+}
+
+/// Das Haus neben der Karte: dasselbe wie in [`haus`], in einer Spalte untereinander. Ein Klick
+/// auf einen Namen zeigt an derselben Stelle, woher er stammt.
+pub fn neben_der_karte<'a>(p: &'a ProjektTab, h: &'a HausAnsicht) -> Element<'a, Message> {
+    let nennung = p.auswahl.and_then(|e| person_der_auswahl(h, e));
+    if let Some(n) = nennung {
+        return herkunft(p, h, n);
+    }
+    let nachbar = |ziel: &'a Option<String>, pfad, davor: bool| {
+        ziel.as_ref().map(|nr| {
+            let zeichen = crate::ui::symbol(pfad, 14.0, stil::TINTE);
+            let inhalt = if davor {
+                row![zeichen, t(nr.as_str())]
+            } else {
+                row![t(nr.as_str()), zeichen]
+            };
+            button(inhalt.spacing(5).align_y(Alignment::Center))
+                .padding([5, 10])
+                .style(stil::knopf)
+                .on_press(Message::KarteHaus(nr.clone()))
+        })
+    };
+    let kopf = row![
+        // im schmalen Fenster rutschen die Knöpfe unter die Nummer
+        container(
+            row![
+                halbfett(trf!("Haus {}", "House {}", h.nr), 24),
+                row![
+                    nachbar(&h.vorher, crate::ui::pfad::ZURUECK, true),
+                    nachbar(&h.nachher, crate::ui::pfad::WEITER, false),
+                    button(t(tr!("Groß öffnen", "Open in full")))
+                        .padding([5, 10])
+                        .style(stil::knopf)
+                        .on_press(Message::KarteHausGross),
+                ]
+                .spacing(6),
+            ]
+            .spacing(18)
+            .align_y(Alignment::Center)
+            .wrap()
+            .vertical_spacing(6)
+        )
+        .width(Length::Fill),
+        button(crate::ui::symbol(crate::ui::pfad::KREUZ, 16.0, stil::TEXT2))
+            .padding(6)
+            .style(stil::flach)
+            .on_press(Message::KarteHausZu),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Start);
+    let mut oben = column![
+        kopf,
+        text(zusammenfassung(h))
+            .size(14)
+            .font(stil::SANS)
+            .style(stil::text2)
+    ]
+    .spacing(4);
+    oben = oben.push(crate::zaehlungen::im_haus(p, h));
+    for (angaben, andere) in p.grundstuecke(h) {
+        let mut zeile = row![klein(angaben)].spacing(6).align_y(Alignment::Center);
+        for nr in andere {
+            zeile = zeile.push(
+                button(text(nr).size(12).font(stil::SANS))
+                    .padding([2, 8])
+                    .style(stil::filter(false))
+                    .on_press(Message::KarteHaus(nr.to_string())),
+            );
+        }
+        oben = oben.push(zeile.wrap().vertical_spacing(4));
+    }
+    let inhalt = column![
+        oben,
+        crate::ui::linie(),
+        halbfett(tr!("Besitzerfolge", "Succession of owners"), 17),
+        folge(&h.besitzerfolge(), None, None, true),
+    ]
+    .extend(wertgeschichte(h))
+    .extend(crate::lesepult::genannt(h, None))
+    .spacing(14)
+    .padding([18, 20]);
+    container(scrollable(inhalt).width(Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(stil::weiss)
+        .into()
+}
+
 /// Ansicht eines Hauses: Besitzerfolge fortlaufend oder nach Quellen, rechts die Herkunft
 /// der gewählten Nennung.
-pub fn haus<'a>(p: &'a ProjektTab, h: &'a HausAnsicht) -> Element<'a, Message> {
+pub fn haus<'a>(p: &'a ProjektTab, h: &'a HausAnsicht) -> Vec<Teil<'a>> {
     let nav_knopf = |beschriftung: Element<'a, Message>, ziel: Option<&String>| {
         button(beschriftung)
             .padding([6, 12])
@@ -678,56 +842,7 @@ pub fn haus<'a>(p: &'a ProjektTab, h: &'a HausAnsicht) -> Element<'a, Message> {
     .align_y(Alignment::Center);
 
     let (a, b) = achse(h);
-    // Was aus dem Lesepult nicht mitzählt, etwa Kirchenbücher, steht in einem eigenen Abschnitt
-    let quellen: Vec<&QuelleImHaus> = h
-        .quellen
-        .iter()
-        .filter(|q| q.fundstellen.iter().any(|f| f.zaehlt()))
-        .collect();
-    let mut jahre: Vec<i32> = quellen
-        .iter()
-        .flat_map(|q| [q.quelle.von, q.quelle.bis])
-        .flatten()
-        .collect();
-    jahre.extend(
-        quellen
-            .iter()
-            .flat_map(|q| &q.fundstellen)
-            .filter(|f| f.zaehlt())
-            .flat_map(|f| &f.nennungen)
-            .filter_map(|n| n.jahr),
-    );
-    let lage = h
-        .lage
-        .as_ref()
-        .map(|l| format!("{}. ", erster_gross(l)))
-        .unwrap_or_default();
-    let zusammenfassung = if quellen.is_empty() && !crate::lesepult::nur_kirchenbuecher(h) {
-        trf!(
-            "{lage}Bisher nur im Lesepult genannt.",
-            "{lage}So far only named in Lesepult."
-        )
-    } else if quellen.is_empty() && !h.quellen.is_empty() {
-        trf!(
-            "{lage}Bisher nur aus Kirchenbüchern bekannt.",
-            "{lage}So far only known from church registers."
-        )
-    } else {
-        trf!(
-            "{lage}Genannt {} in {} {}.",
-            "{lage}Named {} in {} {}.",
-            match (jahre.iter().min(), jahre.iter().max()) {
-                (Some(x), Some(y)) => trf!("von {x} bis {y}", "from {x} to {y}"),
-                _ => tr!("ohne Jahr", "no year").into(),
-            },
-            quellen.len(),
-            if quellen.len() == 1 {
-                tr!("Quelle", "Source")
-            } else {
-                tr!("Quellen", "sources")
-            }
-        )
-    };
+    let quellen = zaehlende_quellen(h);
     let gewaehlt = p
         .auswahl
         .and_then(|e| person_der_auswahl(h, e))
@@ -786,7 +901,7 @@ pub fn haus<'a>(p: &'a ProjektTab, h: &'a HausAnsicht) -> Element<'a, Message> {
     };
     let (inhalt, hinweis): (Element<'a, Message>, &str) = match p.folge_ansicht {
         FolgeAnsicht::Fortlaufend => (
-            folge(&h.besitzerfolge(), p.auswahl, gewaehlt),
+            folge(&h.besitzerfolge(), p.auswahl, gewaehlt, false),
             tr!(
                 "Reihenfolge aus der Folge in den Quellen; „und“: gemeinsame Besitzer, „nun“: Nachfolger. Jahre nur, wo sie in der Quelle stehen.",
                 "Order taken from the sequence in the sources; “and”: joint owners, “now”: successor. Years only where the source has them."
@@ -828,7 +943,7 @@ pub fn haus<'a>(p: &'a ProjektTab, h: &'a HausAnsicht) -> Element<'a, Message> {
             {
                 let mut c = column![
                     halbfett(trf!("Haus {}", "House {}", h.nr), 30),
-                    text(zusammenfassung)
+                    text(zusammenfassung(h))
                         .size(14)
                         .font(stil::SANS)
                         .style(stil::text2)
@@ -848,10 +963,17 @@ pub fn haus<'a>(p: &'a ProjektTab, h: &'a HausAnsicht) -> Element<'a, Message> {
     .width(Length::Fill)
     .height(Length::Fill);
 
-    match p.auswahl.and_then(|e| person_der_auswahl(h, e)) {
-        Some(n) => row![haupt, crate::ui::trenner(10000.0), herkunft(p, h, n)].into(),
-        None => haupt.into(),
+    let mut teile = vec![Teil::mitte(tr!("Haus", "House"), haupt)];
+    if let Some(n) = p.auswahl.and_then(|e| person_der_auswahl(h, e)) {
+        teile.push(Teil::neu(
+            Bereich::Daneben,
+            "herkunft",
+            tr!("Herkunft", "Provenance"),
+            Breite::Anteil(0.4, 320.0, 460.0),
+            herkunft(p, h, n),
+        ));
     }
+    teile
 }
 
 /// Breite der ersten Spalte (Gebäude) und einer Quellenspalte der Wertgeschichte.
@@ -942,10 +1064,22 @@ fn wertgeschichte<'a>(h: &HausAnsicht) -> Option<Element<'a, Message>> {
                 if !jahre.is_empty() {
                     c = c.push(klein(jahre.join(" → ")));
                 }
-                if werte.iter().any(|s| s.ki_offen) {
-                    c = c.push(
-                        klein(tr!("KI, zu prüfen", "AI, needs review")).style(stil::bernstein),
-                    );
+                for stand in [
+                    Pruefstand::KiUngeprueft,
+                    Pruefstand::KiUnsicher,
+                    Pruefstand::Unsicher,
+                ] {
+                    let da = |s: &kern::gebaeude::Schaetzung| {
+                        s.pruefstand == stand && (!s.lesepult_offen || stand.ki_offen())
+                    };
+                    if werte.iter().any(da) {
+                        let hinweis = klein(stand.text());
+                        c = c.push(if stand.zaehlt() {
+                            hinweis
+                        } else {
+                            hinweis.style(stil::bernstein)
+                        });
+                    }
                 }
                 if werte.iter().any(|s| s.lesepult_offen) {
                     c = c.push(
@@ -963,6 +1097,7 @@ fn wertgeschichte<'a>(h: &HausAnsicht) -> Option<Element<'a, Message>> {
     let mut summe =
         row![container(halbfett(tr!("Summe", "Total"), 13)).width(WERT_GEBAEUDE_BREITE)];
     let mut unvollstaendig = false;
+    let mut unsicher = false;
     for q in &w.quellen {
         let mut t = q
             .summe
@@ -970,9 +1105,13 @@ fn wertgeschichte<'a>(h: &HausAnsicht) -> Option<Element<'a, Message>> {
             .map(|s| gulden(*s))
             .collect::<Vec<_>>()
             .join(" → ");
+        if q.unsicher && q.summe.iter().all(|s| *s == 0) {
+            t = "–".into();
+        }
         if !q.vollstaendig {
             t.push_str(" *");
-            unvollstaendig = true;
+            unvollstaendig |= !q.unsicher;
+            unsicher |= q.unsicher;
         }
         summe = summe.push(zelle(halbfett(t, 13).into()));
     }
@@ -987,6 +1126,12 @@ fn wertgeschichte<'a>(h: &HausAnsicht) -> Option<Element<'a, Message>> {
         hinweis.push_str(tr!(
             " * Ein Gebäude hat keinen lesbaren Wert.",
             " * One building has no readable value."
+        ));
+    }
+    if unsicher {
+        hinweis.push_str(tr!(
+            " * Unsichere Werte zählen erst nach dem Prüfen mit.",
+            " * Uncertain values only count once reviewed."
         ));
     }
     Some(
@@ -1301,19 +1446,11 @@ fn herkunft<'a>(
         .style(stil::knopf)
         .on_press(Message::FundstelleBearbeiten(f.id));
         if f.lesepult.is_some() {
-            kopf_f = kopf_f.push(crate::lesepult::marke(f.status_pruefen));
-        } else if f.von_ki {
-            kopf_f = kopf_f.push(crate::ki::marke(f.status_pruefen));
-        } else if f.status_pruefen {
-            kopf_f = kopf_f.push(
-                container(
-                    text(tr!("prüfen", "review"))
-                        .size(12)
-                        .font(stil::SANS_HALBFETT),
-                )
-                .padding([2, 8])
-                .style(stil::pruefen_marke),
-            );
+            kopf_f = kopf_f.push(crate::lesepult::marke(f.lesepult_offen()));
+        }
+        let ki_aus_lesepult = f.lesepult.as_ref().is_some_and(|l| l.ki.is_some());
+        if f.lesepult.is_none() || ki_aus_lesepult {
+            kopf_f = kopf_f.push(crate::ki::marke(f.pruefstand, f.von_ki || ki_aus_lesepult));
         }
         let andere: Vec<String> = f
             .nennungen
@@ -1403,7 +1540,7 @@ fn herkunft<'a>(
         liste = liste.push(crate::ui::linie()).push(abschnitt);
     }
     container(scrollable(liste.padding([16, 18])))
-        .width(460)
+        .width(Length::Fill)
         .height(Length::Fill)
         .style(stil::weiss)
         .into()

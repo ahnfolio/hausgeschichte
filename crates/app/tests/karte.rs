@@ -176,7 +176,7 @@ fn abbildung_hin_und_zurueck() {
 }
 
 #[test]
-fn klick_oeffnet_das_haus_und_zurueck_auf_die_karte() {
+fn klick_zeigt_das_haus_neben_der_karte() {
     let (_d, mut app, neu) = mit_karte();
     let id = {
         let plan = app.projekt().unwrap().plan.as_ref().unwrap();
@@ -188,9 +188,31 @@ fn klick_oeffnet_das_haus_und_zurueck_auf_die_karte() {
     };
     let _ = app.update(Message::KarteKlick(id));
     let p = app.projekt().unwrap();
-    assert_eq!(p.workspace, Workspace::Haeuser);
-    let h = p.haus.as_ref().unwrap();
+    assert_eq!(p.workspace, Workspace::Karte);
+    let h = p.haus_neben_der_karte().unwrap();
     assert_eq!((h.zaehlung_id, h.nr.as_str()), (neu, "102"));
+    // ein Name zeigt an derselben Stelle seine Herkunft, Schließen führt zum Haus zurück
+    let ereignis = h.quellen[0].fundstellen[0].nennungen[0].ereignis_id;
+    let _ = app.update(Message::NennungWaehlen(ereignis));
+    assert!(simulator(app.view()).find("Herkunft").is_ok());
+    let _ = app.update(Message::HerkunftSchliessen);
+    // weiter zum nächsten Haus und zurück
+    klick(&mut app, "103");
+    let p = app.projekt().unwrap();
+    assert_eq!(p.haus_neben_der_karte().unwrap().nr, "103");
+    let _ = app.update(Message::KarteHaus("102".into()));
+    // beim Bearbeiten steht rechts das Werkzeug
+    let um = || Message::Zeichnen(hausgeschichte_app::zeichnen::Nachricht::Umschalten);
+    let _ = app.update(um());
+    assert!(app.projekt().unwrap().haus_neben_der_karte().is_none());
+    let _ = app.update(um());
+    let _ = app.update(Message::KarteHausZu);
+    assert!(simulator(app.view()).find("Legende").is_ok());
+    let _ = app.update(Message::KarteKlick(id));
+    klick(&mut app, "Groß öffnen");
+    let p = app.projekt().unwrap();
+    assert_eq!(p.workspace, Workspace::Haeuser);
+    assert_eq!(p.haus.as_ref().unwrap().nr, "102");
     klick(&mut app, "Auf der Karte zeigen");
     let p = app.projekt().unwrap();
     assert_eq!(p.workspace, Workspace::Karte);
@@ -198,6 +220,7 @@ fn klick_oeffnet_das_haus_und_zurueck_auf_die_karte() {
     assert!(p.karten_sicht.zoom > 1.0);
     let f = p.plan.as_ref().unwrap().flaeche(id).unwrap();
     assert_eq!(p.karten_sicht.mitte, Some(f.mitte()));
+    assert_eq!(p.haus_neben_der_karte().unwrap().nr, "102");
 }
 
 #[test]

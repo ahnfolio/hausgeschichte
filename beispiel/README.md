@@ -9,4 +9,6 @@ Zum Ausprobieren und für die Tests. Alle Personen, Häuser und Werte sind ausge
 
 Zum Ansehen: Haus 102 (Besitzerfolge und Werte), Haus 108 (gemeinsame Besitzer) und **Prüfen** (unklare Stellen).
 
+Fertig eingelesen steckt das alles in `Haselbronn.hausgeschichte`; `beispiel/projekt.sh` baut sie neu. Seiten zum Abschreiben, mit Bildern und Abschriften, liegen in [`quellen/`](quellen/README.md).
+
 Die Dateien erzeugt `python3 beispiel/erzeugen.py`.

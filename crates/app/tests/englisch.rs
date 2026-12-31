@@ -27,6 +27,10 @@ fn umschalten_wirkt_sofort_und_bleibt() {
         }
         assert!(u.find("Bearbeiten").is_err());
     }
+    let _ = app.update(Message::MenueUmschalten(Menue::Hilfe));
+    let _ = app.update(Message::DateiAnsicht);
+    assert!(simulator(app.view()).find("Open example").is_ok());
+    let _ = app.update(Message::ZurueckZumProjekt);
     let datei = dir.path().join("einstellungen.json");
     assert_eq!(laden(&datei).unwrap().sprache, SprachWahl::Englisch);
 

@@ -1,0 +1,26 @@
+Verzeichniß der Häuser zu Haselbronn
+1828
+Hs. Nr.	Besitzer	Gewerbe	Gebäude	Anschlag
+13	Pet. Hollerbach	Bckr.	Wohnhaus	150 fl.
+			Stallung	30 fl.
+17	Mart. Falkner		Wohnhaus	350 fl.
+			Scheuer	100 fl.
+			Stallung	40 fl.
+24	Joh. Ackerbühl	Häck.	Wohnhaus	350 fl.
+			Scheuer	50 fl.
+			Stallung	dto.
+28	Heinr. Birkenstock	Bckr.	Wohnhaus	450 fl.
+			Scheuer	100 fl.
+31	Casp. Wiesengrund	Mezg.	Wohnhaus	350 fl.
+			Scheuer	50 fl.
+			Stallung	dto.
+43	Andr. Steinhübel	Bttn.	Wohnhaus	400 fl.
+			Scheuer	[?150] fl.
+			Stallung	40 fl.
+61	Frd. Immergrün	Bauer	Wohnhaus	450 fl.
+			Scheuer	150 fl.
+			Stallung	70 fl.
+66	Andr. Kestenholz	Mezg.	Wohnhaus	450 fl.
+67	Seb. Immergrün	Schust.	Wohnhaus	300 fl.
+			Scheuer	50 fl.
+			Stallung	30 fl.

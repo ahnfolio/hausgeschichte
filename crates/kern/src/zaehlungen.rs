@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::{OptionalExtension, params};
 
+use crate::folge::ereignisse_daneben;
 use crate::kennung::{Uebergang, kennung_weitergeben};
 use crate::{Fehler, Projekt, Result, Schreiber};
 
@@ -424,14 +425,15 @@ impl Projekt {
     }
 
     fn folge(&self, zaehlung: i64) -> Result<Vec<Glied>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT h.id, h.hausnummer, p.vorname, p.nachname FROM houses h \
              LEFT JOIN events e ON e.haus_id = h.id \
-             AND e.id NOT IN (SELECT id FROM lesepult_ereignisse_daneben) LEFT JOIN persons p ON p.id = e.person_id \
+             AND e.id NOT IN ({}) LEFT JOIN persons p ON p.id = e.person_id \
              WHERE h.zaehlung_id = ?1 AND EXISTS (SELECT 1 FROM citations c WHERE c.haus_id = h.id \
              AND c.id NOT IN (SELECT id FROM lesepult_fundstellen_daneben)) \
              ORDER BY h.sortierung, h.hausnummer, h.id",
-        )?;
+            ereignisse_daneben()
+        ))?;
         let mut folge: Vec<Glied> = Vec::new();
         let mut zeilen = stmt.query([zaehlung])?;
         while let Some(z) = zeilen.next()? {

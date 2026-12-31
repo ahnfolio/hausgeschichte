@@ -62,13 +62,16 @@ fn begruessung_und_werkzeuge() {
     assert_eq!(a["result"]["protocolVersion"], "2025-11-25");
     let a = fragen(&q, "tools/list", json!({}));
     let l = a["result"]["tools"].as_array().unwrap();
-    assert_eq!(l.len(), 16);
+    assert_eq!(l.len(), 21);
     for w in l {
         let schreibt = [
+            "beispiel_oeffnen",
             "durchgang_beginnen",
             "quelle_eintragen",
             "fundstellen_eintragen",
             "eintrag_berichtigen",
+            "aendern",
+            "aenderung_zuruecknehmen",
             "vorschlagen",
         ]
         .contains(&w["name"].as_str().unwrap());
@@ -326,6 +329,30 @@ fn echtes_programm() {
     assert!(aus.status.success());
     let a: Value = serde_json::from_slice(&aus.stdout).unwrap();
     assert_eq!(a["result"]["serverInfo"]["title"], "Hausgeschichte");
+}
+
+#[test]
+fn beispiel_anlegen_und_wiederfinden() {
+    let dir = tempfile::tempdir().unwrap();
+    let q = Quellen {
+        zuletzt: Some(dir.path().join("zuletzt.json")),
+        beispiel: vec![dir.path().join("Hausgeschichte")],
+        ..Default::default()
+    };
+    let a = rufen(&q, "beispiel_oeffnen", json!({})).unwrap();
+    assert_eq!(a["projekt"], "Beispiel Haselbronn");
+    assert_eq!(a["neu_angelegt"], true);
+    let vorher = inhalt(&dir.path().join("Hausgeschichte"));
+    let u = rufen(&q, "projekt_uebersicht", json!({"projekt": a["projekt"]})).unwrap();
+    assert_eq!(u["ki_darf_eintragen"], false);
+    let b = rufen(&q, "beispiel_oeffnen", json!({})).unwrap();
+    assert_eq!(
+        (&b["projekt"], &b["neu_angelegt"]),
+        (&a["projekt"], &json!(false))
+    );
+    assert_eq!(inhalt(&dir.path().join("Hausgeschichte")), vorher);
+    // ohne Ordner und Liste entsteht nichts
+    assert!(rufen(&Quellen::default(), "beispiel_oeffnen", json!({})).is_err());
 }
 
 #[test]

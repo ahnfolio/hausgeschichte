@@ -231,10 +231,64 @@ fn umstellung_wird_einmal_gemeldet() {
     assert_eq!(
         m.text,
         "Projektdatei umgestellt. Der vorherige Stand liegt daneben als \
-         Zellingen.vor-schema-10.hausgeschichte."
+         Zellingen.vor-schema-12.hausgeschichte."
     );
     let mut a = app(&dir);
     let _ = a.update(Message::OeffnenGewaehlt(Some(pfad)));
     assert!(a.projekt().is_some());
     assert!(a.meldung.is_none());
+}
+
+#[test]
+fn beispiel_ist_eine_eigene_kopie_und_wird_nie_ueberschrieben() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app(&dir);
+    a.beispiel_ordner = vec![dir.path().join("Dokumente/Hausgeschichte")];
+    let _ = a.update(Message::BeispielOeffnen);
+    let p = a.projekt().expect("offen");
+    assert_eq!(p.name, "Beispiel Haselbronn");
+    assert!(p.haeuser.len() > 100 && p.quellen.len() == 6 && p.pruefen > 0);
+    assert!(
+        p.projekt.umstellung_meldung().is_none(),
+        "Schema veraltet: beispiel/projekt.sh"
+    );
+    let pfad = p.pfad.clone();
+    let m = a.meldung.clone().unwrap();
+    assert!(!m.fehler && m.text.contains("eigene Kopie"), "{}", m.text);
+
+    // Darin arbeiten, schließen, wieder öffnen: Die Änderung ist noch da.
+    let pr = &mut a.projekt_mut().unwrap().projekt;
+    pr.zaehlung_anlegen("Meine Zählung", None, None).unwrap();
+    let _ = a.update(Message::BeispielOeffnen);
+    assert_eq!(a.tabs.len(), 2, "kein zweiter Tab");
+    let _ = a.update(Message::AktivenTabSchliessen);
+    let _ = a.update(Message::BeispielOeffnen);
+    assert!(a.meldung.clone().unwrap().text.contains("von vorher"));
+    let z = a.projekt().unwrap().projekt.zaehlungen().unwrap();
+    assert!(z.iter().any(|z| z.name == "Meine Zählung"));
+
+    // Gelöscht: wieder frisch.
+    let _ = a.update(Message::AktivenTabSchliessen);
+    std::fs::remove_file(&pfad).unwrap();
+    let _ = a.update(Message::BeispielOeffnen);
+    assert!(a.meldung.clone().unwrap().text.contains("eigene Kopie"));
+}
+
+#[test]
+fn beispiel_weicht_aus_wenn_der_erste_ordner_nicht_geht() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app(&dir);
+    let _ = a.update(Message::BeispielOeffnen);
+    assert!(a.meldung.clone().unwrap().fehler, "kein Ordner");
+    // Eine Datei an der Stelle des Ordners
+    let zu = dir.path().join("zu");
+    std::fs::write(&zu, "x").unwrap();
+    a.beispiel_ordner = vec![zu.join("Hausgeschichte"), dir.path().join("sonst")];
+    let _ = a.update(Message::BeispielOeffnen);
+    assert!(
+        a.projekt()
+            .unwrap()
+            .pfad
+            .starts_with(dir.path().join("sonst"))
+    );
 }

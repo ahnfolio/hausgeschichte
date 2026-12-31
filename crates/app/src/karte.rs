@@ -14,12 +14,14 @@ use iced::widget::{
 use iced::{
     Alignment, Color, Element, Length, Point, Rectangle, Renderer, Size, Task, Theme, mouse,
 };
-use kern::{FlaechenArt, PlanAnsicht, PlanFlaeche, PlanImport};
+use kern::{FlaechenArt, PlanAnsicht, PlanFlaeche, PlanImport, ZeichnungArt};
 
+use crate::anordnung::{Bereich, Breite, Teil};
 use crate::app::{App, Message, ProjektTab, Workspace};
-use crate::shell::Teil;
+use crate::shell;
 use crate::stil;
 use crate::ui::{self, halbfett, klein, pfad, symbol, t};
+use crate::zeichnen::{self, Ebene, Zustand as Bearbeiten};
 
 /// Zoomgrenzen relativ zu „Ganz zeigen“.
 const ZOOM_MIN: f32 = 0.5;
@@ -28,6 +30,20 @@ const ZOOM_MAX: f32 = 40.0;
 const ZOOM_HAUS: f32 = 5.0;
 /// Ab diesem Radius auf dem Schirm steht die Nummer neben einem Punkt.
 const PUNKT_LESBAR: f32 = 5.0;
+/// Kleinste Schrift der Hausnummern in einer Fläche.
+const NUMMER_MIN: f32 = 7.5;
+
+/// Schriftgröße einer Hausnummer beim Maßstab `s`. Auf einer kleinen Karte (etwa neben einem
+/// Haus) bleibt sie bei [`NUMMER_MIN`], solange sie in ihre Fläche passt; sonst `None`.
+fn nummer_groesse(s: f32, zeichen: usize, flaeche: Size) -> Option<f32> {
+    let schrift = (s * 11.0).min(14.0);
+    if schrift >= NUMMER_MIN {
+        return Some(schrift);
+    }
+    let passt = zeichen as f32 * NUMMER_MIN * 0.6 <= flaeche.width - 2.0
+        && NUMMER_MIN * 1.3 <= flaeche.height - 2.0;
+    passt.then_some(NUMMER_MIN)
+}
 /// Rand beim Einpassen des Plans.
 const EINPASSEN: f64 = 0.96;
 
@@ -137,7 +153,7 @@ fn dialog() -> Task<Message> {
     )
 }
 
-fn jahr(wert: &str) -> Result<Option<i32>, String> {
+pub(crate) fn jahr(wert: &str) -> Result<Option<i32>, String> {
     let wert = wert.trim();
     if wert.is_empty() {
         return Ok(None);
@@ -288,7 +304,7 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
         return Task::none();
     };
     let mut meldung: Option<(String, bool)> = None;
-    let mut haus: Option<(i64, String)> = None;
+    let mut haus: Option<String> = None;
     match m {
         Message::KarteGewaehlt(Some(pfad)) => {
             if let Err(e) = starten(p, &pfad) {
@@ -329,6 +345,7 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
         Message::PlanWaehlen(id) => {
             p.plan_id = Some(id);
             p.karten_sicht = KartenSicht::default();
+            p.karte_haus = false;
             p.karte_schwebe = None;
             p.karte_auswahl = None;
             p.karte_setzen = None;
@@ -362,8 +379,9 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
                     .map(|f| (a.plan.zaehlung_id, f.nr.clone(), f.beschriftung.clone()))
             });
             match flaeche {
-                Some((z, Some(nr), _)) => haus = Some((z, nr)),
+                Some((_, Some(nr), _)) => haus = Some(nr),
                 Some((_, None, beschriftung)) => {
+                    p.karte_haus = false;
                     p.karte_auswahl = Some(id);
                     // eine Nummer aus dem Plan steht schon im Feld
                     p.karte_nummer = beschriftung
@@ -374,12 +392,35 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
                 None => {}
             }
         }
+        Message::KarteGrundstueck(id) => {
+            haus = p
+                .plan
+                .as_ref()
+                .and_then(|a| a.zeichnung(id))
+                .and_then(|z| z.haeuser.first().map(|h| h.1.clone()));
+        }
+        Message::KarteHaus(nr) => {
+            let mitte = p.plan.as_ref().and_then(|a| {
+                let f = a.flaechen.iter().find(|f| f.nr.as_ref() == Some(&nr))?;
+                Some(f.mitte())
+            });
+            if mitte.is_some() && p.karten_sicht.zoom > 1.0 {
+                p.karten_sicht.mitte = mitte;
+            }
+            haus = Some(nr);
+        }
+        Message::KarteHausZu => {
+            p.karte_haus = false;
+            p.auswahl = None;
+        }
+        Message::KarteHausGross => p.workspace = Workspace::Haeuser,
         Message::KarteZeigen(id) => match zeigen(p, id) {
             Ok(()) => {}
             Err(e) => meldung = Some((e, true)),
         },
         Message::KarteSetzen(nr) => {
             p.karte_auswahl = None;
+            p.karte_haus = false;
             p.karte_setzen = Some(nr);
         }
         Message::KarteSetzenBei(stelle) => {
@@ -391,6 +432,7 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
         Message::KarteAnwaehlen(id) => match zeigen(p, id) {
             Ok(()) => {
                 p.karte_schwebe = None;
+                p.karte_haus = false;
                 p.karte_auswahl = Some(id);
             }
             Err(e) => meldung = Some((e, true)),
@@ -432,21 +474,103 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
         }
         _ => {}
     }
-    if let Some((z, nr)) = haus {
-        if let Some(p) = app.projekt_mut() {
-            p.zaehlung = Some(z);
-            p.zaehlungen_offen = false;
-            p.workspace = Workspace::Haeuser;
-            if let Err(e) = p.neu_laden() {
-                meldung = Some((e.to_string(), true));
-            }
-        }
-        app.haus_oeffnen(&nr);
+    if let Some(nr) = haus
+        && let Err(e) = haus_daneben(p, &nr)
+    {
+        meldung = Some((e, true));
     }
     if let Some((text, fehler)) = meldung {
         app.melden(text, fehler);
     }
     Task::none()
+}
+
+/// Zeigt ein Haus aus der Zählung des Plans neben der Karte.
+fn haus_daneben(p: &mut ProjektTab, nr: &str) -> Result<(), String> {
+    let Some(z) = p.plan.as_ref().map(|a| a.plan.zaehlung_id) else {
+        return Ok(());
+    };
+    let h = p
+        .projekt
+        .haus_ansicht_in(z, nr)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            trf!(
+                "Ein Haus „{nr}“ gibt es in diesem Projekt nicht.",
+                "There is no house “{nr}” in this project."
+            )
+        })?;
+    p.haus = Some(h);
+    p.auswahl = None;
+    p.karte_auswahl = None;
+    p.karte_haus = true;
+    // „Groß öffnen“ und „Alle Häuser“ bleiben dann in dieser Zählung
+    if p.zaehlung != Some(z) {
+        p.zaehlung = Some(z);
+        p.neu_laden().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+impl ProjektTab {
+    /// Das Haus, das gerade neben der Karte steht; beim Bearbeiten, Setzen und Zuordnen keines.
+    pub fn haus_neben_der_karte(&self) -> Option<&kern::HausAnsicht> {
+        let frei = self.workspace == Workspace::Karte
+            && self.karte_haus
+            && !self.zeichnen.offen
+            && self.karte_setzen.is_none()
+            && self.karte_auswahl.is_none();
+        self.haus.as_ref().filter(|_| frei)
+    }
+
+    /// Die Grundstücke eines Hauses im offenen Plan: Angaben, und mit welchen Häusern es sie
+    /// teilt.
+    pub(crate) fn grundstuecke(&self, h: &kern::HausAnsicht) -> Vec<(String, Vec<&str>)> {
+        let Some(a) = &self.plan else {
+            return Vec::new();
+        };
+        a.zeichnungen
+            .iter()
+            .filter(|z| {
+                z.haeuser.iter().any(|x| x.0 == h.haus_id) && self.zeichnen.zeigt_zeichnung(z)
+            })
+            .filter_map(|z| {
+                let andere: Vec<&str> = z
+                    .haeuser
+                    .iter()
+                    .filter(|x| x.0 != h.haus_id)
+                    .map(|x| x.1.as_str())
+                    .collect();
+                let mut teile: Vec<String> = z.name.iter().cloned().collect();
+                teile.extend(match (z.von, z.bis) {
+                    (Some(v), Some(b)) => Some(format!("{v}–{b}")),
+                    (Some(v), None) => Some(trf!("seit {v}", "since {v}")),
+                    (None, Some(b)) => Some(trf!("bis {b}", "until {b}")),
+                    (None, None) => None,
+                });
+                if !andere.is_empty() {
+                    teile.push(tr!("gemeinsam mit", "shared with").into());
+                }
+                (!teile.is_empty()).then(|| {
+                    let angaben = trf!("Grundstück: {}", "Plot: {}", teile.join(" · "));
+                    (angaben, andere)
+                })
+            })
+            .collect()
+    }
+}
+
+/// Öffnet ein Haus dieser Zählung im Bereich Häuser.
+pub(crate) fn haus_zeigen(app: &mut App, zaehlung: i64, nr: &str) {
+    if let Some(p) = app.projekt_mut() {
+        p.zaehlung = Some(zaehlung);
+        p.zaehlungen_offen = false;
+        p.workspace = Workspace::Haeuser;
+        if let Err(e) = p.neu_laden() {
+            app.melden(e.to_string(), true);
+        }
+    }
+    app.haus_oeffnen(nr);
 }
 
 /// Öffnet die Karte mit dieser Fläche in der Mitte, vergrößert und hervorgehoben.
@@ -483,7 +607,16 @@ fn zeigen(p: &mut ProjektTab, flaeche: i64) -> Result<(), String> {
         zoom: ZOOM_HAUS,
         mitte,
     };
+    // vom Haus aus gekommen: Es bleibt neben der Karte stehen
+    p.karte_haus = p.haus.as_ref().is_some_and(|h| {
+        p.plan.as_ref().is_some_and(|a| {
+            a.plan.zaehlung_id == h.zaehlung_id
+                && a.flaeche(flaeche).and_then(|f| f.nr.as_ref()) == Some(&h.nr)
+        })
+    });
+    p.auswahl = None;
     p.karte_schwebe = Some(flaeche);
+    p.zeichnen.offen = false;
     p.karte_auswahl = None;
     p.karte_setzen = None;
     Ok(())
@@ -535,7 +668,7 @@ fn farben(z: Zustand, art: FlaechenArt) -> (Color, Option<Color>) {
             Some(stil::RAND),
         ),
         Zustand::Grundriss if art == FlaechenArt::Wasser => (stil::WASSER, None),
-        Zustand::Grundriss => (stil::LINIE_HELL, None),
+        Zustand::Grundriss => (zeichnen::bild::STRASSE, Some(zeichnen::bild::STRASSE_RAND)),
         Zustand::Sonstiges => (stil::LINIE, Some(stil::RAND)),
     }
 }
@@ -549,6 +682,9 @@ struct Kartenbild<'a> {
     auswahl: Option<i64>,
     /// Der nächste Klick setzt ein Haus, statt eines zu öffnen.
     setzen: bool,
+    /// Nummer des Hauses, das neben der Karte steht.
+    daneben: Option<&'a str>,
+    bearbeiten: &'a Bearbeiten,
 }
 
 /// Der Scan unter dem Plan. Er braucht eine eigene Ebene: Innerhalb eines Canvas liegen Bilder
@@ -589,6 +725,7 @@ struct Ziehen {
     /// letzte Mausposition, solange die Taste gedrückt ist
     von: Option<Point>,
     bewegt: bool,
+    halten: zeichnen::bild::Halten,
 }
 
 impl Kartenbild<'_> {
@@ -599,6 +736,22 @@ impl Kartenbild<'_> {
     fn treffer(&self, a: &Abbildung, p: Point) -> Option<&PlanFlaeche> {
         let [x, y] = a.zu_plan(p);
         self.plan.flaeche_bei(x, y)
+    }
+
+    /// Das Grundstück eines Hauses an dieser Stelle.
+    fn grundstueck(&self, a: &Abbildung, p: Point) -> Option<i64> {
+        let [x, y] = a.zu_plan(p);
+        self.plan
+            .zeichnungen
+            .iter()
+            .rev()
+            .find(|z| {
+                z.art == kern::ZeichnungArt::Grundstueck
+                    && !z.haeuser.is_empty()
+                    && self.bearbeiten.zeigt_zeichnung(z)
+                    && z.enthaelt(x, y)
+            })
+            .map(|z| z.id)
     }
 }
 
@@ -633,6 +786,22 @@ impl canvas::Program<Message> for Kartenbild<'_> {
             return None;
         };
         let innen = cursor.position_in(bounds);
+        if self.bearbeiten.offen && !self.setzen {
+            let gedrueckt = state.von.map(|_| state.bewegt);
+            if let Some(aktion) = zeichnen::bild::ereignis(
+                &mut state.halten,
+                m,
+                (&a, self.plan, self.bearbeiten),
+                bounds,
+                cursor,
+                gedrueckt,
+            ) {
+                if matches!(m, mouse::Event::ButtonReleased(_)) {
+                    state.von = None;
+                }
+                return aktion;
+            }
+        }
         match m {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
                 let p = innen?;
@@ -651,8 +820,12 @@ impl canvas::Program<Message> for Kartenbild<'_> {
                         canvas::Action::publish(Message::KarteSetzenBei(stelle)).and_capture(),
                     );
                 }
-                let id = innen.and_then(|p| self.treffer(&a, p)).map(|f| f.id)?;
-                Some(canvas::Action::publish(Message::KarteKlick(id)).and_capture())
+                let p = innen?;
+                let nachricht = match self.treffer(&a, p) {
+                    Some(f) => Message::KarteKlick(f.id),
+                    None => Message::KarteGrundstueck(self.grundstueck(&a, p)?),
+                };
+                Some(canvas::Action::publish(nachricht).and_capture())
             }
             mouse::Event::CursorMoved { .. } => {
                 if let (Some(von), Some(jetzt)) = (state.von, cursor.position_in(bounds)) {
@@ -716,13 +889,34 @@ impl canvas::Program<Message> for Kartenbild<'_> {
             frame.fill_rectangle(Point::ORIGIN, bounds.size(), stil::LEISTE);
         }
         let s = a.massstab as f32;
+        let b = self.bearbeiten;
         let sichtbar = |f: &PlanFlaeche| {
             let lo = a.zu_schirm([f.umriss[0], f.umriss[1]]);
             let hi = a.zu_schirm([f.umriss[2], f.umriss[3]]);
-            hi.x >= 0.0 && hi.y >= 0.0 && lo.x <= bounds.width && lo.y <= bounds.height
+            b.zeigt_flaeche(f)
+                && hi.x >= 0.0
+                && hi.y >= 0.0
+                && lo.x <= bounds.width
+                && lo.y <= bounds.height
         };
         let breite = (s * 1.2).clamp(0.6, 1.2);
-        for f in self.plan.flaechen.iter().filter(|f| sichtbar(f)) {
+        // Wasser und Straßen zuunterst, darüber die Grundstücke, darüber die Häuser
+        let (unten, oben): (Vec<_>, Vec<_>) = self
+            .plan
+            .flaechen
+            .iter()
+            .filter(|f| sichtbar(f))
+            .partition(|f| f.art.ist_grundriss());
+        for f in &unten {
+            let (fuellung, rand) = farben(Zustand::Grundriss, f.art);
+            let weg = pfad(&a, f);
+            frame.fill(&weg, fuellung);
+            if let Some(rand) = rand {
+                frame.stroke(&weg, Stroke::default().with_color(rand).with_width(1.0));
+            }
+        }
+        zeichnen::bild::zeichnungen(&mut frame, &a, self.plan, b);
+        for f in oben {
             let z = zustand(f);
             let (fuellung, rand) = farben(z, f.art);
             let weg = pfad(&a, f);
@@ -745,6 +939,18 @@ impl canvas::Program<Message> for Kartenbild<'_> {
                 frame.stroke(&weg, strich);
             }
         }
+        for f in
+            self.plan.flaechen.iter().filter(|f| {
+                self.daneben.is_some() && f.nr.as_deref() == self.daneben && sichtbar(f)
+            })
+        {
+            let weg = pfad(&a, f);
+            frame.fill(&weg, stil::HELLBLAU);
+            frame.stroke(
+                &weg,
+                Stroke::default().with_color(stil::BLAU).with_width(2.5),
+            );
+        }
         // Hervorhebung: gewählt zum Zuordnen, darüber die Fläche unter der Maus
         for (id, fuellung, rand) in [
             (self.auswahl, stil::HELLBLAU, 2.5),
@@ -759,6 +965,9 @@ impl canvas::Program<Message> for Kartenbild<'_> {
                 );
             }
         }
+        if b.offen {
+            zeichnen::bild::oben(&mut frame, &a, self.plan, b);
+        }
         // Text liegt im Canvas immer über den Flächen, auch über dem Tooltip: Was dort
         // stünde, bleibt weg.
         let schwebe = self.schwebe.and_then(|id| self.plan.flaeche(id));
@@ -771,22 +980,44 @@ impl canvas::Program<Message> for Kartenbild<'_> {
                 ))
             })
         };
+        // Nummern am Rand würden sonst über Leisten neben der Karte stehen
+        let ganz_drin = |mitte: Point, breite: f32, hoehe: f32| {
+            mitte.x >= breite / 2.0
+                && mitte.y >= hoehe / 2.0
+                && mitte.x <= bounds.width - breite / 2.0
+                && mitte.y <= bounds.height - hoehe / 2.0
+        };
         // Beschriftungen des Plans (Straßen, Titel), gedreht wie im Plan
-        for b in &self.plan.beschriftungen {
+        let strassen = zeichnen::bild::strassennamen(&a, self.plan, b);
+        let plan_texte = self
+            .plan
+            .beschriftungen
+            .iter()
+            .filter(|b| !strassen.iter().any(|s| s.0 == b.text))
+            .cloned();
+        // Der Name einer gezeichneten Straße füllt sie nicht ganz aus
+        let texte =
+            strassen.iter().map(
+                |(name, [x, y], winkel, breite)| kern::karte::PlanBeschriftung {
+                    text: name.clone(),
+                    x: *x,
+                    y: *y,
+                    groesse: (breite * 0.7).min(18.0 / a.massstab),
+                    winkel: winkel.to_degrees(),
+                },
+            );
+        for b in plan_texte.chain(texte) {
             let groesse = b.groesse as f32 * s;
             if !(7.0..=90.0).contains(&groesse) {
                 continue;
             }
             let p = a.zu_schirm([b.x, b.y]);
-            if p.x < -200.0
-                || p.y < -50.0
-                || p.x > bounds.width + 200.0
-                || p.y > bounds.height + 50.0
-            {
-                continue;
-            }
             let lang = b.text.chars().count() as f32 * groesse * 0.55;
-            if !frei(p, lang, lang) {
+            // Schrift wird nicht am Kartenrand abgeschnitten, sie stünde sonst über den Leisten
+            let (sin, cos) = (b.winkel.to_radians() as f32).sin_cos();
+            let quer = lang * cos.abs() + groesse * sin.abs();
+            let hoch = lang * sin.abs() + groesse * cos.abs();
+            if !frei(p, lang, lang) || !ganz_drin(p, quer, hoch) {
                 continue;
             }
             frame.with_save(|fr| {
@@ -804,13 +1035,6 @@ impl canvas::Program<Message> for Kartenbild<'_> {
                 });
             });
         }
-        // Nummern am Rand würden sonst über Leisten neben der Karte stehen
-        let ganz_drin = |mitte: Point, breite: f32, hoehe: f32| {
-            mitte.x >= breite / 2.0
-                && mitte.y >= hoehe / 2.0
-                && mitte.x <= bounds.width - breite / 2.0
-                && mitte.y <= bounds.height - hoehe / 2.0
-        };
         // Nummern der Punkte stehen daneben, auf einem Scan mit hellem Grund
         for f in self
             .plan
@@ -848,46 +1072,48 @@ impl canvas::Program<Message> for Kartenbild<'_> {
             });
         }
         // Hausnummern, sobald sie lesbar sind
-        let schrift = (s * 11.0).min(14.0);
-        if schrift >= 7.5 {
-            for f in self
-                .plan
-                .flaechen
-                .iter()
-                .filter(|f| f.art != FlaechenArt::Punkt && sichtbar(f))
-            {
-                let z = zustand(f);
-                let inhalt = match (&f.nr, &f.beschriftung) {
-                    (Some(nr), _) => nr.clone(),
-                    (None, Some(b)) if z == Zustand::OhneZuordnung => b.clone(),
-                    (None, Some(b)) if f.art == FlaechenArt::Gebaeude => b.clone(),
-                    _ => continue,
-                };
-                let mitte = a.zu_schirm(f.mitte());
-                let breite = inhalt.chars().count() as f32 * schrift * 0.6;
-                if !frei(mitte, breite, schrift) || !ganz_drin(mitte, breite, schrift) {
-                    continue;
-                }
-                let farbe = match z {
-                    Zustand::Pruefen => stil::BERNSTEIN,
-                    Zustand::Belegt => stil::TINTE,
-                    _ => stil::GEDAEMPFT,
-                };
-                frame.fill_text(canvas::Text {
-                    content: inhalt,
-                    position: mitte,
-                    color: farbe,
-                    size: schrift.into(),
-                    font: if z == Zustand::Belegt {
-                        stil::SANS_MITTEL
-                    } else {
-                        stil::SANS
-                    },
-                    align_x: iced::widget::text::Alignment::Center,
-                    align_y: iced::alignment::Vertical::Center,
-                    ..Default::default()
-                });
+        for f in self
+            .plan
+            .flaechen
+            .iter()
+            .filter(|f| f.art != FlaechenArt::Punkt && sichtbar(f))
+        {
+            let z = zustand(f);
+            let inhalt = match (&f.nr, &f.beschriftung) {
+                (Some(nr), _) => nr.clone(),
+                (None, Some(b)) if z == Zustand::OhneZuordnung => b.clone(),
+                (None, Some(b)) if f.art == FlaechenArt::Gebaeude => b.clone(),
+                _ => continue,
+            };
+            let mitte = a.zu_schirm(f.mitte());
+            let zeichen = inhalt.chars().count();
+            let [x0, y0, x1, y1] = f.umriss.map(|v| v as f32 * s);
+            let Some(schrift) = nummer_groesse(s, zeichen, Size::new(x1 - x0, y1 - y0)) else {
+                continue;
+            };
+            let breite = zeichen as f32 * schrift * 0.6;
+            if !frei(mitte, breite, schrift) || !ganz_drin(mitte, breite, schrift) {
+                continue;
             }
+            let farbe = match z {
+                Zustand::Pruefen => stil::BERNSTEIN,
+                Zustand::Belegt => stil::TINTE,
+                _ => stil::GEDAEMPFT,
+            };
+            frame.fill_text(canvas::Text {
+                content: inhalt,
+                position: mitte,
+                color: farbe,
+                size: schrift.into(),
+                font: if z == Zustand::Belegt {
+                    stil::SANS_MITTEL
+                } else {
+                    stil::SANS
+                },
+                align_x: iced::widget::text::Alignment::Center,
+                align_y: iced::alignment::Vertical::Center,
+                ..Default::default()
+            });
         }
         if let (Some(f), Some(k)) = (schwebe, kasten) {
             tooltip(&mut frame, f, k);
@@ -905,9 +1131,15 @@ impl canvas::Program<Message> for Kartenbild<'_> {
             return mouse::Interaction::Grabbing;
         }
         let a = self.abbildung(bounds.size());
+        let bearbeiten = self.bearbeiten.offen && !self.setzen;
         match cursor.position_in(bounds) {
+            Some(p) if bearbeiten => {
+                zeichnen::bild::mauszeiger(&state.halten, (&a, self.plan, self.bearbeiten), p)
+            }
             Some(_) if self.setzen => mouse::Interaction::Crosshair,
-            Some(p) if self.treffer(&a, p).is_some() => mouse::Interaction::Pointer,
+            Some(p) if self.treffer(&a, p).is_some() || self.grundstueck(&a, p).is_some() => {
+                mouse::Interaction::Pointer
+            }
             Some(_) => mouse::Interaction::Grab,
             None => mouse::Interaction::default(),
         }
@@ -1033,16 +1265,16 @@ fn tooltip(frame: &mut Frame, f: &PlanFlaeche, k: Rectangle) {
 // ---------- Ansicht ----------
 
 /// Werkzeuge der Karte in der Werkzeugleiste.
-pub(crate) fn werkzeuge(p: &ProjektTab) -> Vec<Teil<'_>> {
+pub(crate) fn werkzeuge(p: &ProjektTab) -> Vec<shell::Teil<'_>> {
     let plan = p.plan.is_some();
     let mut teile = vec![
-        Teil::Knopf(
+        shell::Teil::Knopf(
             pfad::KARTE,
             tr!("Karte importieren", "Import map"),
             Some(Message::KarteImportieren),
         ),
-        Teil::Strich,
-        Teil::Knopf(
+        shell::Teil::Strich,
+        shell::Teil::Knopf(
             pfad::LUPE_MINUS,
             tr!("Verkleinern", "Zoom out"),
             plan.then_some(Message::KarteZoom {
@@ -1050,7 +1282,7 @@ pub(crate) fn werkzeuge(p: &ProjektTab) -> Vec<Teil<'_>> {
                 um: None,
             }),
         ),
-        Teil::Knopf(
+        shell::Teil::Knopf(
             pfad::LUPE_PLUS,
             tr!("Vergrößern", "Zoom in"),
             plan.then_some(Message::KarteZoom {
@@ -1058,10 +1290,17 @@ pub(crate) fn werkzeuge(p: &ProjektTab) -> Vec<Teil<'_>> {
                 um: None,
             }),
         ),
-        Teil::Knopf(
+        shell::Teil::Knopf(
             pfad::GANZ,
             tr!("Ganz zeigen", "Show all"),
             plan.then_some(Message::KarteGanz),
+        ),
+        shell::Teil::Strich,
+        shell::Teil::Schalter(
+            pfad::STIFT,
+            tr!("Karte bearbeiten", "Edit map"),
+            p.zeichnen.offen && plan,
+            plan.then(|| zeichnen::Nachricht::Umschalten.into()),
         ),
     ];
     if p.plaene.len() > 1 {
@@ -1079,8 +1318,8 @@ pub(crate) fn werkzeuge(p: &ProjektTab) -> Vec<Teil<'_>> {
         let gewaehlt = liste.iter().find(|w| Some(w.id) == p.plan_id).cloned();
         let breite = crate::shell::auswahl_breite(liste.iter().map(|w| w.name.as_str()));
         teile.extend([
-            Teil::Strich,
-            Teil::Auswahl(
+            shell::Teil::Strich,
+            shell::Teil::Auswahl(
                 pick_list(liste, gewaehlt, |w: PlanWahl| Message::PlanWaehlen(w.id))
                     .font(stil::SANS)
                     .text_size(13)
@@ -1107,7 +1346,7 @@ impl std::fmt::Display for PlanWahl {
     }
 }
 
-fn leer() -> Element<'static, Message> {
+pub fn leer() -> Element<'static, Message> {
     container(
         column![
             symbol(pfad::KARTE, 40.0, stil::GEDAEMPFT),
@@ -1195,14 +1434,37 @@ fn legende(a: &PlanAnsicht) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         );
     }
-    if !a.bild {
+    let arten = [
+        (
+            a.flaechen.iter().any(|f| f.art == FlaechenArt::Wasser),
+            (stil::WASSER, stil::WASSER),
+            tr!("Wasser", "Water"),
+        ),
+        (
+            a.flaechen.iter().any(|f| f.art == FlaechenArt::Strasse)
+                || a.zeichnungen.iter().any(|z| z.art == ZeichnungArt::Strasse),
+            (zeichnen::bild::STRASSE, zeichnen::bild::STRASSE_RAND),
+            tr!("Straße", "Street"),
+        ),
+        (
+            a.zeichnungen
+                .iter()
+                .any(|z| z.art == ZeichnungArt::Grundstueck),
+            (
+                Color {
+                    a: 0.07,
+                    ..stil::GRUEN
+                },
+                stil::GRUEN,
+            ),
+            tr!("Grundstück", "Plot"),
+        ),
+    ];
+    for (_, (f, r), name) in arten.into_iter().filter(|x| x.0) {
         c = c.push(
-            row![
-                feldchen(stil::WASSER, stil::WASSER),
-                t(tr!("Wasser, Grundriss", "Water, building outline")).width(Length::Fill)
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
+            row![feldchen(f, r), t(name).width(Length::Fill)]
+                .spacing(8)
+                .align_y(Alignment::Center),
         );
     }
     c.into()
@@ -1223,8 +1485,8 @@ fn nummern_knoepfe<'a>(
     r.wrap().vertical_spacing(5).into()
 }
 
-/// Häuser ohne Platz im Plan (zum Setzen) und die von Hand gesetzten (zum Wegnehmen).
-fn setzliste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Message> {
+/// Häuser ohne Platz im Plan, zum Setzen.
+pub(crate) fn fehlt_liste(p: &ProjektTab) -> Element<'_, Message> {
     let fehlt: &[String] = p
         .plan_abgleich
         .as_ref()
@@ -1248,6 +1510,12 @@ fn setzliste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Message> 
                 )
             })));
     }
+    c.into()
+}
+
+/// Häuser ohne Platz im Plan (zum Setzen) und die von Hand gesetzten (zum Wegnehmen).
+fn setzliste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Message> {
+    let mut c = column![fehlt_liste(p)].spacing(8);
     let mut hand: Vec<&PlanFlaeche> = a
         .flaechen
         .iter()
@@ -1403,8 +1671,11 @@ fn seitenleiste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Messag
         );
         c = c.push(kasten(k));
     }
+    if a.zeichnungen.iter().any(|z| z.von.or(z.bis).is_some()) {
+        unten = unten.push(ui::linie()).push(zeichnen::stand_im_jahr(p));
+    }
     unten = unten.push(ui::linie()).push(setzliste(p, a)).push(klein(
-        tr!("Mausrad zoomt, Ziehen verschiebt. Klick auf ein Haus öffnet es; Klick auf eine Fläche ohne Haus ordnet eine Nummer zu.", "The mouse wheel zooms, dragging moves. A click on a house opens it; a click on an area without a house assigns a number."),
+        tr!("Mausrad zoomt, Ziehen verschiebt. Klick auf ein Haus oder sein Grundstück zeigt es hier; Klick auf eine Fläche ohne Haus ordnet eine Nummer zu.", "The mouse wheel zooms, dragging moves. A click on a house or its plot shows it here; a click on an area without a house assigns a number."),
     ));
     c = c.push(
         scrollable(container(unten).padding(iced::Padding::ZERO.right(12)))
@@ -1413,28 +1684,30 @@ fn seitenleiste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Messag
     );
     container(c.height(Length::Fill))
         .padding([18, 18])
-        .width(300)
+        .width(Length::Fill)
         .height(Length::Fill)
         .style(stil::weiss)
         .into()
 }
 
 /// Der Workspace Karte.
-pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
-    let Some(a) = &p.plan else {
-        return leer();
-    };
+pub fn teile<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Vec<Teil<'a>> {
+    let daneben = p
+        .haus_neben_der_karte()
+        .filter(|h| h.zaehlung_id == a.plan.zaehlung_id);
     let bild = canvas::Canvas::new(Kartenbild {
         plan: a,
         sicht: p.karten_sicht,
         schwebe: p.karte_schwebe,
         auswahl: p.karte_auswahl,
         setzen: p.karte_setzen.is_some(),
+        daneben: daneben.map(|h| h.nr.as_str()),
+        bearbeiten: &p.zeichnen,
     })
     .width(Length::Fill)
     .height(Length::Fill);
     let bild: Element<'_, Message> = match &p.plan_bild {
-        Some((_, scan)) => iced::widget::stack![
+        Some((_, scan)) if p.zeichnen.zeigt(Ebene::Bild) => iced::widget::stack![
             canvas::Canvas::new(Scan {
                 bild: scan,
                 rahmen: a.rahmen,
@@ -1445,17 +1718,51 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
             bild,
         ]
         .into(),
-        None => bild.into(),
+        _ => bild.into(),
     };
-    row![
-        container(bild)
-            .id(kartenflaeche())
-            .width(Length::Fill)
-            .height(Length::Fill),
-        ui::trenner(10000.0),
-        seitenleiste(p, a),
-    ]
-    .into()
+    let bild = container(bild)
+        .id(kartenflaeche())
+        .width(Length::Fill)
+        .height(Length::Fill);
+    let karte = Teil::mitte(tr!("Karte", "Map"), bild);
+    if p.zeichnen.offen {
+        let breite = Breite::Anteil(0.182, 220.0, 262.0);
+        return vec![
+            Teil::neu(
+                Bereich::Liste,
+                "plan",
+                tr!("Plan", "Plan"),
+                breite,
+                zeichnen::plan(p, a),
+            ),
+            karte,
+            Teil::neu(
+                Bereich::Daneben,
+                "werkzeug",
+                tr!("Werkzeug", "Tool"),
+                breite,
+                zeichnen::werkzeug(p, a),
+            ),
+        ];
+    }
+    // Haus und Legende stehen an derselben Stelle
+    let rechts = match daneben {
+        Some(h) => Teil::neu(
+            Bereich::Daneben,
+            "haus",
+            tr!("Haus", "House"),
+            Breite::Anteil(3.0 / 7.0, 320.0, 900.0),
+            crate::haeuser::neben_der_karte(p, h),
+        ),
+        None => Teil::neu(
+            Bereich::Daneben,
+            "legende",
+            tr!("Plan", "Plan"),
+            Breite::Anteil(0.3, 260.0, 300.0),
+            seitenleiste(p, a),
+        ),
+    };
+    vec![karte, rechts]
 }
 
 // ---------- Import ----------
@@ -1698,4 +2005,21 @@ pub fn import_ansicht<'a>(p: &'a ProjektTab, imp: &'a KartenImport) -> Element<'
             .height(Length::Fill)
     ]
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hausnummern_bleiben_auf_kleiner_karte_lesbar() {
+        let haus = |s: f32| Size::new(50.0 * s, 50.0 * s);
+        assert_eq!(nummer_groesse(1.0, 2, haus(1.0)), Some(11.0));
+        assert_eq!(nummer_groesse(5.0, 2, haus(5.0)), Some(14.0));
+        // etwas zu klein für die übliche Schrift, die Nummer passt aber ins Haus
+        assert_eq!(nummer_groesse(0.5, 5, haus(0.5)), Some(NUMMER_MIN));
+        // sie stünde über den Rand
+        assert_eq!(nummer_groesse(0.5, 6, haus(0.5)), None);
+        assert_eq!(nummer_groesse(0.15, 1, haus(0.15)), None);
+    }
 }

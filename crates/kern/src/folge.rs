@@ -7,8 +7,37 @@ use crate::zaehlungen::schluessel;
 use crate::{Folge, HausAnsicht};
 
 /// Rollen, die einen Übergang beschreiben; sie liefern ab/bis, aber keine Reihenfolge.
+pub(crate) const BESITZER: &str = "Besitzer";
+pub(crate) const BUERGER: &str = "Bürger";
 pub(crate) const EINTRITT: &str = "Eintritt";
 pub(crate) const AUSTRITT: &str = "Austritt";
+
+/// Rollen, die ein Haus belegen und in Besitzerfolge und Export stehen. Aus dem Lesepult heißen nur
+/// Nennungen so, die auch dort Besitz bedeuten (`lesepult::abgleich::rolle`).
+pub(crate) const BESITZROLLEN: [&str; 6] =
+    [BESITZER, BUERGER, EINTRITT, AUSTRITT, "Urkunde", "Attest"];
+
+/// [`BESITZROLLEN`] als Liste für SQL.
+pub(crate) fn besitzrollen_sql() -> String {
+    format!("('{}')", BESITZROLLEN.join("', '"))
+}
+
+/// Unterabfrage: Ereignisse aus dem Lesepult, die nicht in Besitzerfolge und Export gehören
+/// (Kirchenbücher, und wer in den übrigen Fundstellen keinen Besitz belegt). Statt der Ansicht
+/// `lesepult_ereignisse_daneben` in der Projektdatei: Die kennt nur einen Teil der Rollen.
+pub(crate) fn ereignisse_daneben() -> String {
+    format!(
+        "SELECT ec.event_id FROM event_citations ec \
+         JOIN lesepult_eintraege l ON l.citation_id = ec.citation_id \
+         JOIN events e ON e.id = ec.event_id WHERE l.zaehlt = 0 OR e.typ NOT IN {}",
+        besitzrollen_sql()
+    )
+}
+
+/// Belegt eine Nennung mit dieser Rolle das Haus in Besitzerfolge und Export?
+pub fn belegt_haus(rolle: &str) -> bool {
+    BESITZROLLEN.contains(&rolle)
+}
 
 fn ist_uebergang(rolle: &str) -> bool {
     rolle == EINTRITT || rolle == AUSTRITT
@@ -28,8 +57,9 @@ pub struct Beleg {
     /// Hausnummer einer anderen Zählung, etwa „Nr. 179 ½ (Zählung 1796)“.
     pub als: Option<String>,
     pub name_original: Option<String>,
-    /// Von einer KI eingetragen und noch von keinem Menschen bestätigt.
-    pub ki_offen: bool,
+    pub pruefstand: crate::Pruefstand,
+    /// Zeitraum der Quelle.
+    pub(crate) zeitraum: Option<(i32, i32)>,
     /// Aus dem Lesepult, und dort ist an der Fundstelle noch etwas offen.
     pub lesepult_offen: bool,
 }
@@ -54,6 +84,27 @@ pub struct Besitzer {
     /// Erster Eintrag einer Stufe, die ausdrücklich als Nachfolger genannt ist („nun“, neue
     /// Zeile nach einer Gebäudezeile); ein Jahr steht dafür nicht in der Quelle.
     pub nachfolger: bool,
+    /// Mindestens ein Beleg zählt. Sonst stammen auch die Jahre aus Unsicherem.
+    pub gesichert: bool,
+}
+
+impl Besitzer {
+    /// Jahre und Zeitraum aus den Belegen, die zählen; gibt es keinen, aus allen.
+    fn zeiten_bestimmen(&mut self) {
+        self.gesichert = self.belege.iter().any(|b| b.pruefstand.zaehlt());
+        (self.ab, self.bis, self.genannt, self.zeitraum_quellen) = (None, None, None, None);
+        for b in &self.belege {
+            if self.gesichert && !b.pruefstand.zaehlt() {
+                continue;
+            }
+            match b.rolle.as_str() {
+                EINTRITT => self.ab = kleiner(self.ab, b.jahr),
+                AUSTRITT => self.bis = groesser(self.bis, b.jahr),
+                _ => self.genannt = spanne(self.genannt, b.jahr.map(|j| (j, j))),
+            }
+            self.zeitraum_quellen = spanne(self.zeitraum_quellen, b.zeitraum);
+        }
+    }
 }
 
 /// Die Folge in Stufen: gemeinsame Besitzer bilden eine Stufe.
@@ -115,10 +166,6 @@ impl Knoten {
                 a.berufe.push(beruf);
             }
         }
-        a.ab = kleiner(a.ab, b.ab);
-        a.bis = groesser(a.bis, b.bis);
-        a.genannt = spanne(a.genannt, b.genannt);
-        a.zeitraum_quellen = spanne(a.zeitraum_quellen, b.zeitraum_quellen);
         let mut belege: Vec<(usize, Beleg)> = self
             .positionen
             .drain(..)
@@ -127,6 +174,7 @@ impl Knoten {
             .collect();
         belege.sort_by_key(|(i, _)| *i);
         (self.positionen, a.belege) = belege.into_iter().unzip();
+        a.zeiten_bestimmen();
         self.erstes = self.erstes.min(anderer.erstes);
         self.nachfolger |= anderer.nachfolger;
     }
@@ -186,11 +234,13 @@ impl HausAnsicht {
                 (None, None) => None,
                 (v, b) => Some((v.or(b).unwrap_or_default(), b.or(v).unwrap_or_default())),
             };
-            // Wer in einem Haus wohnt oder getauft wird, muss es nicht besitzen
+            // Wer in einem Haus wohnt oder getauft wird, muss es nicht besitzen; wer dort
+            // Besitz belegt, zählt mit, ob die Quelle hier oder im Lesepult bearbeitet wird
             for f in q.fundstellen.iter().filter(|f| f.zaehlt()) {
-                let genannt = f.nennungen.iter().filter(|n| {
-                    f.lesepult.is_none() || n.rolle == "Besitzer" || ist_uebergang(&n.rolle)
-                });
+                let genannt = f
+                    .nennungen
+                    .iter()
+                    .filter(|n| f.lesepult.is_none() || belegt_haus(&n.rolle));
                 // die vorige und die laufende Stufe dieser Fundstelle
                 let mut davor: Vec<usize> = Vec::new();
                 let mut stufe: Vec<usize> = Vec::new();
@@ -208,6 +258,7 @@ impl HausAnsicht {
                                 belege: Vec::new(),
                                 gemeinsam: false,
                                 nachfolger: false,
+                                gesichert: false,
                             },
                             schluessel: (schluessel(&n.vorname), schluessel(&n.nachname)),
                             erstes: pos,
@@ -219,23 +270,15 @@ impl HausAnsicht {
                     });
                     let kn = &mut knoten[k];
                     let b = &mut kn.besitzer;
-                    match n.rolle.as_str() {
-                        EINTRITT => b.ab = kleiner(b.ab, n.jahr),
-                        AUSTRITT => b.bis = groesser(b.bis, n.jahr),
-                        _ => {
-                            if kn.name_von.is_none() {
-                                b.name = n.name();
-                                kn.name_von = Some(pos);
-                            }
-                            b.genannt = spanne(b.genannt, n.jahr.map(|j| (j, j)));
-                        }
+                    if !ist_uebergang(&n.rolle) && kn.name_von.is_none() {
+                        b.name = n.name();
+                        kn.name_von = Some(pos);
                     }
                     if let Some(beruf) = &n.beruf
                         && !b.berufe.contains(beruf)
                     {
                         b.berufe.push(beruf.clone());
                     }
-                    b.zeitraum_quellen = spanne(b.zeitraum_quellen, zeitraum);
                     b.belege.push(Beleg {
                         ereignis_id: n.ereignis_id,
                         fundstelle_id: f.id,
@@ -246,9 +289,11 @@ impl HausAnsicht {
                         jahr: n.jahr,
                         als: q.als.clone(),
                         name_original: n.name_original.clone(),
-                        ki_offen: f.von_ki && f.status_pruefen,
+                        pruefstand: f.pruefstand,
+                        zeitraum,
                         lesepult_offen: f.lesepult_offen(),
                     });
+                    b.zeiten_bestimmen();
                     kn.positionen.push(pos);
                     pos += 1;
                     if ist_uebergang(&n.rolle) {

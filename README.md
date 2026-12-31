@@ -39,6 +39,8 @@ Die fertigen Dateien stehen unter [Releases](../../releases):
 
 Hausgeschichte ist nicht bei Apple oder Microsoft angemeldet. Deshalb warnen Mac und Windows beim ersten Start. Was dann zu klicken ist, steht in den [Hinweisen zum Release](packaging/release-hinweise.md). Neue Fassungen meldet Hausgeschichte danach selbst und baut sie auf Klick ein.
 
+Zum Ausprobieren gibt es auf der Startseite **Beispiel öffnen**: ein erfundenes Dorf mit Häusern, Besitzern, Quellen und Ortsplan. Man arbeitet darin in einer eigenen Kopie.
+
 ## KI anbinden (optional)
 
 Hausgeschichte lässt sich ganz ohne KI-Programm nutzen, dann bleiben alle Daten auf dem eigenen Rechner. Wer möchte, verbindet ein KI-Programm, das MCP unterstützt (zum Beispiel Claude Desktop). In dessen Konfiguration eintragen und es neu starten:
@@ -60,8 +62,8 @@ Danach kann man zum Beispiel fragen: „Wer besaß in Haselbronn das Haus 102 na
 
 - Die KI sieht die Projekte, die zuletzt in Hausgeschichte geöffnet waren. Von Haus aus kann sie nur lesen.
 - Eintragen darf sie erst, wenn es für das Projekt eingeschaltet ist: Prüfen › Von KI › „KI darf hier eintragen“. Das gilt nur auf diesem Rechner.
-- Was sie einträgt, ist als „KI, zu prüfen“ gekennzeichnet, bis ein Mensch es bestätigt. Jeder Durchgang lässt sich als Ganzes zurücknehmen; vorher legt Hausgeschichte eine Kopie der Projektdatei daneben.
-- Vorhandenes ändern, zusammenführen oder löschen kann sie nur vorschlagen.
+- Was sie sicher weiß, gilt sofort und steht als „KI, ungeprüft“ unter Prüfen, bis ein Mensch es bestätigt. Unsicheres zählt erst danach.
+- Sie darf dann auch ändern, zusammenführen und löschen, aber nicht, was ein Mensch eingetragen oder entschieden hat; das kann sie nur vorschlagen. Jede Änderung und jeder ganze Durchgang lässt sich zurücknehmen; vorher legt Hausgeschichte eine Kopie der Projektdatei daneben.
 - Was sie liest, geht an ihren Anbieter. Das gilt auch für Namen und Wortlaut aus den Quellen.
 - Eine KI irrt sich: Antworten an der genannten Fundstelle nachprüfen.
 

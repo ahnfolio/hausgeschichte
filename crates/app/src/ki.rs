@@ -1,39 +1,49 @@
-//! Prüfen › Von KI: ob eine KI eintragen darf, ihre Durchgänge und ihre Vorschläge.
+//! Prüfen › Von KI: ob eine KI eintragen darf, ihre Vorschläge, Änderungen und Durchgänge.
 
 use iced::widget::{Space, button, checkbox, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length};
-use kern::{Durchgang, Vorschlag, VorschlagInhalt};
+use kern::{Durchgang, KiAenderung, Pruefstand, Vorschlag, VorschlagInhalt};
 
-use crate::app::{App, Message, ProjektTab, PruefArt};
+use crate::anordnung::Teil;
+use crate::app::{App, KiAuswahl, Message, ProjektTab, PruefArt};
 use crate::ui::{self, halbfett, klein, t};
 use crate::{freigabe, stil};
 
-/// Kennzeichen einer Fundstelle, die eine KI eingetragen hat.
-pub fn marke<'a>(offen: bool) -> Element<'a, Message> {
-    let name = if offen {
-        tr!("KI, zu prüfen", "AI, needs review")
-    } else {
-        tr!("KI, geprüft", "AI, reviewed")
+/// Kennzeichen einer Fundstelle: was unsicher ist oder nur eine KI gelesen hat. Bei `von_ki`
+/// steht auch da, dass ein Mensch es geprüft hat.
+pub fn marke<'a>(stand: Pruefstand, von_ki: bool) -> Option<Element<'a, Message>> {
+    let name = match stand {
+        Pruefstand::Geprueft if von_ki => tr!("KI, geprüft", "AI, reviewed"),
+        Pruefstand::Geprueft => return None,
+        _ => stand.text(),
     };
-    container(text(name).size(12).font(stil::SANS_HALBFETT))
-        .padding([2, 8])
-        .style(move |theme| {
-            if offen {
-                stil::pruefen_marke(theme)
-            } else {
-                iced::widget::container::Style {
+    Some(
+        container(text(name).size(12).font(stil::SANS_HALBFETT))
+            .padding([2, 8])
+            .style(move |theme| match stand {
+                Pruefstand::KiUnsicher | Pruefstand::Unsicher => stil::pruefen_marke(theme),
+                Pruefstand::KiUngeprueft => container::Style {
+                    background: Some(stil::HELLBLAU.into()),
+                    border: stil::rand(stil::HELLBLAU, 0.0, 4.0),
+                    text_color: Some(stil::BLAU_DUNKEL),
+                    ..Default::default()
+                },
+                Pruefstand::Geprueft => container::Style {
                     border: stil::rand(stil::GEDAEMPFT, 1.0, 4.0),
                     text_color: Some(stil::GEDAEMPFT),
                     ..Default::default()
-                }
-            }
-        })
-        .into()
+                },
+            })
+            .into(),
+    )
 }
 
 /// Was unter „Von KI“ auf den Menschen wartet.
 pub fn offen(p: &ProjektTab) -> usize {
-    p.durchgaenge.iter().map(|d| d.offen).sum::<usize>() + p.vorschlaege.len()
+    p.durchgaenge.iter().map(|d| d.offen).sum::<usize>()
+        + p.vorschlaege.len()
+        + p.ki_aenderungen.len()
+        + p.lesepult_ki.len()
 }
 
 /// Liest nach, ob eine KI in das aktive Projekt eintragen darf.
@@ -56,11 +66,40 @@ pub fn update(app: &mut App, m: Message) {
             }
             p.ki_frei = freigabe::erlaubt(zuletzt.as_deref(), &p.pfad);
         }
-        Message::KiDurchgangPruefen(id) => {
-            p.pruef_durchgang = Some(id);
+        Message::KiDurchgangPruefen(_) | Message::KiLesepultPruefen => {
+            p.pruef_ki = Some(match m {
+                Message::KiDurchgangPruefen(id) => KiAuswahl::Durchgang(id),
+                _ => KiAuswahl::Lesepult,
+            });
             p.pruef_quelle = None;
             p.pruef_pos = 0;
             p.pruef_art = PruefArt::Fundstellen;
+        }
+        Message::KiAenderungPasst(id) => {
+            if let Err(e) = p.aendern(
+                tr!("Änderung der KI bestätigen", "Confirm AI change"),
+                |pr| pr.ki_aenderung_geprueft(id),
+            ) {
+                meldung = Some((e, true));
+            }
+        }
+        Message::KiAenderungZuruecknehmen(id) => {
+            meldung = Some(
+                match p.aendern(
+                    tr!("Änderung der KI zurücknehmen", "Undo AI change"),
+                    |pr| pr.ki_aenderung_zuruecknehmen(id),
+                ) {
+                    Ok(()) => (
+                        tr!(
+                            "Zurückgenommen. Es ist wieder wie vor der Änderung.",
+                            "Undone. Everything is as it was before the change."
+                        )
+                        .into(),
+                        false,
+                    ),
+                    Err(e) => (e, true),
+                },
+            );
         }
         Message::KiZuruecknehmenFragen(id) => p.ki_zuruecknehmen = id,
         Message::KiZuruecknehmen { durchgang, alles } => {
@@ -83,6 +122,24 @@ pub fn update(app: &mut App, m: Message) {
                             }
                             n => trf!("{n} Fundstellen entfernt.", "{n} source entries removed."),
                         };
+                        let geaendert = match z.aenderungen {
+                            0 => String::new(),
+                            1 => tr!(" 1 Änderung zurückgenommen.", " 1 change undone.").into(),
+                            n => trf!(" {n} Änderungen zurückgenommen.", " {n} changes undone."),
+                        };
+                        let gilt_weiter = match z.aenderungen_geblieben {
+                            0 => String::new(),
+                            1 => tr!(
+                                " 1 Änderung gilt weiter: Sie ist geprüft, oder es wurde daran weitergearbeitet.",
+                                " 1 change still applies: it was reviewed or worked on since."
+                            )
+                            .into(),
+                            n => trf!(
+                                " {n} Änderungen gelten weiter: Sie sind geprüft, oder es wurde daran weitergearbeitet.",
+                                " {n} changes still apply: they were reviewed or worked on since."
+                            ),
+                        };
+                        let rest = format!("{rest}{geaendert}{gilt_weiter}");
                         (
                             trf!(
                                 "{weg}{rest} Strg+Z holt alles zurück.",
@@ -164,8 +221,8 @@ fn karte<'a>(inhalt: iced::widget::Column<'a, Message>) -> Element<'a, Message> 
 fn seitenleiste(p: &ProjektTab) -> Element<'_, Message> {
     let erklaerung = if p.ki_frei {
         tr!(
-            "Ein verbundenes KI-Programm kann Quellen und Fundstellen eintragen. Zusammenführen, Ändern und Löschen kann es nur vorschlagen.",
-            "A connected AI program can enter sources and source entries. It can only suggest merging, changing and deleting."
+            "Ein verbundenes KI-Programm kann eintragen, ändern und zusammenführen. Alles davon steht hier zum Prüfen und lässt sich zurücknehmen. Wo es unsicher ist oder du schon entschieden hast, macht es nur einen Vorschlag.",
+            "A connected AI program can enter, change and merge things. All of it is listed here for review and can be undone. Where it is uncertain or you have already decided, it only makes a suggestion."
         )
     } else {
         tr!(
@@ -193,9 +250,8 @@ fn seitenleiste(p: &ProjektTab) -> Element<'_, Message> {
         .spacing(8)
         .padding([14, 14]),
     ])
-    .width(300)
+    .width(Length::Fill)
     .height(Length::Fill)
-    .style(stil::grund_hell)
     .into()
 }
 
@@ -207,18 +263,35 @@ fn durchgang<'a>(p: &'a ProjektTab, d: &'a Durchgang) -> Element<'a, Message> {
         )
         .to_string()
     } else {
-        trf!(
-            "{} {}: {} geprüft, {} offen",
-            "{} {}: {} reviewed, {} open",
+        let mut teile = Vec::new();
+        if d.unsicher > 0 {
+            teile.push(trf!("{} unsicher", "{} uncertain", d.unsicher));
+        }
+        teile.push(trf!(
+            "{} ungeprüft",
+            "{} not reviewed",
+            d.offen - d.unsicher
+        ));
+        teile.push(trf!("{} geprüft", "{} reviewed", d.fundstellen - d.offen));
+        format!(
+            "{} {}: {}",
             d.fundstellen,
             if d.fundstellen == 1 {
                 tr!("Fundstelle", "source entry")
             } else {
                 tr!("Fundstellen", "source entries")
             },
-            d.fundstellen - d.offen,
-            d.offen
+            teile.join(", ")
         )
+    };
+    let aenderungen = match (d.aenderungen, d.aenderungen_offen) {
+        (0, _) => String::new(),
+        (1, 0) => tr!(" · 1 Änderung, geprüft", " · 1 change, reviewed").into(),
+        (1, _) => tr!(" · 1 Änderung, ungeprüft", " · 1 change, not reviewed").into(),
+        (n, o) => trf!(
+            " · {n} Änderungen, {o} ungeprüft",
+            " · {n} changes, {o} not reviewed"
+        ),
     };
     let vorschlaege = match d.vorschlaege_offen {
         0 => String::new(),
@@ -240,7 +313,7 @@ fn durchgang<'a>(p: &'a ProjektTab, d: &'a Durchgang) -> Element<'a, Message> {
                 d.programm
             )),
             halbfett(d.beschreibung.as_str(), 16),
-            absatz(format!("{stand}{vorschlaege}")),
+            absatz(format!("{stand}{aenderungen}{vorschlaege}")),
         ]
         .spacing(3)
     ];
@@ -267,6 +340,18 @@ fn durchgang<'a>(p: &'a ProjektTab, d: &'a Durchgang) -> Element<'a, Message> {
                 "Remove {n} untouched source entries? Someone has since reviewed or changed {b}; those stay."
             ),
         };
+        let frage: String = frage;
+        let frage = match d.aenderungen_offen {
+            0 => frage,
+            1 => trf!(
+                "{frage} Auch 1 ungeprüfte Änderung wird zurückgenommen.",
+                "{frage} 1 unreviewed change will be undone too."
+            ),
+            n => trf!(
+                "{frage} Auch {n} ungeprüfte Änderungen werden zurückgenommen.",
+                "{frage} {n} unreviewed changes will be undone too."
+            ),
+        };
         let nehmen = |alles| Message::KiZuruecknehmen {
             durchgang: d.id,
             alles,
@@ -277,9 +362,9 @@ fn durchgang<'a>(p: &'a ProjektTab, d: &'a Durchgang) -> Element<'a, Message> {
             Some(nehmen(false))
         )]
         .spacing(8);
-        if bleiben > 0 {
+        if bleiben > 0 || d.aenderungen > d.aenderungen_offen {
             knoepfe = knoepfe.push(knopf(
-                tr!("Auch die entfernen", "Remove those too"),
+                tr!("Auch das Geprüfte", "Reviewed ones too"),
                 false,
                 Some(nehmen(true)),
             ));
@@ -315,13 +400,138 @@ fn durchgang<'a>(p: &'a ProjektTab, d: &'a Durchgang) -> Element<'a, Message> {
     karte(c)
 }
 
-fn vorschlag(v: &Vorschlag) -> Element<'_, Message> {
+/// Was sich ändert, Zeile für Zeile; bei Personen ihre Angaben.
+fn tabelle<'a>(
+    inhalt: &VorschlagInhalt,
+    zeilen: &'a [(String, String, String)],
+) -> Option<Element<'a, Message>> {
+    if zeilen.is_empty() {
+        return None;
+    }
     let personen = matches!(
-        v.inhalt,
+        inhalt,
         VorschlagInhalt::Zusammenfuehren { .. }
             | VorschlagInhalt::Verschieden { .. }
             | VorschlagInhalt::VaterSohn { .. }
     );
+    let feld = |s: String, breite| container(t(s)).width(Length::FillPortion(breite));
+    let leer = |s: &str| {
+        if s.is_empty() {
+            "–".to_string()
+        } else {
+            s.to_string()
+        }
+    };
+    let mut tabelle = column![].spacing(8);
+    if !personen {
+        tabelle = tabelle.push(
+            row![
+                container(klein("")).width(Length::FillPortion(2)),
+                container(klein(tr!("Bisher", "Before"))).width(Length::FillPortion(5)),
+                container(klein(tr!("Neu", "New"))).width(Length::FillPortion(5)),
+            ]
+            .spacing(12),
+        );
+    }
+    for (name, bisher, neu) in zeilen {
+        let mut r = row![].spacing(12);
+        if personen {
+            r = r.push(feld(name.clone(), 3)).push(feld(leer(neu), 9));
+        } else {
+            r = r
+                .push(container(klein(name.as_str())).width(Length::FillPortion(2)))
+                .push(feld(leer(bisher), 5))
+                .push(feld(leer(neu), 5));
+        }
+        tabelle = tabelle.push(ui::linie()).push(r);
+    }
+    Some(tabelle.into())
+}
+
+/// Eine Änderung, die schon gilt: ansehen, gelten lassen oder zurücknehmen.
+fn aenderung(a: &KiAenderung) -> Element<'_, Message> {
+    let mut knoepfe = row![
+        knopf(
+            tr!("Passt", "Looks right"),
+            true,
+            Some(Message::KiAenderungPasst(a.id))
+        ),
+        knopf(
+            tr!("Zurücknehmen", "Undo"),
+            false,
+            Some(Message::KiAenderungZuruecknehmen(a.id))
+        ),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if let VorschlagInhalt::FundstelleAendern { fundstelle, .. } = &a.inhalt {
+        knoepfe = knoepfe.push(knopf(
+            tr!("Fundstelle bearbeiten", "Edit source entry"),
+            false,
+            Some(Message::FundstelleBerichtigen(*fundstelle)),
+        ));
+    }
+    karte(
+        column![
+            column![
+                row![
+                    klein(trf!(
+                        "Durchgang {} · {} · {}",
+                        "Pass {} · {} · {}",
+                        a.durchgang,
+                        zeit(&a.zeit),
+                        a.programm
+                    ))
+                    .width(Length::Fill),
+                    marke(Pruefstand::KiUngeprueft, true),
+                ]
+                .align_y(Alignment::Center),
+                halbfett(a.titel.as_str(), 16),
+                absatz(trf!("Begründung: {}", "Reason: {}", a.grund)),
+            ]
+            .spacing(3)
+        ]
+        .push(tabelle(&a.inhalt, &a.zeilen))
+        .push(knoepfe),
+    )
+}
+
+/// Was im Lesepult eine KI gelesen hat und noch kein Mensch geprüft.
+fn aus_lesepult(p: &ProjektTab) -> Element<'_, Message> {
+    let n = p.lesepult_ki.len();
+    karte(column![
+        column![
+            klein(tr!("Aus dem Lesepult", "From Lesepult")),
+            halbfett(
+                if n == 1 {
+                    tr!(
+                        "1 Eintrag, den dort eine KI gelesen hat",
+                        "1 entry read there by an AI"
+                    )
+                    .to_string()
+                } else {
+                    trf!(
+                        "{n} Einträge, die dort eine KI gelesen hat",
+                        "{n} entries read there by an AI"
+                    )
+                },
+                16
+            ),
+            absatz(tr!(
+                "Du kannst sie hier prüfen und berichtigen. Das bleibt auch nach der nächsten Übergabe so, solange der Eintrag im Lesepult gleich bleibt.",
+                "You can review and correct them here. That is kept after the next handover too, as long as the entry stays the same in Lesepult."
+            )),
+        ]
+        .spacing(3),
+        row![knopf(
+            tr!("Nächste prüfen", "Review next"),
+            true,
+            Some(Message::KiLesepultPruefen)
+        )],
+    ])
+}
+
+fn vorschlag(v: &Vorschlag) -> Element<'_, Message> {
     let mut c = column![
         column![
             klein(trf!(
@@ -335,40 +545,7 @@ fn vorschlag(v: &Vorschlag) -> Element<'_, Message> {
         ]
         .spacing(3)
     ];
-    if !v.zeilen.is_empty() {
-        let feld = |s: String, breite| container(t(s)).width(Length::FillPortion(breite));
-        let leer = |s: &str| {
-            if s.is_empty() {
-                "–".to_string()
-            } else {
-                s.to_string()
-            }
-        };
-        let mut tabelle = column![].spacing(8);
-        if !personen {
-            tabelle = tabelle.push(
-                row![
-                    container(klein("")).width(Length::FillPortion(2)),
-                    container(klein(tr!("Bisher", "Before"))).width(Length::FillPortion(5)),
-                    container(klein(tr!("Neu", "New"))).width(Length::FillPortion(5)),
-                ]
-                .spacing(12),
-            );
-        }
-        for (name, bisher, neu) in &v.zeilen {
-            let mut r = row![].spacing(12);
-            if personen {
-                r = r.push(feld(name.clone(), 3)).push(feld(leer(neu), 9));
-            } else {
-                r = r
-                    .push(container(klein(name.as_str())).width(Length::FillPortion(2)))
-                    .push(feld(leer(bisher), 5))
-                    .push(feld(leer(neu), 5));
-            }
-            tabelle = tabelle.push(ui::linie()).push(r);
-        }
-        c = c.push(tabelle);
-    }
+    c = c.push(tabelle(&v.inhalt, &v.zeilen));
     if let Some(h) = &v.hindernis {
         c = c.push(
             t(trf!(
@@ -416,11 +593,11 @@ fn vorschlag(v: &Vorschlag) -> Element<'_, Message> {
     karte(c.push(knoepfe))
 }
 
-pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
+pub fn teile(p: &ProjektTab) -> Vec<Teil<'_>> {
     let mut mitte = column![].spacing(14);
-    if p.durchgaenge.is_empty() && p.vorschlaege.is_empty() {
+    if p.durchgaenge.is_empty() && p.vorschlaege.is_empty() && p.lesepult_ki.is_empty() {
         mitte = mitte.push(halbfett(tr!("Nichts von einer KI", "Nothing from an AI"), 22)).push(absatz(
-            tr!("Hier erscheint, was ein verbundenes KI-Programm einträgt oder vorschlägt. Als geprüft gilt es erst, wenn ein Mensch die Fundstelle bestätigt hat.", "This is where you see what a connected AI program enters or suggests. It only counts as reviewed once a human has confirmed the source entry."),
+            tr!("Hier erscheint, was ein verbundenes KI-Programm einträgt, ändert oder vorschlägt. Als geprüft gilt es erst, wenn ein Mensch es bestätigt hat.", "This is where you see what a connected AI program enters, changes or suggests. It only counts as reviewed once a human has confirmed it."),
         ));
     }
     if !p.vorschlaege.is_empty() {
@@ -430,18 +607,34 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
         }
         mitte = mitte.push(Space::new().height(8));
     }
+    if !p.ki_aenderungen.is_empty() {
+        mitte = mitte
+            .push(halbfett(tr!("Von der KI geändert", "Changed by AI"), 22))
+            .push(absatz(tr!(
+                "Das gilt schon. „Passt“ bestätigt es, „Zurücknehmen“ stellt den Stand davor her.",
+                "This already applies. “Looks right” confirms it, “Undo” restores the state before it."
+            )));
+        for a in &p.ki_aenderungen {
+            mitte = mitte.push(aenderung(a));
+        }
+        mitte = mitte.push(Space::new().height(8));
+    }
+    if !p.lesepult_ki.is_empty() {
+        mitte = mitte.push(aus_lesepult(p)).push(Space::new().height(8));
+    }
     if !p.durchgaenge.is_empty() {
         mitte = mitte.push(halbfett(tr!("Durchgänge", "Passes"), 22));
         for d in &p.durchgaenge {
             mitte = mitte.push(durchgang(p, d));
         }
     }
-    row![
-        seitenleiste(p),
-        ui::trenner(10000.0),
-        scrollable(mitte.padding([20, 24]).max_width(900))
-            .width(Length::Fill)
-            .height(Length::Fill)
+    vec![
+        Teil::liste(seitenleiste(p)),
+        Teil::mitte(
+            tr!("Von der KI", "From the AI"),
+            scrollable(mitte.padding([20, 24]).max_width(900))
+                .width(Length::Fill)
+                .height(Length::Fill),
+        ),
     ]
-    .into()
 }

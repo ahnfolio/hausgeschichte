@@ -37,6 +37,15 @@ pub fn datei_ansicht(app: &App) -> Element<'_, Message> {
             tr!("Eine Projektdatei öffnen", "Open a project file"),
             Some(Message::Oeffnen),
         ),
+        aktion(
+            pfad::HAUS,
+            tr!("Beispiel öffnen", "Open example"),
+            tr!(
+                "Ein erfundenes Dorf zum Ausprobieren. Du arbeitest in einer eigenen Kopie.",
+                "An invented village to try things out. You work in your own copy."
+            ),
+            Some(Message::BeispielOeffnen),
+        ),
     ];
     if projekt.is_some() {
         aktionen.extend([

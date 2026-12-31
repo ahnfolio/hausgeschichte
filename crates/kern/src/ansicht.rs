@@ -24,6 +24,55 @@ pub struct HausKurz {
     pub letzte: Option<String>,
 }
 
+/// Wie verlässlich eine Fundstelle ist. Unsicheres ist zu sehen, zählt aber erst, wenn ein Mensch
+/// es geprüft hat, gleich ob eine KI oder ein Mensch unsicher war.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Pruefstand {
+    #[default]
+    Geprueft,
+    /// Eine KI war sich sicher: zählt, aber noch kein Mensch hat es angesehen.
+    KiUngeprueft,
+    KiUnsicher,
+    Unsicher,
+}
+
+impl Pruefstand {
+    /// Aus [`PRUEFSTAND`].
+    pub(crate) fn aus(n: i64) -> Pruefstand {
+        match n {
+            0 => Pruefstand::Geprueft,
+            1 => Pruefstand::KiUngeprueft,
+            2 => Pruefstand::KiUnsicher,
+            _ => Pruefstand::Unsicher,
+        }
+    }
+
+    pub fn zaehlt(self) -> bool {
+        matches!(self, Pruefstand::Geprueft | Pruefstand::KiUngeprueft)
+    }
+
+    /// Von einer KI und noch von keinem Menschen bestätigt.
+    pub fn ki_offen(self) -> bool {
+        matches!(self, Pruefstand::KiUngeprueft | Pruefstand::KiUnsicher)
+    }
+
+    /// Kennzeichen zum Anzeigen; leer, wenn es nichts zu sagen gibt.
+    pub fn text(self) -> &'static str {
+        match self {
+            Pruefstand::Geprueft => "",
+            Pruefstand::KiUngeprueft => tr!("KI, ungeprüft", "AI, not reviewed"),
+            Pruefstand::KiUnsicher => tr!("KI, unsicher", "AI, uncertain"),
+            Pruefstand::Unsicher => tr!("unsicher", "uncertain"),
+        }
+    }
+}
+
+/// [`Pruefstand`] als Zahl für `citations c` und `LEFT JOIN lesepult_eintraege l`.
+pub(crate) const PRUEFSTAND: &str = "CASE \
+     WHEN c.status = 'pruefen' AND c.durchgang_id IS NOT NULL AND c.pruefgrund IS 'von KI eingetragen' THEN 1 \
+     WHEN c.status = 'pruefen' AND (c.durchgang_id IS NOT NULL OR l.ki_offen IS 1) THEN 2 \
+     WHEN c.status = 'pruefen' THEN 3 WHEN l.ki_offen IS 1 THEN 1 ELSE 0 END";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuelleInfo {
     pub id: i64,
@@ -84,6 +133,7 @@ pub struct FundstelleDetail {
     pub haus: Option<String>,
     pub zeilen: Option<(u32, u32)>,
     pub status_pruefen: bool,
+    pub pruefstand: Pruefstand,
     /// Von einer KI eingetragen; mit `status_pruefen` noch von keinem Menschen bestätigt.
     pub von_ki: bool,
     pub pruefgruende: Vec<String>,
@@ -121,6 +171,17 @@ pub struct LesepultFundstelle {
     pub zaehlt: bool,
     /// Angaben aus eigenen Feldern, die es hier nicht gibt.
     pub angaben: Vec<EigeneAngabe>,
+    /// Dort hat ihn eine KI gelesen.
+    pub ki: Option<LesepultKi>,
+}
+
+/// Wer einen Eintrag aus dem Lesepult dort gelesen hat, wenn es eine KI war.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LesepultKi {
+    /// Wenn das Lesepult es noch weiß.
+    pub programm: Option<String>,
+    /// Weder dort noch hier von einem Menschen bestätigt.
+    pub offen: bool,
 }
 
 /// Was eine Nennung aus dem Lesepult von anderen unterscheidet.
@@ -175,7 +236,9 @@ pub struct FundstelleZeile {
     pub zeilen: Option<(u32, u32)>,
     /// Besitzer in der Reihenfolge der Quelle, mit „, “ verbunden.
     pub besitzer: String,
+    /// Hier anzusehen; siehe auch `pruefstand`.
     pub pruefen: bool,
+    pub pruefstand: Pruefstand,
     pub von_ki: bool,
     pub aus_lesepult: bool,
     /// Siehe [`FundstelleDetail::zaehlt`]; sonst nennt `besitzer` alle Genannten.
@@ -218,8 +281,7 @@ impl Projekt {
                 .or_insert((name.clone(), name));
         }
         let mut stmt = self.conn.prepare(
-            "SELECT h.id, h.hausnummer, h.sortierung, count(c.id), max(c.status = 'pruefen' \
-             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen)), h.zaehlung_id \
+            "SELECT h.id, h.hausnummer, h.sortierung, count(c.id), max(c.id IN (SELECT id FROM zu_pruefen)), h.zaehlung_id \
              FROM houses h JOIN citations c ON c.haus_id = h.id \
              WHERE (?1 IS NULL OR h.zaehlung_id = ?1) \
              GROUP BY h.id ORDER BY h.zaehlung_id, h.sortierung, h.hausnummer",
@@ -353,7 +415,7 @@ impl Projekt {
     pub fn quellen_info(&self) -> Result<Vec<QuelleInfo>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT s.id, s.titel, s.signatur, s.archiv, s.von, s.bis, s.bearbeitung, count(c.id), s.typ, \
-             coalesce(sum(c.status = 'pruefen' AND c.id NOT IN (SELECT id FROM lesepult_fundstellen)), 0), \
+             coalesce(sum(c.id IN (SELECT id FROM zu_pruefen)), 0), \
              s.zaehlung_id, s.abschrift_von, s.durchgang_id IS NOT NULL, \
              EXISTS (SELECT 1 FROM lesepult_baende b WHERE b.source_id = s.id), \
              (SELECT max(ausgegeben) FROM ausleihen a WHERE a.source_id = s.id AND a.alles = 1) \
@@ -390,17 +452,18 @@ impl Projekt {
         quelle: i64,
         nur_pruefen: bool,
     ) -> Result<Vec<FundstelleZeile>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT c.id, c.angabe, h.hausnummer, c.zeilen_von, c.zeilen_bis, c.status, \
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT c.id, c.angabe, h.hausnummer, c.zeilen_von, c.zeilen_bis, c.status = 'pruefen' OR l.ki_offen IS 1, \
              (SELECT group_concat(trim(p.vorname || ' ' || p.nachname), ', ' ORDER BY e.reihenfolge, e.id) \
               FROM event_citations ec JOIN events e ON e.id = ec.event_id JOIN persons p ON p.id = e.person_id \
               WHERE ec.citation_id = c.id AND (e.typ = 'Besitzer' OR c.id IN (SELECT id FROM lesepult_fundstellen_daneben))), \
              c.durchgang_id IS NOT NULL, c.id IN (SELECT id FROM lesepult_fundstellen), \
-             c.id NOT IN (SELECT id FROM lesepult_fundstellen_daneben) \
+             c.id NOT IN (SELECT id FROM lesepult_fundstellen_daneben), {PRUEFSTAND} \
              FROM citations c LEFT JOIN houses h ON h.id = c.haus_id \
-             WHERE c.source_id = ?1 AND (?2 = 0 OR (c.status = 'pruefen' \
-             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen))) ORDER BY c.zeilen_von, c.id",
-        )?;
+             LEFT JOIN lesepult_eintraege l ON l.citation_id = c.id \
+             WHERE c.source_id = ?1 AND (?2 = 0 OR c.id IN (SELECT id FROM zu_pruefen)) \
+             ORDER BY c.zeilen_von, c.id"
+        ))?;
         let liste = stmt
             .query_map(params![quelle, nur_pruefen], |r| {
                 Ok(FundstelleZeile {
@@ -408,7 +471,8 @@ impl Projekt {
                     angabe: r.get(1)?,
                     haus: r.get(2)?,
                     zeilen: zeilen(r.get(3)?, r.get(4)?),
-                    pruefen: r.get::<_, String>(5)? == "pruefen",
+                    pruefen: r.get(5)?,
+                    pruefstand: Pruefstand::aus(r.get(10)?),
                     besitzer: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
                     von_ki: r.get(7)?,
                     aus_lesepult: r.get(8)?,
@@ -424,14 +488,15 @@ impl Projekt {
         let kopf = self
             .conn
             .query_row(
-                "SELECT c.source_id, s.titel, c.angabe, h.hausnummer, c.zeilen_von, c.zeilen_bis, c.status, \
+                &format!("SELECT c.source_id, s.titel, c.angabe, h.hausnummer, c.zeilen_von, c.zeilen_bis, c.status, \
                  c.pruefgrund, c.originaltext, c.lage, c.bemerkung, c.durchgang_id IS NOT NULL, \
                  l.kennung IS NOT NULL, l.haus_vermutet, l.haus_grund, l.stand ->> 'art', \
-                 coalesce(l.zaehlt, 0), l.stand ->> 'werte' FROM citations c \
+                 coalesce(l.zaehlt, 0), l.stand ->> 'werte', l.ki_offen, l.ki_programm, {PRUEFSTAND} FROM citations c \
                  LEFT JOIN lesepult_eintraege l ON l.citation_id = c.id \
-                 JOIN sources s ON s.id = c.source_id LEFT JOIN houses h ON h.id = c.haus_id WHERE c.id = ?1",
+                 JOIN sources s ON s.id = c.source_id LEFT JOIN houses h ON h.id = c.haus_id WHERE c.id = ?1"),
                 [id],
                 |r| {
+                    let ki_offen: Option<bool> = r.get(18)?;
                     let grund: Option<String> = r.get(7)?;
                     let original: Option<String> = r.get(8)?;
                     Ok(FundstelleDetail {
@@ -442,7 +507,14 @@ impl Projekt {
                         haus: r.get(3)?,
                         zeilen: zeilen(r.get(4)?, r.get(5)?),
                         status_pruefen: r.get::<_, String>(6)? == "pruefen",
-                        pruefgruende: grund.map(|g| g.split("; ").map(str::to_string).collect()).unwrap_or_default(),
+                        pruefstand: Pruefstand::aus(r.get(20)?),
+                        pruefgruende: grund
+                            .iter()
+                            .flat_map(|g| g.split("; "))
+                            // im Lesepult ist die KI selbst kein Prüfgrund
+                            .chain((ki_offen == Some(true)).then_some(crate::pruefarten::ART_KI))
+                            .map(str::to_string)
+                            .collect(),
                         original: original.map(|t| t.split('\n').map(str::to_string).collect()).unwrap_or_default(),
                         lage: r.get(9)?,
                         bemerkung: r.get(10)?,
@@ -454,6 +526,10 @@ impl Projekt {
                                 art: r.get::<_, Option<String>>(15)?.unwrap_or_default(),
                                 zaehlt: r.get(16)?,
                                 angaben: angaben_aus(r.get(17)?),
+                                ki: match ki_offen {
+                                    Some(offen) => Some(LesepultKi { programm: r.get(19)?, offen }),
+                                    None => None,
+                                },
                             })
                         } else {
                             None
@@ -515,13 +591,13 @@ impl Projekt {
         Ok(Some(f))
     }
 
-    /// IDs der zu prüfenden Fundstellen, optional nur einer Quelle, in der Reihenfolge der Prüfliste.
+    /// IDs der zu prüfenden Fundstellen, optional nur einer Quelle, unsichere zuerst, sonst in
+    /// der Reihenfolge der Prüfliste.
     pub fn pruef_ids(&self, quelle: Option<i64>) -> Result<Vec<i64>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT c.id FROM citations c JOIN sources s ON s.id = c.source_id \
-             WHERE c.status = 'pruefen' AND c.id NOT IN (SELECT id FROM lesepult_fundstellen) \
-             AND (?1 IS NULL OR c.source_id = ?1) \
-             ORDER BY {QUELLEN_REIHENFOLGE}, c.zeilen_von, c.id"
+            "SELECT c.id FROM zu_pruefen z JOIN citations c ON c.id = z.id \
+             JOIN sources s ON s.id = c.source_id WHERE (?1 IS NULL OR c.source_id = ?1) \
+             ORDER BY z.sicher, {QUELLEN_REIHENFOLGE}, c.zeilen_von, c.id"
         ))?;
         let ids = stmt
             .query_map([quelle], |r| r.get(0))?

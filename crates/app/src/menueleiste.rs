@@ -10,9 +10,10 @@ use crate::aktualisierung::AktualisierungNachricht;
 use crate::app::{Message, Workspace};
 
 /// Kennungen aller eigenen Einträge (die Standardeinträge wie „Beenden“ kommen von macOS).
-pub const IDS: [&str; 18] = [
+pub const IDS: [&str; 20] = [
     "neu",
     "oeffnen",
+    "beispiel",
     "datei-ansicht",
     "tabelle",
     "lesepult",
@@ -26,6 +27,7 @@ pub const IDS: [&str; 18] = [
     "ansicht-karte",
     "ansicht-quellen",
     "ansicht-pruefen",
+    "standardanordnung",
     "neue-fassung",
     "einstellungen",
     "tastenkuerzel",
@@ -36,6 +38,7 @@ pub fn nachricht(id: &str) -> Option<Message> {
     Some(match id {
         "neu" => Message::NeuesProjekt,
         "oeffnen" => Message::Oeffnen,
+        "beispiel" => Message::BeispielOeffnen,
         "datei-ansicht" => Message::DateiAnsicht,
         "tabelle" => Message::TabelleImportieren,
         "lesepult" => Message::Lesepult(crate::lesepult::Nachricht::Waehlen),
@@ -49,6 +52,7 @@ pub fn nachricht(id: &str) -> Option<Message> {
         "ansicht-karte" => Message::WorkspaceWaehlen(Workspace::Karte),
         "ansicht-quellen" => Message::WorkspaceWaehlen(Workspace::Quellen),
         "ansicht-pruefen" => Message::WorkspaceWaehlen(Workspace::Pruefen),
+        "standardanordnung" => Message::Anordnung(crate::anordnung::Nachricht::Standard),
         "neue-fassung" => Message::Aktualisierung(AktualisierungNachricht::Suchen),
         "einstellungen" => Message::EinstellungenZeigen,
         "tastenkuerzel" => Message::TastenkuerzelZeigen,
@@ -214,6 +218,7 @@ mod macos {
                     Some("CmdOrCtrl+N"),
                 ),
                 &eintrag("oeffnen", tr!("Öffnen …", "Open …"), Some("CmdOrCtrl+O")),
+                &eintrag("beispiel", tr!("Beispiel öffnen", "Open example"), None),
                 &trenner(),
                 &eintrag(
                     "datei-ansicht",
@@ -272,6 +277,7 @@ mod macos {
                 tr!("Prüfen", "Review"),
                 Some("CmdOrCtrl+4"),
             ),
+            eintrag("standardanordnung", crate::anordnung::STANDARD.t(), None),
         ];
         let ansicht = Submenu::with_items(
             tr!("Ansicht", "View"),
@@ -281,6 +287,8 @@ mod macos {
                 &ansichten[1],
                 &ansichten[2],
                 &ansichten[3],
+                &trenner(),
+                &ansichten[4],
                 &trenner(),
                 &PredefinedMenuItem::fullscreen(Some(tr!("Vollbild", "Full Screen"))),
             ],

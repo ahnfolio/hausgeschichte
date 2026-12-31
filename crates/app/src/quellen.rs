@@ -6,6 +6,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length};
 use kern::{NeueQuelle, QuelleInfo};
 
+use crate::anordnung::{Bereich, LISTE, Teil};
 use crate::app::{App, Message, ProjektTab, QuelleEntwurf, QuellenFeld};
 use crate::stil;
 use crate::ui::{self, halbfett, klein, pfad, symbol, t};
@@ -271,14 +272,23 @@ fn angabe<'a>(name: &'a str, wert: String) -> Element<'a, Message> {
 }
 
 /// Ab dieser Breite stehen Titel, Angaben und Knöpfe einer Quelle nebeneinander.
-const KOPF_BREIT: f32 = 1000.0;
+const KOPF_BREIT: f32 = 700.0;
 
-pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
-    responsive(move |platz| ansicht_breit(p, platz.width)).into()
+pub fn teile(p: &ProjektTab) -> Vec<Teil<'_>> {
+    let quelle = responsive(move |platz| quelle(p, platz.width < KOPF_BREIT));
+    vec![
+        Teil::neu(
+            Bereich::Liste,
+            "liste",
+            tr!("Quellen", "Sources"),
+            LISTE,
+            liste(p),
+        ),
+        Teil::mitte(tr!("Quelle", "Source"), quelle),
+    ]
 }
 
-fn ansicht_breit(p: &ProjektTab, breite: f32) -> Element<'_, Message> {
-    let eng = breite < KOPF_BREIT;
+fn liste(p: &ProjektTab) -> Element<'_, Message> {
     let mut liste = column![halbfett(
         trf!("{} Quellen", "{} sources", p.quellen.len()),
         15
@@ -313,25 +323,26 @@ fn ansicht_breit(p: &ProjektTab, breite: f32) -> Element<'_, Message> {
             .on_press(Message::QuelleWaehlen(q.id)),
         );
     }
-    let liste = container(scrollable(liste.padding(14)))
-        .width(crate::pruefen::seite_breite(breite))
+    scrollable(liste.padding(14))
+        .width(Length::Fill)
         .height(Length::Fill)
-        .style(stil::grund_hell);
+        .into()
+}
 
+/// Die gewählte Quelle mit ihren Fundstellen; `eng`: die Angaben stehen untereinander.
+fn quelle(p: &ProjektTab, eng: bool) -> Element<'_, Message> {
     if let Some(e) = p.quelle_entwurf.as_ref().filter(|e| e.neu) {
         let formular = container(quelle_formular(e, &p.quellen, None))
             .padding([16, 18])
             .width(Length::Fill)
             .style(stil::karte);
-        return row![
-            liste,
-            ui::trenner(10000.0),
-            container(formular).padding([22, 28]).width(Length::Fill)
-        ]
-        .into();
+        return container(formular)
+            .padding([22, 28])
+            .width(Length::Fill)
+            .into();
     }
     let Some(q) = p.quellen.iter().find(|q| Some(q.id) == p.quelle_gewaehlt) else {
-        return row![liste, ui::trenner(10000.0), container(t(tr!("Noch keine Quellen. „Neue Quelle“ oben in der Werkzeugleiste legt die erste von Hand an, „Tabelle importieren“ bringt eine ganze Tabelle als Quelle ins Projekt.", "No sources yet. “New source” at the top of the toolbar creates the first one by hand, “Import table” brings a whole table into the project as a source."))).padding(32)].into();
+        return container(t(tr!("Noch keine Quellen. „Neue Quelle“ oben in der Werkzeugleiste legt die erste von Hand an, „Tabelle importieren“ bringt eine ganze Tabelle als Quelle ins Projekt.", "No sources yet. “New source” at the top of the toolbar creates the first one by hand, “Import table” brings a whole table into the project as a source."))).padding(32).into();
     };
 
     let kopf: Element<'_, Message> = match &p.quelle_entwurf {
@@ -444,7 +455,7 @@ fn ansicht_breit(p: &ProjektTab, breite: f32) -> Element<'_, Message> {
         .padding([16, 18])
         .width(Length::Fill)
         .style(stil::karte);
-    fundstellen_teil(p, q, liste, kopf, eng)
+    fundstellen_teil(p, q, kopf, eng)
 }
 
 fn quelle_formular<'a>(
@@ -537,7 +548,6 @@ fn quelle_formular<'a>(
 fn fundstellen_teil<'a>(
     p: &'a ProjektTab,
     q: &'a QuelleInfo,
-    liste: iced::widget::Container<'a, Message>,
     kopf: iced::widget::Container<'a, Message>,
     eng: bool,
 ) -> Element<'a, Message> {
@@ -599,18 +609,11 @@ fn fundstellen_teil<'a>(
             None => klein("–").into(),
         };
         let status: Element<'static, Message> = if f.aus_lesepult {
-            crate::lesepult::marke(f.pruefen)
-        } else if f.von_ki {
-            crate::ki::marke(f.pruefen)
-        } else if f.pruefen {
-            container(
-                text(tr!("prüfen", "review"))
-                    .size(12)
-                    .font(stil::SANS_HALBFETT),
-            )
-            .padding([2, 8])
-            .style(stil::pruefen_marke)
-            .into()
+            crate::ki::marke(f.pruefstand, false)
+                .filter(|_| f.pruefstand.ki_offen())
+                .unwrap_or_else(|| crate::lesepult::marke(!f.pruefstand.zaehlt()))
+        } else if let Some(m) = crate::ki::marke(f.pruefstand, f.von_ki) {
+            m
         } else {
             row![
                 symbol(pfad::HAKEN, 13.0, stil::GRUEN),
@@ -694,9 +697,9 @@ fn fundstellen_teil<'a>(
     ])
     .style(stil::karte);
 
-    let haupt = scrollable(column![kopf, fundstellen].spacing(16).padding([22, 28]))
+    scrollable(column![kopf, fundstellen].spacing(16).padding([22, 28]))
         .id(crate::original::FUNDSTELLEN_ID)
         .width(Length::Fill)
-        .height(Length::Fill);
-    row![liste, ui::trenner(10000.0), haupt].into()
+        .height(Length::Fill)
+        .into()
 }

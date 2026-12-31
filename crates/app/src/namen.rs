@@ -4,6 +4,7 @@
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length};
 
+use crate::anordnung::Teil;
 use crate::anzeige;
 use crate::app::{App, Message, ProjektTab, PruefArt};
 use crate::stil;
@@ -16,7 +17,7 @@ pub fn update(app: &mut App, m: Message) {
     match m {
         Message::PruefArtWaehlen(art) => {
             // „Fundstellen“ zeigt wieder alle, nicht nur einen Durchgang
-            p.pruef_durchgang = None;
+            p.pruef_ki = None;
             p.pruef_art = art;
             p.erfassung = None;
         }
@@ -188,30 +189,30 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
         ui::linie(),
         scrollable(l).height(Length::Fill)
     ])
-    .width(300)
+    .width(Length::Fill)
     .height(Length::Fill)
-    .style(stil::grund_hell)
     .into()
 }
 
-pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
+pub fn teile(p: &ProjektTab) -> Vec<Teil<'_>> {
     let Some(g) = p.namens_gruppen.get(p.namens_pos) else {
-        return row![
-            liste(p),
-            ui::trenner(10000.0),
-            container(
-                column![
-                    halbfett(tr!("Keine ähnlichen Namen", "No similar names"), 22),
-                    t(tr!(
-                        "Alle Gruppen sind entschieden.",
-                        "All groups have been decided."
-                    ))
-                ]
-                .spacing(6)
-            )
-            .padding(40),
-        ]
-        .into();
+        return vec![
+            Teil::liste(liste(p)),
+            Teil::mitte(
+                tr!("Vergleich", "Comparison"),
+                container(
+                    column![
+                        halbfett(tr!("Keine ähnlichen Namen", "No similar names"), 22),
+                        t(tr!(
+                            "Alle Gruppen sind entschieden.",
+                            "All groups have been decided."
+                        ))
+                    ]
+                    .spacing(6),
+                )
+                .padding(40),
+            ),
+        ];
     };
     let vater_sohn = matches!(g.art, kern::GruppenArt::VaterSohn { .. });
     let mut personen = column![].spacing(12);
@@ -426,5 +427,8 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     )
     .width(Length::Fill)
     .height(Length::Fill);
-    row![liste(p), ui::trenner(10000.0), mitte].into()
+    vec![
+        Teil::liste(liste(p)),
+        Teil::mitte(tr!("Vergleich", "Comparison"), mitte),
+    ]
 }

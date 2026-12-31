@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{OptionalExtension, params};
 
 use crate::abfragen::QUELLEN_REIHENFOLGE;
+use crate::folge::{BESITZER, BUERGER};
 use crate::personen::Vergleichsname;
 use crate::umfeld::{Umfeld, umfelder};
 use crate::zaehlungen::{ZuordnungsStatus, schluessel};
@@ -114,8 +115,7 @@ pub struct PersonNennung {
     pub quelle_zeitraum: Option<(i32, i32)>,
     pub name_original: Option<String>,
     pub beruf: Option<String>,
-    /// Von einer KI eingetragen und noch von keinem Menschen bestätigt.
-    pub ki_offen: bool,
+    pub pruefstand: crate::Pruefstand,
     pub ehepartner: Option<String>,
     /// Hausnummer vom Lesepult erschlossen, nicht im Eintrag.
     pub haus_vermutet: bool,
@@ -154,9 +154,6 @@ pub(crate) const GENERATION: i32 = 25;
 /// Momentaufnahmen mit Lücken (B VII 1–3 enden 1817, B VII 4 endet 1871, die Bürgerbücher
 /// beginnen 1875); wer in der Lücke umzieht, erscheint mit bis zu etwa zehn Jahren Abstand.
 const ANSCHLUSS: i32 = 10;
-
-const BUERGER: &str = "Bürger";
-const BESITZER: &str = "Besitzer";
 
 impl HausKennung {
     /// „Nr. 180 (Zählung 1817)“.
@@ -366,7 +363,7 @@ struct Roh {
     haeuser: Vec<HausKennung>,
     /// Rolle mit dem Haus der Nennung.
     rollen: Vec<(String, HausKennung)>,
-    /// Nummer, Kurzname, aus dem Lesepult.
+    /// Nummer, Kurzname, Kirchenbuch (aus dem Lesepult und keine Häuserliste).
     quellen: Vec<(i64, String, bool)>,
     zeitraum: Option<Zeitraum>,
     umfeld: Umfeld,
@@ -501,7 +498,7 @@ fn einschaetzen(
         .quellen
         .iter()
         // im selben Kirchenbuch kann eine Person Jahre später in einem anderen Haus stehen
-        .find(|q| !q.2 && b.quellen.iter().any(|r| r.0 == q.0));
+        .find(|q| !q.2 && b.quellen.iter().any(|r| !r.2 && r.0 == q.0));
     if let (Some(x), Some(y)) = (a.zeitraum, b.zeitraum) {
         // > 0: Lücke zwischen den Zeiträumen; ≤ 0: sie überlappen
         let abstand = x.von.max(y.von) - x.bis.min(y.bis);
@@ -632,7 +629,7 @@ impl Projekt {
             "SELECT p.id, p.vorname, p.nachname, p.vater_id, h.id, h.zaehlung_id, z.name, \
              h.hausnummer, e.typ, e.jahr, coalesce(s.abschrift_von, s.id), \
              coalesce(s.signatur, s.titel), s.von, s.bis, l.kennung IS NOT NULL, \
-             coalesce(l.haus_vermutet, 0) \
+             coalesce(l.haus_vermutet, 0), coalesce(l.zaehlt = 0, 0) \
              FROM events e JOIN persons p ON p.id = e.person_id \
              JOIN houses h ON h.id = e.haus_id JOIN zaehlungen z ON z.id = h.zaehlung_id \
              JOIN event_citations ec ON ec.event_id = e.id JOIN citations c ON c.id = ec.citation_id \
@@ -680,7 +677,7 @@ impl Projekt {
             if !p.rollen.iter().any(|r| r.0 == rolle && r.1 == haus) {
                 p.rollen.push((rolle, haus));
             }
-            let quelle: (i64, String, bool) = (z.get(10)?, z.get(11)?, z.get(14)?);
+            let quelle: (i64, String, bool) = (z.get(10)?, z.get(11)?, z.get(16)?);
             if !p.quellen.contains(&quelle) {
                 p.quellen.push(quelle);
             }
@@ -893,10 +890,10 @@ impl Projekt {
         )?;
         let mut berufe: Vec<String> = beruf.into_iter().collect();
         let mut haeuser: Vec<NennungenImHaus> = Vec::new();
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT e.id, c.id, s.id, coalesce(s.signatur, s.titel), c.angabe, e.typ, e.jahr, \
              s.von, s.bis, e.name_original, e.beruf, h.id, h.zaehlung_id, z.name, h.hausnummer, \
-             c.durchgang_id IS NOT NULL AND c.status = 'pruefen', \
+             {}, \
              (SELECT trim(p.vorname || ' ' || p.nachname) FROM ehepaare h \
               JOIN events y ON y.id IN (h.a, h.b) AND y.id != e.id \
               JOIN persons p ON p.id = y.person_id WHERE e.id IN (h.a, h.b) LIMIT 1), \
@@ -908,7 +905,8 @@ impl Projekt {
              LEFT JOIN lesepult_nennungen n ON n.event_id = e.id \
              WHERE e.person_id = ?1 \
              ORDER BY coalesce(e.jahr, s.von, s.bis), s.von, s.signatur, s.id, c.zeilen_von, e.id",
-        )?;
+            crate::ansicht::PRUEFSTAND
+        ))?;
         let mut zeilen = stmt.query([id])?;
         while let Some(z) = zeilen.next()? {
             let haus = match z.get::<_, Option<i64>>(11)? {
@@ -932,7 +930,7 @@ impl Projekt {
                 quelle_zeitraum: von.or(bis).zip(bis.or(von)),
                 name_original: z.get(9)?,
                 beruf: z.get(10)?,
-                ki_offen: z.get(15)?,
+                pruefstand: crate::Pruefstand::aus(z.get(15)?),
                 ehepartner: z.get(16)?,
                 haus_vermutet: z.get(17)?,
                 namenshilfe: z.get(18)?,

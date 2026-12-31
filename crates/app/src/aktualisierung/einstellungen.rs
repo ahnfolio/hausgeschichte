@@ -3,6 +3,7 @@
 use std::io;
 use std::path::Path;
 
+use crate::anordnung::Anordnungen;
 use serde::{Deserialize, Serialize};
 
 /// Eine veröffentlichte Fassung für dieses System.
@@ -58,6 +59,9 @@ pub enum SprachWahl {
 pub struct Einstellungen {
     pub sprache: SprachWahl,
     pub aktualisierung: Aktualisierung,
+    /// Wie die Bereiche in den Ansichten stehen.
+    #[serde(skip_serializing_if = "Anordnungen::ist_standard")]
+    pub anordnung: Anordnungen,
     #[serde(flatten)]
     pub weitere: serde_json::Map<String, serde_json::Value>,
 }
