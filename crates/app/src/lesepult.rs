@@ -1749,22 +1749,27 @@ pub fn genannt<'a>(h: &'a HausAnsicht, gewaehlt: Option<i64>) -> Option<Element<
         }
         let mut rechts = column![personen.wrap().vertical_spacing(6)].spacing(4);
         if l.haus_vermutet {
-            rechts = rechts.push(klein(match &l.haus_grund {
+            let grund = klein(match &l.haus_grund {
                 Some(g) => trf!("Haus erschlossen: {g}", "House inferred: {g}"),
                 None => tr!(
                     "Haus erschlossen, steht nicht im Eintrag",
                     "House inferred, not stated in the entry"
                 )
                 .into(),
-            }));
-            if f.gebaeude.iter().any(|g| g.zeile.is_some())
-                || f.nennungen.iter().any(|n| kern::belegt_haus(&n.rolle))
-            {
-                rechts = rechts.push(klein(tr!(
-                    "Zählt bei Besitzern und Werten mit, sobald das Haus im Lesepult bestätigt ist",
-                    "Counts towards owners and values once the house is confirmed in Lesepult"
-                )));
-            }
+            });
+            let zaehlt_dann = f.gebaeude.iter().any(|g| g.zeile.is_some())
+                || f.nennungen.iter().any(|n| kern::belegt_haus(&n.rolle));
+            rechts = rechts.push(if zaehlt_dann {
+                crate::haeuser::mit_hinweis(
+                    grund,
+                    tr!(
+                        "Zählt bei Besitzern und Werten mit, sobald das Haus im Lesepult bestätigt ist",
+                        "Counts towards owners and values once the house is confirmed in Lesepult"
+                    ),
+                )
+            } else {
+                grund.into()
+            });
         }
         if !als.is_empty() {
             rechts = rechts.push(klein(trf!("als {als}", "as {als}")));
@@ -1842,7 +1847,7 @@ pub fn angaben<'a>(f: &'a FundstelleDetail, person: i64) -> Element<'a, Message>
         zeile(
             tr!("Haus", "House"),
             l.haus_grund.clone().map_or_else(
-                || "erschlossen".into(),
+                || tr!("erschlossen", "inferred").into(),
                 |g| trf!("erschlossen: {g}", "inferred: {g}"),
             ),
         );
@@ -1867,14 +1872,5 @@ pub fn angaben<'a>(f: &'a FundstelleDetail, person: i64) -> Element<'a, Message>
             }
         }
     }
-    column![
-        c,
-        hinweise,
-        klein(tr!(
-            "Der Wortlaut steht im Lesepult, dort nach Band, Seite und Zeile.",
-            "The wording is in Lesepult, there by volume, page and line."
-        )),
-    ]
-    .spacing(6)
-    .into()
+    column![c, hinweise,].spacing(6).into()
 }

@@ -451,7 +451,7 @@ pub(crate) fn name_knopf<'a>(
 }
 
 /// Was nicht dastehen muss, steht beim Darüberfahren.
-fn mit_hinweis<'a>(
+pub(crate) fn mit_hinweis<'a>(
     inhalt: impl Into<Element<'a, Message>>,
     hinweis: impl text::IntoFragment<'a>,
 ) -> Element<'a, Message> {

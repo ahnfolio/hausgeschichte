@@ -607,8 +607,9 @@ fn brandkataster_steht_in_besitzerfolge_und_wertgeschichte() {
     assert!(!h.besitzerfolge().iter().any(|b| b.name == "Adam Probe"));
     let mut ui = simulator(app.view());
     ui.find("Außerdem im Lesepult genannt").unwrap();
-    ui.find("Zählt bei Besitzern und Werten mit, sobald das Haus im Lesepult bestätigt ist")
-        .unwrap();
+    // der Grund steht beim Darüberfahren
+    let satz = "Zählt bei Besitzern und Werten mit, sobald das Haus im Lesepult bestätigt ist";
+    assert!(ui.find(satz).is_err());
 }
 
 #[test]
