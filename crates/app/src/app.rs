@@ -303,6 +303,10 @@ pub enum Message {
     MenueUmschalten(Menue),
     MenueSchliessen,
     WorkspaceWaehlen(Workspace),
+    /// Dorthin, wo man vor dem letzten Sprung in einen anderen Bereich war.
+    Zurueck,
+    /// So weit ist ein Bereich gescrollt ([`crate::zurueck::merken`]).
+    Gerollt(&'static str, iced::widget::scrollable::AbsoluteOffset),
     MeldungSchliessen,
     // Datei
     NeuesProjekt,
@@ -657,6 +661,9 @@ pub struct ProjektTab {
     pub originale: std::collections::HashMap<i64, kern::FundstelleDetail>,
     /// Quellen: die aus einer Prüfansicht geöffnete Fundstelle, hervorgehoben.
     pub fundstelle_markiert: Option<i64>,
+    /// Orte vor den letzten Sprüngen, und wie weit gerade gescrollt ist.
+    pub zurueck: Vec<crate::zurueck::Ort>,
+    pub gerollt: crate::zurueck::Gerollt,
     pub lesepult: crate::lesepult::Zustand,
     pub familien: crate::familien::Zustand,
 }
@@ -781,6 +788,8 @@ impl ProjektTab {
             nachzuladen: None,
             originale: Default::default(),
             fundstelle_markiert: None,
+            zurueck: Vec::new(),
+            gerollt: Default::default(),
             lesepult: Default::default(),
             familien: Default::default(),
         };
@@ -830,10 +839,7 @@ impl ProjektTab {
         let quelle = gewaehlt(self).zip(self.quelle_gewaehlt);
         let stelle = self.pruef_aktuell.as_ref().map(|f| f.id);
         let (grund, getippt) = (self.grund_pos, self.namen_entwurf.clone());
-        let namen: Option<Vec<i64>> = self
-            .namens_gruppen
-            .get(self.namens_pos)
-            .map(|g| g.personen.iter().map(|p| p.id).collect());
+        let namen = self.namens_gruppe();
         let personen = self.personen_spalten();
 
         let geladen = self.personen_bleiben(&personen, Self::neu_laden);
@@ -844,21 +850,48 @@ impl ProjektTab {
             e.veraltet = true;
         }
         geladen.map_err(|e| e.to_string())?;
-        if let Some(i) = self.pruef_liste.iter().position(|k| Some(k.id) == stelle) {
-            self.pruef_pos = i;
-            self.pruef_aktuell_laden().map_err(|e| e.to_string())?;
-            let gruende = self.pruef_liste[i].gruende.len();
-            self.grund_pos = grund.min(gruende.saturating_sub(1));
+        if self
+            .zur_pruefstelle(stelle, grund)
+            .map_err(|e| e.to_string())?
+        {
             self.namen_entwurf = getippt;
         }
-        if let Some(i) = namen.and_then(|ids| {
-            self.namens_gruppen
-                .iter()
-                .position(|g| g.personen.iter().map(|p| p.id).eq(ids.iter().copied()))
-        }) {
+        self.zur_namensgruppe(&namen);
+        Ok(())
+    }
+
+    /// Wählt diese Fundstelle in der Prüfliste; `false`, wenn sie nicht mehr darin steht.
+    pub(crate) fn zur_pruefstelle(
+        &mut self,
+        stelle: Option<i64>,
+        grund: usize,
+    ) -> kern::Result<bool> {
+        let Some(i) = self.pruef_liste.iter().position(|k| Some(k.id) == stelle) else {
+            return Ok(false);
+        };
+        self.pruef_pos = i;
+        self.pruef_aktuell_laden()?;
+        let gruende = self.pruef_liste[i].gruende.len();
+        self.grund_pos = grund.min(gruende.saturating_sub(1));
+        Ok(true)
+    }
+
+    /// Die Personen der gewählten Gruppe unter „Ähnliche Namen“.
+    pub(crate) fn namens_gruppe(&self) -> Vec<i64> {
+        self.namens_gruppen
+            .get(self.namens_pos)
+            .map_or_else(Vec::new, |g| g.personen.iter().map(|p| p.id).collect())
+    }
+
+    /// Wählt unter „Ähnliche Namen“ die Gruppe aus genau diesen Personen, wenn es sie gibt.
+    pub(crate) fn zur_namensgruppe(&mut self, ids: &[i64]) {
+        if let Some(i) = self
+            .namens_gruppen
+            .iter()
+            .position(|g| g.personen.iter().map(|p| p.id).eq(ids.iter().copied()))
+        {
             self.namens_pos = i;
         }
-        Ok(())
     }
 
     /// Wie `fremdes_uebernehmen`, aber eine fremde Änderung hält den laufenden Klick auf: Er
@@ -1296,7 +1329,9 @@ impl App {
     }
 
     pub fn update(&mut self, m: Message) -> Task<Message> {
+        let davor = self.davor(&m);
         let task = self.verarbeiten(m);
+        self.danach(davor);
         let p = self.projekt();
         menueleiste::zustand(
             p.and_then(|p| p.rueckgaengig_text()),
@@ -1340,6 +1375,12 @@ impl App {
             Message::Familien(n) => {
                 self.menue = None;
                 crate::familien::update(self, n);
+                return Task::none();
+            }
+            Message::Gerollt(id, wie_weit) => {
+                if let Some(p) = self.projekt_mut() {
+                    p.gerollt.insert(id, wie_weit);
+                }
                 return Task::none();
             }
             m => m,
@@ -1699,6 +1740,7 @@ impl App {
                 }
             }
             Message::MeldungSchliessen => self.meldung = None,
+            Message::Zurueck => return self.zurueckgehen(),
             Message::WorkspaceWaehlen(w) => {
                 let mut fehler = None;
                 if let Some(p) = self.projekt_mut() {

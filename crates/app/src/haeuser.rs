@@ -963,6 +963,7 @@ pub fn haus<'a>(p: &'a ProjektTab, h: &'a HausAnsicht) -> Vec<Teil<'a>> {
     .width(Length::Fill)
     .height(Length::Fill);
 
+    let haupt = crate::zurueck::merken("haus", haupt);
     let mut teile = vec![Teil::mitte(tr!("Haus", "House"), haupt)];
     if let Some(n) = p.auswahl.and_then(|e| person_der_auswahl(h, e)) {
         teile.push(Teil::neu(

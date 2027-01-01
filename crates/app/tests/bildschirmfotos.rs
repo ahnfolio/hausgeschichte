@@ -1189,3 +1189,20 @@ fn quelle_umgezogen() {
     foto(&app, "22b-rueckgabe");
     foto_in(&app, "22c-rueckgabe-klein", (900.0, 600.0));
 }
+
+/// „Zurück“ in der Werkzeugleiste, breit und schmal.
+#[test]
+#[ignore]
+fn zurueck() {
+    use hausgeschichte_app::app::{Message, PruefArt, Workspace};
+    let (_d, mut app) = gemeinsam::haselbronn();
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
+    let _ = app.update(Message::PruefArtWaehlen(PruefArt::Personen));
+    let (quelle, fundstelle) = {
+        let p = app.projekt().unwrap();
+        (p.quellen[0].id, p.pruef_liste[0].id)
+    };
+    let _ = app.update(Message::QuelleOeffnen { quelle, fundstelle });
+    foto(&app, "70-zurueck-zu-personen");
+    foto_in(&app, "70b-zurueck-schmal", (900.0, 600.0));
+}

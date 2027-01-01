@@ -120,9 +120,17 @@ pub fn werkzeugleiste(p: &ProjektTab) -> Element<'_, Message> {
         if !teile.is_empty() {
             teile.insert(0, Teil::Strich);
         }
-        let breite: f32 = teile.iter().map(|t| t.breite() + ABSTAND).sum();
+        // „Zurück“ behält sein Wort auch, wenn es eng wird
+        let zurueck = crate::zurueck::zurueck_name(p)
+            .map(|name| Teil::Knopf(pfad::ZURUECK, name, Some(Message::Zurueck)));
+        let breite: f32 = zurueck
+            .iter()
+            .chain(&teile)
+            .map(|t| t.breite() + ABSTAND)
+            .sum();
         let kurz = 2.0 * RAND + modus + breite > platz.width;
         row![umschalter]
+            .push(zurueck.map(|z| z.ansicht(false)))
             .extend(teile.into_iter().map(|t| t.ansicht(kurz)))
             .spacing(ABSTAND)
             .align_y(Alignment::Center)

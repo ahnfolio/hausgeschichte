@@ -933,7 +933,7 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
                 .padding([10, 14]),
             );
         }
-        c = c.push(scrollable(l).height(Length::Fill));
+        c = c.push(crate::zurueck::merken("personen-liste", scrollable(l)).height(Length::Fill));
     }
     container(c).width(Length::Fill).height(Length::Fill).into()
 }
@@ -1356,7 +1356,8 @@ pub fn teile(p: &ProjektTab) -> Vec<Teil<'_>> {
         ];
     };
     let tabelle = responsive(move |platz| {
-        scrollable(container(spalten(p, g, platz.width - 48.0)).padding([16, 24]))
+        let tabelle = scrollable(container(spalten(p, g, platz.width - 48.0)).padding([16, 24]));
+        crate::zurueck::merken("personen", tabelle)
             .direction(scrollable::Direction::Both {
                 vertical: scrollable::Scrollbar::default(),
                 horizontal: scrollable::Scrollbar::default(),

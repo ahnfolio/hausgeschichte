@@ -323,7 +323,7 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
             .on_press(Message::QuelleWaehlen(q.id)),
         );
     }
-    scrollable(liste.padding(14))
+    crate::zurueck::merken("quellen-liste", scrollable(liste.padding(14)))
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -697,8 +697,8 @@ fn fundstellen_teil<'a>(
     ])
     .style(stil::karte);
 
-    scrollable(column![kopf, fundstellen].spacing(16).padding([22, 28]))
-        .id(crate::original::FUNDSTELLEN_ID)
+    let alles = scrollable(column![kopf, fundstellen].spacing(16).padding([22, 28]));
+    crate::zurueck::merken(crate::original::FUNDSTELLEN_ID, alles)
         .width(Length::Fill)
         .height(Length::Fill)
         .into()

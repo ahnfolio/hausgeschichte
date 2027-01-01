@@ -187,7 +187,7 @@ fn liste(p: &ProjektTab) -> Element<'_, Message> {
     container(column![
         container(umschalter(p)).padding(12),
         ui::linie(),
-        scrollable(l).height(Length::Fill)
+        crate::zurueck::merken("namen-liste", scrollable(l)).height(Length::Fill)
     ])
     .width(Length::Fill)
     .height(Length::Fill)
@@ -427,6 +427,7 @@ pub fn teile(p: &ProjektTab) -> Vec<Teil<'_>> {
     )
     .width(Length::Fill)
     .height(Length::Fill);
+    let mitte = crate::zurueck::merken("namen", mitte);
     vec![
         Teil::liste(liste(p)),
         Teil::mitte(tr!("Vergleich", "Comparison"), mitte),
