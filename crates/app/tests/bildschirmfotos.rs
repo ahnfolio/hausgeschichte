@@ -284,12 +284,12 @@ fn bildschirmfotos() {
     }
     let _ = app.update(hausgeschichte_app::app::Message::HausOeffnen("102".into()));
     foto(&app, "03-haus-102");
-    let _ = app.update(hausgeschichte_app::app::Message::FolgeAnsichtWaehlen(
-        hausgeschichte_app::app::FolgeAnsicht::NachQuellen,
+    let _ = app.update(hausgeschichte_app::app::Message::HausReiterWaehlen(
+        hausgeschichte_app::app::HausReiter::Quellen,
     ));
     foto(&app, "03b-haus-102-nach-quellen");
-    let _ = app.update(hausgeschichte_app::app::Message::FolgeAnsichtWaehlen(
-        hausgeschichte_app::app::FolgeAnsicht::Fortlaufend,
+    let _ = app.update(hausgeschichte_app::app::Message::HausReiterWaehlen(
+        hausgeschichte_app::app::HausReiter::Besitzer,
     ));
     let ereignis = app
         .projekt()
@@ -1188,4 +1188,71 @@ fn quelle_umgezogen() {
     ));
     foto(&app, "22b-rueckgabe");
     foto_in(&app, "22c-rueckgabe-klein", (900.0, 600.0));
+}
+
+/// Die Hausansicht mit allen Reitern, groß, mit Herkunft und neben der Karte.
+#[test]
+#[ignore]
+fn hausansicht() {
+    use hausgeschichte_app::app::*;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::mit_zuletzt(Some(dir.path().join("z.json")));
+    app.beispiel_ordner = vec![dir.path().to_path_buf()];
+    let _ = app.update(Message::BeispielOeffnen);
+    let _ = app.update(Message::MeldungSchliessen);
+    for nr in ["42", "102"] {
+        app.haus_oeffnen(nr);
+        foto(&app, &format!("20-haus-{nr}-frage"));
+        let p = app.projekt().unwrap();
+        for z in p
+            .haus
+            .as_ref()
+            .unwrap()
+            .zuordnungen
+            .iter()
+            .map(|z| z.id)
+            .collect::<Vec<_>>()
+        {
+            let _ = app.update(Message::ZuordnungSetzen(z, kern::ZuordnungsStatus::Sicher));
+        }
+        app.haus_oeffnen(nr);
+        for (r, n) in [
+            (HausReiter::Werte, "werte"),
+            (HausReiter::Quellen, "quellen"),
+            (HausReiter::Besitzer, "besitzer"),
+        ] {
+            let _ = app.update(Message::HausReiterWaehlen(r));
+            foto(&app, &format!("20-haus-{nr}-{n}"));
+        }
+        let e = app
+            .projekt()
+            .unwrap()
+            .haus
+            .as_ref()
+            .unwrap()
+            .besitzerfolge();
+        let e = e.iter().find(|b| !b.gesichert).unwrap_or(&e[0]).belege[0].ereignis_id;
+        let _ = app.update(Message::NennungWaehlen(e));
+        foto(&app, &format!("20-haus-{nr}-herkunft"));
+        foto_in(
+            &app,
+            &format!("20-haus-{nr}-herkunft-klein"),
+            (1024.0, 700.0),
+        );
+        let _ = app.update(Message::HerkunftSchliessen);
+        let _ = app.update(Message::WorkspaceWaehlen(Workspace::Karte));
+        let _ = app.update(Message::KarteHaus(nr.into()));
+        for (r, n) in [
+            (HausReiter::Werte, "werte"),
+            (HausReiter::Quellen, "quellen"),
+            (HausReiter::Besitzer, "besitzer"),
+        ] {
+            let _ = app.update(Message::HausReiterWaehlen(r));
+            foto(&app, &format!("20-haus-{nr}-karte-{n}"));
+        }
+        let _ = app.update(Message::NennungWaehlen(e));
+        foto(&app, &format!("20-haus-{nr}-karte-herkunft"));
+        let _ = app.update(Message::KarteHausZu);
+        let _ = app.update(Message::WorkspaceWaehlen(Workspace::Haeuser));
+    }
 }

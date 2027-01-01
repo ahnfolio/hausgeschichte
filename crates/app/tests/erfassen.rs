@@ -4,6 +4,7 @@ mod gemeinsam;
 
 use gemeinsam::haselbronn;
 use hausgeschichte_app::app::{ErfFeld, GebaeudeFeld, Message, QuellenFeld, Workspace, ZeilenFeld};
+use iced_test::selector::{Candidate, Target};
 use iced_test::simulator;
 use iced_test::simulator::Simulator;
 
@@ -160,7 +161,20 @@ fn bearbeiten_aus_der_herkunft() {
     app.haus_oeffnen("102");
     let (id, ereignis) = erste_fundstelle_von_102(&app);
     let _ = app.update(Message::NennungWaehlen(ereignis));
-    let n = klick(&app, "Fundstelle bearbeiten");
+    // „Bearbeiten“ heißt auch ein Menü; gemeint ist der Knopf in der Herkunft, rechts
+    let n: Vec<Message> = {
+        let mut ui = simulator(app.view());
+        ui.click(|k: Candidate<'_>| match k {
+            Candidate::Text {
+                content: "Bearbeiten",
+                bounds,
+                ..
+            } if bounds.x > 500.0 => Some(Target::from(k)),
+            _ => None,
+        })
+        .unwrap();
+        ui.into_messages().collect()
+    };
     assert!(
         n.iter()
             .any(|m| matches!(m, Message::FundstelleBearbeiten(i) if *i == id)),

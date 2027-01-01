@@ -1711,21 +1711,14 @@ pub fn genannt<'a>(h: &'a HausAnsicht, gewaehlt: Option<i64>) -> Option<Element<
     let jahr = |f: &FundstelleDetail| f.nennungen.iter().find_map(|n| n.jahr);
     eintraege.sort_by_key(|(f, _)| jahr(f).unwrap_or(i32::MAX));
     let mut c = column![
-        row![
-            halbfett(
-                if nur_kirchenbuecher(h) {
-                    tr!("Genannt in Kirchenbüchern", "Named in church registers")
-                } else {
-                    tr!("Außerdem im Lesepult genannt", "Also named in Lesepult")
-                },
-                17
-            ),
-            klein(tr!(
-                "Wer hier wohnte oder genannt ist, muss das Haus nicht besessen haben",
-                "Whoever lived or is named here did not necessarily own the house"
-            ))
-            .width(Length::Fill),
-        ]
+        row![halbfett(
+            if nur_kirchenbuecher(h) {
+                tr!("Genannt in Kirchenbüchern", "Named in church registers")
+            } else {
+                tr!("Außerdem im Lesepult genannt", "Also named in Lesepult")
+            },
+            17
+        ),]
         .spacing(14)
         .align_y(Alignment::Center)
     ]
@@ -1747,26 +1740,12 @@ pub fn genannt<'a>(h: &'a HausAnsicht, gewaehlt: Option<i64>) -> Option<Element<
             if !wohnt {
                 zusatz.push(tr!("wohnt nicht hier", "does not live here").into());
             }
-            let mut inhalt = row![text(name(n)).size(14).font(stil::SANS)]
-                .spacing(6)
-                .align_y(Alignment::Center);
-            if !zusatz.is_empty() {
-                inhalt = inhalt.push(text(zusatz.join(", ")).size(12).font(stil::SANS).style(
-                    move |_| text::Style {
-                        color: Some(if aktiv {
-                            stil::HELLBLAU
-                        } else {
-                            stil::GEDAEMPFT
-                        }),
-                    },
-                ));
-            }
-            personen = personen.push(
-                button(inhalt)
-                    .padding([4, 10])
-                    .style(stil::chip(aktiv))
-                    .on_press(Message::NennungWaehlen(n.ereignis_id)),
-            );
+            personen = personen.push(crate::haeuser::name_knopf(
+                name(n),
+                (!zusatz.is_empty()).then(|| zusatz.join(", ")),
+                aktiv,
+                Some(n.ereignis_id),
+            ));
         }
         let mut rechts = column![personen.wrap().vertical_spacing(6)].spacing(4);
         if l.haus_vermutet {

@@ -2,7 +2,7 @@
 //! einander zuordnen (Vorschlag über den Abgleich der Hausfolgen, Mensch bestätigt).
 
 use iced::widget::{
-    Space, button, column, container, pick_list, row, scrollable, text, text_input,
+    Space, button, column, container, pick_list, row, scrollable, text, text_input, tooltip,
 };
 use iced::{Alignment, Element, Length};
 use kern::{ZaehlungInfo, ZuordnungsStatus};
@@ -384,59 +384,98 @@ pub fn ansicht(p: &ProjektTab) -> Element<'_, Message> {
     .into()
 }
 
-/// Zuordnungen eines Hauses unter der Überschrift der Hausansicht.
-pub fn im_haus<'a>(p: &'a ProjektTab, h: &'a kern::HausAnsicht) -> Option<Element<'a, Message>> {
-    if p.zaehlungen.len() < 2 {
-        return None;
-    }
-    let mut spalte =
-        column![klein(trf!("Nummer in der {}", "Number in {}", h.zaehlung))].spacing(6);
-    for z in &h.zuordnungen {
-        let mut r = row![
-            button(
-                text(trf!(
-                    "{} Nr. {} ({})",
-                    "{} no. {} ({})",
-                    if z.frueher {
-                        tr!("Früher", "Earlier")
-                    } else {
-                        tr!("Später", "Later")
-                    },
-                    z.nr,
-                    z.zaehlung
-                ))
-                .size(13)
-                .font(stil::SANS)
-                .style(|_| text::Style {
-                    color: Some(stil::BLAU)
-                })
-            )
-            .padding(0)
-            .style(stil::flach)
-            .on_press(Message::HausInZaehlung(z.zaehlung_id, z.nr.clone())),
-            text(status_text(z.status))
-                .size(12)
-                .font(stil::SANS_HALBFETT),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
-        if let Some(b) = &z.begruendung {
-            r = r.push(klein(crate::anzeige::begruendung(b)));
-        }
-        if z.status == ZuordnungsStatus::Vorschlag {
-            r = r
-                .push(knopf(
-                    tr!("Bestätigen", "Confirm"),
+/// Knopf mit der Nummer des Hauses in einer anderen Zählung: „früher Nr. 106 (Zählung 1796)“.
+fn andere_nummer<'a>(h: &kern::HausAnsicht, z: &kern::HausZuordnung) -> Element<'a, Message> {
+    let auch = if z.nr == h.nr {
+        tr!("auch ", "also ")
+    } else {
+        ""
+    };
+    button(
+        text(trf!(
+            "{} {auch}Nr. {} ({})",
+            "{} {auch}no. {} ({})",
+            if z.frueher {
+                tr!("früher", "earlier")
+            } else {
+                tr!("später", "later")
+            },
+            z.nr,
+            z.zaehlung
+        ))
+        .size(14)
+        .font(stil::SANS)
+        .style(|_| text::Style {
+            color: Some(stil::BLAU),
+        }),
+    )
+    .padding(0)
+    .style(stil::flach)
+    .on_press(Message::HausInZaehlung(z.zaehlung_id, z.nr.clone()))
+    .into()
+}
+
+/// Bestätigte Nummern desselben Hauses in anderen Zählungen; worauf das beruht, steht beim
+/// Darüberfahren.
+pub fn bestaetigte<'a>(h: &'a kern::HausAnsicht) -> Vec<Element<'a, Message>> {
+    h.zuordnungen
+        .iter()
+        .filter(|z| z.status == ZuordnungsStatus::Sicher)
+        .map(|z| {
+            let nummer = andere_nummer(h, z);
+            let Some(b) = &z.begruendung else {
+                return nummer;
+            };
+            let grund = container(klein(crate::anzeige::begruendung(b)))
+                .padding([8, 10])
+                .style(stil::menue);
+            tooltip(nummer, grund, tooltip::Position::Bottom)
+                .gap(4)
+                .into()
+        })
+        .collect()
+}
+
+/// Je vorgeschlagener Nummer eine Frage mit „Stimmt“ und „Stimmt nicht“.
+pub fn fragen<'a>(h: &'a kern::HausAnsicht) -> Vec<Element<'a, Message>> {
+    h.zuordnungen
+        .iter()
+        .filter(|z| z.status == ZuordnungsStatus::Vorschlag)
+        .map(|z| {
+            let mut satz = row![t(tr!("Vermutlich", "Probably")), andere_nummer(h, z)]
+                .spacing(5)
+                .align_y(Alignment::Center);
+            if let Some(b) = &z.begruendung {
+                satz = satz
+                    .push(t(format!("· {}", crate::anzeige::begruendung(b))).style(stil::text2));
+            }
+            let antworten = row![
+                knopf(
+                    tr!("Stimmt", "Correct"),
                     Message::ZuordnungSetzen(z.id, ZuordnungsStatus::Sicher),
                     true,
-                ))
-                .push(knopf(
-                    tr!("Ablehnen", "Reject"),
+                ),
+                knopf(
+                    tr!("Stimmt nicht", "Not correct"),
                     Message::ZuordnungSetzen(z.id, ZuordnungsStatus::Abgelehnt),
                     false,
-                ));
-        }
-        spalte = spalte.push(r);
-    }
-    Some(spalte.into())
+                ),
+            ]
+            .spacing(8);
+            container(
+                row![satz, antworten]
+                    .spacing(18)
+                    .align_y(Alignment::Center)
+                    .wrap()
+                    .vertical_spacing(6),
+            )
+            .padding([7, 12])
+            .style(|_| iced::widget::container::Style {
+                background: Some(stil::BLAU_GRUND.into()),
+                border: stil::rand(iced::Color::TRANSPARENT, 0.0, 6.0),
+                ..Default::default()
+            })
+            .into()
+        })
+        .collect()
 }

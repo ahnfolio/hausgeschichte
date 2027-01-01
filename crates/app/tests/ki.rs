@@ -231,7 +231,10 @@ fn unsicheres_steht_beim_haus_und_zaehlt_nach_dem_pruefen() {
     let _ = app.update(Message::FremdPruefen);
     let _ = app.update(Message::MeldungSchliessen);
     let _ = app.update(Message::HausOeffnen("102".into()));
-    simulator(app.view()).find("unsicher, erst prüfen").unwrap();
+    simulator(app.view()).find("1 Stelle prüfen").unwrap();
+    let quellen = || Message::HausReiterWaehlen(hausgeschichte_app::app::HausReiter::Quellen);
+    let _ = app.update(quellen());
+    simulator(app.view()).find("KI, unsicher").unwrap();
     let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
     let _ = app.update(Message::KiDurchgangPruefen(d));
     simulator(app.view()).find("KI, unsicher").unwrap();
@@ -240,5 +243,6 @@ fn unsicheres_steht_beim_haus_und_zaehlt_nach_dem_pruefen() {
         .unwrap();
     let _ = app.update(Message::AlsGeprueft);
     let _ = app.update(Message::HausOeffnen("102".into()));
-    assert!(simulator(app.view()).find("unsicher, erst prüfen").is_err());
+    assert!(simulator(app.view()).find("KI, unsicher").is_err());
+    assert!(simulator(app.view()).find("1 Stelle prüfen").is_err());
 }

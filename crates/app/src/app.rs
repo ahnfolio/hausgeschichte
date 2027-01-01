@@ -103,14 +103,16 @@ pub enum PruefArt {
 
 pub use crate::personen::PaarFilter;
 
-/// Wie die Hausansicht die Besitzer zeigt.
+/// Reiter der Hausansicht; was ein Haus nicht hat, fehlt dort.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FolgeAnsicht {
+pub enum HausReiter {
     /// Eine Zeile je Besitzer über alle Quellen und Zählungen hinweg.
     #[default]
-    Fortlaufend,
-    /// Die Namen je Quelle mit Zeitleiste.
-    NachQuellen,
+    Besitzer,
+    /// Gebäude und ihre Versicherungswerte.
+    Werte,
+    /// Was jede Quelle nennt, mit Zeitleiste.
+    Quellen,
 }
 
 /// Aufgeklappte Menüs.
@@ -339,7 +341,7 @@ pub enum Message {
     FilterPruefen(bool),
     NennungWaehlen(i64),
     HerkunftSchliessen,
-    FolgeAnsichtWaehlen(FolgeAnsicht),
+    HausReiterWaehlen(HausReiter),
     // Quellen
     QuelleWaehlen(i64),
     QuelleBearbeiten,
@@ -553,8 +555,8 @@ pub struct ProjektTab {
     pub nur_pruefen: bool,
     pub haus: Option<HausAnsicht>,
     pub auswahl: Option<i64>,
-    /// Besitzerfolge der Hausansicht: fortlaufend oder nach Quellen.
-    pub folge_ansicht: FolgeAnsicht,
+    /// Gewählter Reiter der Hausansicht, auch neben der Karte und beim nächsten Haus.
+    pub haus_reiter: HausReiter,
     pub quellen: Vec<QuelleInfo>,
     pub quelle_gewaehlt: Option<i64>,
     pub fundstellen: Vec<FundstelleZeile>,
@@ -710,7 +712,7 @@ impl ProjektTab {
             nur_pruefen: false,
             haus: None,
             auswahl: None,
-            folge_ansicht: FolgeAnsicht::default(),
+            haus_reiter: HausReiter::default(),
             quellen: Vec::new(),
             quelle_gewaehlt: None,
             fundstellen: Vec::new(),
@@ -1767,9 +1769,9 @@ impl App {
                     p.auswahl = None;
                 }
             }
-            Message::FolgeAnsichtWaehlen(ansicht) => {
+            Message::HausReiterWaehlen(reiter) => {
                 if let Some(p) = self.projekt_mut() {
-                    p.folge_ansicht = ansicht;
+                    p.haus_reiter = reiter;
                 }
             }
             _ => {}

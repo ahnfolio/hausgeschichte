@@ -65,9 +65,8 @@ fn haus_108_mit_gemeinsamen_besitzern() {
         "Joseph Hollerbach",
         "und",
         "Joseph Pfannkuch",
-        "nun",
+        "danach",
         "Adam Silberhorn",
-        "Nachfolger, ohne Jahr",
     ] {
         assert!(sichtbar(&app, t), "„{t}“ fehlt");
     }

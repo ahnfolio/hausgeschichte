@@ -107,7 +107,7 @@ fn zuordnung_vorschlagen_bestaetigen_und_im_haus_sehen() {
             "Vorschlag zeigt noch nichts"
         );
     }
-    klick(&mut app, "Bestätigen");
+    klick(&mut app, "Stimmt");
     let h = app.projekt().unwrap().haus.as_ref().unwrap();
     let frueher = h
         .quellen

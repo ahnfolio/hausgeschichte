@@ -5,7 +5,9 @@ mod gemeinsam;
 use std::path::{Path, PathBuf};
 
 use gemeinsam::{brandkataster, haselbronn};
-use hausgeschichte_app::app::{App, ErfFeld, Message, ProjektTab, PruefArt, Tab, Workspace};
+use hausgeschichte_app::app::{
+    App, ErfFeld, HausReiter, Message, ProjektTab, PruefArt, Tab, Workspace,
+};
 use hausgeschichte_app::lesepult::{self, Dateizustand, Nachricht};
 use iced_test::simulator;
 use kern::lesepult::{Antwort, pruefsumme};
@@ -376,6 +378,7 @@ fn haus_zeigt_kirchenbuecher_getrennt_von_der_besitzerfolge() {
         .unwrap()
         .nennungen[0]
         .ereignis_id;
+    let _ = app.update(Message::HausReiterWaehlen(HausReiter::Quellen));
     {
         let mut ui = simulator(app.view());
         for t in [
@@ -576,6 +579,7 @@ fn brandkataster_steht_in_besitzerfolge_und_wertgeschichte() {
         .find(|n| n.name() == "Adam Probe")
         .unwrap()
         .ereignis_id;
+    let _ = app.update(Message::HausReiterWaehlen(HausReiter::Quellen));
     {
         let mut ui = simulator(app.view());
         for t in [

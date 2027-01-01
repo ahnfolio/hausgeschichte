@@ -194,7 +194,7 @@ fn klick_zeigt_das_haus_neben_der_karte() {
     // ein Name zeigt an derselben Stelle seine Herkunft, Schließen führt zum Haus zurück
     let ereignis = h.quellen[0].fundstellen[0].nennungen[0].ereignis_id;
     let _ = app.update(Message::NennungWaehlen(ereignis));
-    assert!(simulator(app.view()).find("Herkunft").is_ok());
+    assert!(simulator(app.view()).find("Haus 102").is_ok());
     let _ = app.update(Message::HerkunftSchliessen);
     // weiter zum nächsten Haus und zurück
     klick(&mut app, "103");
@@ -213,7 +213,7 @@ fn klick_zeigt_das_haus_neben_der_karte() {
     let p = app.projekt().unwrap();
     assert_eq!(p.workspace, Workspace::Haeuser);
     assert_eq!(p.haus.as_ref().unwrap().nr, "102");
-    klick(&mut app, "Auf der Karte zeigen");
+    klick(&mut app, "Auf der Karte");
     let p = app.projekt().unwrap();
     assert_eq!(p.workspace, Workspace::Karte);
     assert_eq!(p.karte_schwebe, Some(id));

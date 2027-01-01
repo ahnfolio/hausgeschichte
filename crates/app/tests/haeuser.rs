@@ -3,7 +3,7 @@
 mod gemeinsam;
 
 use gemeinsam::haselbronn;
-use hausgeschichte_app::app::{FolgeAnsicht, Message};
+use hausgeschichte_app::app::{HausReiter, Message};
 use iced_test::simulator;
 
 #[test]
@@ -76,9 +76,9 @@ fn haus_102_zeigt_besitzerfolge() {
     let mut ui = simulator(app.view());
     for text in [
         "Haus 102",
-        "Besitzerfolge",
-        "Fortlaufend",
-        "Nach Quellen",
+        "Besitzer",
+        "Gebäude und Werte",
+        "Quellen",
         "B VII 1 · Urkunde 1783",
         "B VII 2",
         "B VII 4",
@@ -152,9 +152,9 @@ fn zeilen_mit_namen() {
 
 #[test]
 fn quelle_ohne_besitzer() {
-    // Haus 1: in B VII 2 steht nur „x“ (sichtbar in der Ansicht nach Quellen)
+    // Haus 1: in B VII 2 steht nur „x“ (sichtbar im Reiter Quellen)
     let (_d, mut app) = haus("1");
-    let _ = app.update(Message::FolgeAnsichtWaehlen(FolgeAnsicht::NachQuellen));
+    let _ = app.update(Message::HausReiterWaehlen(HausReiter::Quellen));
     let mut ui = simulator(app.view());
     assert!(ui.find("keine Besitzer genannt").is_ok());
 }
@@ -173,21 +173,17 @@ fn blaettern_zum_naechsten_haus() {
     assert_eq!(app.projekt().unwrap().haus.as_ref().unwrap().nr, "103");
 }
 
-// ---------- Fortlaufende Besitzerfolge ----------
-
-const HINWEIS_FOLGE: &str = "Reihenfolge aus der Folge in den Quellen; „und“: gemeinsame Besitzer, „nun“: Nachfolger. Jahre nur, wo sie in der Quelle stehen.";
-const HINWEIS_QUELLEN: &str = "Balken: Zeitraum der Quelle. Punkte: Jahr, wie es in der Quelle steht. Besitzjahre werden nicht geschätzt.";
+// ---------- Reiter ----------
 
 #[test]
-fn fortlaufende_folge_ist_standard() {
+fn besitzer_sind_der_erste_reiter() {
     let (_d, app) = haus("102");
     let p = app.projekt().unwrap();
-    assert_eq!(p.folge_ansicht, FolgeAnsicht::Fortlaufend);
+    assert_eq!(p.haus_reiter, HausReiter::Besitzer);
     let folge = p.haus.as_ref().unwrap().besitzerfolge();
     assert!(folge.len() > 1, "{folge:?}");
     let mut ui = simulator(app.view());
-    assert!(ui.find(HINWEIS_FOLGE).is_ok(), "Hinweis fehlt");
-    assert!(ui.find(HINWEIS_QUELLEN).is_err(), "alte Ansicht sichtbar");
+    assert!(ui.find("Summe").is_err(), "Werte nur in ihrem Reiter");
     for b in &folge {
         assert!(ui.find(b.name.as_str()).is_ok(), "„{}“ fehlt", b.name);
     }
@@ -231,7 +227,10 @@ fn klick_auf_beleg_oeffnet_herkunft() {
     {
         let mut ui = simulator(app.view());
         assert!(ui.find("Herkunft").is_ok());
-        assert!(ui.find(HINWEIS_FOLGE).is_ok(), "Folge bleibt sichtbar");
+        assert!(
+            ui.find("Martin Falkner").is_ok(),
+            "Besitzer bleiben sichtbar"
+        );
     }
 
     // Beleg des zweiten Besitzers in B VII 4: die Herkunft zeigt dessen Fundstelle
@@ -249,17 +248,17 @@ fn klick_auf_beleg_oeffnet_herkunft() {
 }
 
 #[test]
-fn umschalten_auf_nach_quellen() {
+fn reiter_quellen() {
     let (_d, mut app) = haus("102");
     let nachrichten: Vec<Message> = {
         let mut ui = simulator(app.view());
-        ui.click("Nach Quellen").unwrap();
+        ui.click("Quellen").unwrap();
         ui.into_messages().collect()
     };
     assert!(
         nachrichten
             .iter()
-            .any(|m| matches!(m, Message::FolgeAnsichtWaehlen(FolgeAnsicht::NachQuellen))),
+            .any(|m| matches!(m, Message::HausReiterWaehlen(HausReiter::Quellen))),
         "{nachrichten:?}"
     );
     for m in nachrichten {
@@ -267,29 +266,30 @@ fn umschalten_auf_nach_quellen() {
     }
     {
         let mut ui = simulator(app.view());
-        assert!(ui.find(HINWEIS_QUELLEN).is_ok(), "alte Ansicht fehlt");
-        assert!(ui.find(HINWEIS_FOLGE).is_err());
+        assert!(
+            ui.find("danach").is_err(),
+            "die Besitzer stehen nur in ihrem Reiter"
+        );
         for text in ["B VII 1", "B VII 3", "B VII 5", "Martin Falkner"] {
             assert!(ui.find(text).is_ok(), "„{text}“ fehlt");
         }
     }
     // die Wahl bleibt beim Blättern zum nächsten Haus
     let _ = app.update(Message::HausOeffnen("103".into()));
-    assert_eq!(
-        app.projekt().unwrap().folge_ansicht,
-        FolgeAnsicht::NachQuellen
-    );
-    let _ = app.update(Message::FolgeAnsichtWaehlen(FolgeAnsicht::Fortlaufend));
-    let mut ui = simulator(app.view());
-    assert!(ui.find(HINWEIS_FOLGE).is_ok());
+    assert_eq!(app.projekt().unwrap().haus_reiter, HausReiter::Quellen);
+    let _ = app.update(Message::HausReiterWaehlen(HausReiter::Besitzer));
+    let folge = app.projekt().unwrap().haus.as_ref().unwrap();
+    let erster = folge.besitzerfolge()[0].name.clone();
+    assert!(simulator(app.view()).find(erster.as_str()).is_ok());
 }
 
 #[test]
-fn haus_102_zeigt_wertgeschichte() {
-    let (_d, app) = haus("102");
+fn haus_102_zeigt_werte() {
+    let (_d, mut app) = haus("102");
+    let _ = app.update(Message::HausReiterWaehlen(HausReiter::Werte));
     let mut ui = simulator(app.view());
     for text in [
-        "Wertgeschichte",
+        "Werte in Gulden",
         "Gasthaus",
         "Summe",
         "650",
@@ -297,5 +297,65 @@ fn haus_102_zeigt_wertgeschichte() {
         "400 → 550",
     ] {
         assert!(ui.find(text).is_ok(), "„{text}“ fehlt");
+    }
+}
+
+#[test]
+fn reiter_ohne_inhalt_fehlt() {
+    // Haus ohne Gebäude: die Wahl „Werte“ bleibt, gezeigt werden solange die Besitzer
+    let (_d, mut app) = haus("102");
+    let _ = app.update(Message::HausReiterWaehlen(HausReiter::Werte));
+    let h = app.projekt_mut().unwrap().haus.as_mut().unwrap();
+    for f in h.quellen.iter_mut().flat_map(|q| &mut q.fundstellen) {
+        f.gebaeude.clear();
+    }
+    {
+        let mut ui = simulator(app.view());
+        assert!(ui.find("Gebäude und Werte").is_err());
+        assert!(ui.find("Joseph Rosengarten").is_ok());
+    }
+    let _ = app.update(Message::HausOeffnen("102".into()));
+    assert!(simulator(app.view()).find("Summe").is_ok());
+}
+
+#[test]
+fn stellen_pruefen_geht_reihum() {
+    let (_d, mut app) = haselbronn();
+    // das Haus mit den meisten unsicheren Stellen
+    let (nr, stellen) = {
+        let p = app.projekt().unwrap();
+        p.haeuser
+            .iter()
+            .filter(|h| h.pruefen)
+            .map(|h| p.projekt.haus_ansicht(&h.nr).unwrap().unwrap())
+            .map(|h| {
+                let stellen: Vec<i64> = h
+                    .quellen
+                    .iter()
+                    .flat_map(|q| &q.fundstellen)
+                    .filter(|f| f.status_pruefen)
+                    .filter_map(|f| f.nennungen.first())
+                    .map(|n| n.ereignis_id)
+                    .collect();
+                (h.nr, stellen)
+            })
+            .max_by_key(|(_, s)| s.len())
+            .unwrap()
+    };
+    app.haus_oeffnen(&nr);
+    let knopf = match stellen.len() {
+        1 => "1 Stelle prüfen".to_string(),
+        n => format!("{n} Stellen prüfen"),
+    };
+    for erwartet in stellen.iter().chain(&stellen[..1]) {
+        let nachrichten: Vec<Message> = {
+            let mut ui = simulator(app.view());
+            ui.click(knopf.as_str()).unwrap();
+            ui.into_messages().collect()
+        };
+        for m in nachrichten {
+            let _ = app.update(m);
+        }
+        assert_eq!(app.projekt().unwrap().auswahl, Some(*erwartet));
     }
 }
