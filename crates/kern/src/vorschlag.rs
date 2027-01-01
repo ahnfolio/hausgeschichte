@@ -4,14 +4,21 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::bearbeiten::quelle_aendern_in;
+use crate::abschrift::abschrift_setzen_in;
+use crate::bearbeiten::{person_umbenennen_in, quelle_aendern_in};
 use crate::durchgang::{durchgang_offen, lesbar_ab_setzen, stand_fundstelle, stand_quelle};
 use crate::erfassen::{aufraeumen, loeschen_in, speichern_in};
+use crate::familiennamen::{familienname_in, schreibung_festhalten};
+use crate::gegenueber::verschieden_aufheben_in;
 use crate::karte::zeichnen::{ZeichnungAngaben, ZeichnungArt, angaben_setzen, zeichnung};
 use crate::personen::{als_verschieden_in, personen_zusammenfuehren_in};
 use crate::ueber_haeuser::als_vater_sohn_in;
 use crate::umkehr;
+use crate::zaehlungen::quelle_verschieben_in;
 use crate::{Erfassung, Fehler, NeueQuelle, Projekt, Result, Schreiber};
+
+mod namen;
+mod ordnung;
 
 /// So viele Nennungen je Person stehen bei einem Vorschlag zum Zusammenführen.
 const BELEGE: usize = 6;
@@ -52,11 +59,112 @@ pub enum VorschlagInhalt {
         quelle: i64,
         neu: NeueQuelle,
     },
+    /// Dauerhafte Kennungen: doch nicht als verschieden markiert.
+    VerschiedenAufheben {
+        personen: Vec<String>,
+    },
+    /// Dauerhafte Kennung; die Schreibung der Quelle bleibt an jeder Nennung.
+    PersonUmbenennen {
+        person: String,
+        vorname: String,
+        nachname: String,
+    },
+    /// Alle, die `formen` heißen, heißen danach `neu`.
+    Familienname {
+        formen: Vec<String>,
+        neu: String,
+    },
+    /// Abschrift von einer anderen Quelle; `None` hebt es auf.
+    Abschrift {
+        quelle: i64,
+        original: Option<i64>,
+    },
+    QuelleZaehlung {
+        quelle: i64,
+        zaehlung: i64,
+    },
+    /// Gleichartige Prüfgründe erledigen, ohne die Fundstelle selbst zu ändern.
+    Prueffaelle {
+        pruefart: String,
+        einzelheit: Option<String>,
+        regel: KiPruefregel,
+        fundstellen: Vec<i64>,
+    },
+    /// Zuordnungsregel anlegen (ohne Nummer) oder ändern; `bedeutung` wie in der Projektdatei.
+    RegelSpeichern {
+        regel: Option<i64>,
+        muster: String,
+        bedeutung: String,
+    },
+    RegelLoeschen {
+        regel: i64,
+    },
+    ZaehlungAnlegen {
+        name: String,
+        von: Option<i32>,
+        bis: Option<i32>,
+    },
+    /// Passende Häuser zweier Zählungen suchen; jedes Paar bleibt zu bestätigen.
+    ZuordnungenSuchen {
+        alt: i64,
+        neu: i64,
+    },
+    /// Alle offenen Paare zweier Zählungen bestätigen.
+    ZuordnungenBestaetigen {
+        alt: i64,
+        neu: i64,
+    },
+    /// Zwei Häuser, gleich ob schon ein Paar: „sicher“, „abgelehnt“ oder wieder „vorschlag“.
+    ZuordnungSetzen {
+        haus: i64,
+        ziel: i64,
+        stand: String,
+    },
+    /// Eine Übergabe einlesen; nur mit [`Projekt::ki_lesepult_uebernehmen`].
+    LesepultEinlesen {
+        herkunft: String,
+        titel: String,
+        pruefsumme: String,
+    },
+    LesepultAntwort {
+        frage: i64,
+        antwort: crate::lesepult::Antwort,
+    },
+    /// Neue Übergaben eines Lesepult-Projekts von selbst übernehmen.
+    LesepultSchalter {
+        herkunft: String,
+        an: bool,
+    },
+    LesepultEntfernen {
+        herkunft: String,
+    },
+    /// Eine Tabelle als neue Quelle; nur mit [`Projekt::ki_importieren`].
+    TabelleImportieren {
+        datei: String,
+        quellen: Vec<i64>,
+        fundstellen: usize,
+    },
+    /// Ein Plan; nur mit [`Projekt::ki_importieren`].
+    KarteImportieren {
+        karte: i64,
+        name: String,
+    },
     /// Name, Häuser und Jahre eines gezeichneten Grundstücks oder einer Straße; nie die Form.
     ZeichnungAendern {
         zeichnung: i64,
         neu: ZeichnungAngaben,
     },
+}
+
+/// Die Regeln für Prüfgründe, die eine KI anwenden darf. Was Zeilen der Fundstelle umdeutet,
+/// fehlt: Fundstellen werden im Lesepult bearbeitet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KiPruefregel {
+    Bestaetigen,
+    Tauschen,
+    Belassen,
+    GenitivEntfernen,
 }
 
 /// Ein offener Vorschlag, wie die App ihn zeigt.
@@ -118,7 +226,15 @@ fn von_menschen_entschieden(conn: &Connection, v: &VorschlagInhalt) -> Result<bo
             "SELECT EXISTS (SELECT 1 FROM citations WHERE id = ?1 AND status = 'ok')",
             *fundstelle,
         ),
-        VorschlagInhalt::QuelleAendern { quelle, .. } => {
+        VorschlagInhalt::VerschiedenAufheben { personen } => {
+            namen::verschieden_von_menschen(conn, &personen_ids(conn, personen)?)
+        }
+        VorschlagInhalt::PersonUmbenennen { .. } | VorschlagInhalt::Familienname { .. } => {
+            Ok(false)
+        }
+        VorschlagInhalt::Abschrift { quelle, .. } => namen::abschrift_von_menschen(conn, *quelle),
+        VorschlagInhalt::QuelleAendern { quelle, .. }
+        | VorschlagInhalt::QuelleZaehlung { quelle, .. } => {
             let eigen: Option<String> = conn
                 .query_row(
                     "SELECT durchgang_stand FROM sources WHERE id = ?1 AND durchgang_id IS NOT NULL",
@@ -129,6 +245,19 @@ fn von_menschen_entschieden(conn: &Connection, v: &VorschlagInhalt) -> Result<bo
                 .flatten();
             Ok(eigen.is_none() || eigen != stand_quelle(conn, *quelle)?)
         }
+        VorschlagInhalt::Prueffaelle { .. }
+        | VorschlagInhalt::RegelSpeichern { .. }
+        | VorschlagInhalt::RegelLoeschen { .. }
+        | VorschlagInhalt::ZaehlungAnlegen { .. }
+        | VorschlagInhalt::ZuordnungenSuchen { .. }
+        | VorschlagInhalt::ZuordnungenBestaetigen { .. }
+        | VorschlagInhalt::ZuordnungSetzen { .. }
+        | VorschlagInhalt::LesepultEinlesen { .. }
+        | VorschlagInhalt::LesepultAntwort { .. }
+        | VorschlagInhalt::LesepultSchalter { .. }
+        | VorschlagInhalt::LesepultEntfernen { .. }
+        | VorschlagInhalt::TabelleImportieren { .. }
+        | VorschlagInhalt::KarteImportieren { .. } => ordnung::von_menschen(conn, v),
         // gezeichnet hat es immer ein Mensch
         VorschlagInhalt::ZeichnungAendern { .. } => Ok(true),
     }
@@ -199,7 +328,8 @@ fn stand(conn: &Connection, v: &VorschlagInhalt) -> Result<Option<String>> {
         VorschlagInhalt::Zusammenfuehren { personen } => {
             namen_von(conn, &personen.iter().collect::<Vec<_>>())
         }
-        VorschlagInhalt::Verschieden { personen } => {
+        VorschlagInhalt::Verschieden { personen }
+        | VorschlagInhalt::VerschiedenAufheben { personen } => {
             let paare = verschiedene_paare(conn, personen)?;
             Ok(namen_von(conn, &personen.iter().collect::<Vec<_>>())?
                 .map(|n| format!("{n} | {paare}")))
@@ -224,7 +354,30 @@ fn stand(conn: &Connection, v: &VorschlagInhalt) -> Result<Option<String>> {
             .optional()?),
         VorschlagInhalt::FundstelleAendern { fundstelle, .. }
         | VorschlagInhalt::FundstelleLoeschen { fundstelle } => stand_fundstelle(conn, *fundstelle),
-        VorschlagInhalt::QuelleAendern { quelle, .. } => stand_quelle(conn, *quelle),
+        VorschlagInhalt::QuelleAendern { quelle, .. }
+        | VorschlagInhalt::Abschrift { quelle, .. } => stand_quelle(conn, *quelle),
+        VorschlagInhalt::QuelleZaehlung { quelle, .. } => Ok(conn
+            .query_row(
+                "SELECT titel || ' ' || zaehlung_id FROM sources WHERE id = ?1",
+                [quelle],
+                |r| r.get(0),
+            )
+            .optional()?),
+        VorschlagInhalt::PersonUmbenennen { person, .. } => namen::stand_person(conn, person),
+        VorschlagInhalt::Familienname { formen, neu } => namen::stand_formen(conn, formen, neu),
+        VorschlagInhalt::Prueffaelle { .. }
+        | VorschlagInhalt::RegelSpeichern { .. }
+        | VorschlagInhalt::RegelLoeschen { .. }
+        | VorschlagInhalt::ZaehlungAnlegen { .. }
+        | VorschlagInhalt::ZuordnungenSuchen { .. }
+        | VorschlagInhalt::ZuordnungenBestaetigen { .. }
+        | VorschlagInhalt::ZuordnungSetzen { .. }
+        | VorschlagInhalt::LesepultEinlesen { .. }
+        | VorschlagInhalt::LesepultAntwort { .. }
+        | VorschlagInhalt::LesepultSchalter { .. }
+        | VorschlagInhalt::LesepultEntfernen { .. }
+        | VorschlagInhalt::TabelleImportieren { .. }
+        | VorschlagInhalt::KarteImportieren { .. } => ordnung::stand(conn, v),
         VorschlagInhalt::ZeichnungAendern { zeichnung: z, .. } => zeichnung(conn, *z)?
             .map(|z| als_json(&z.angaben()))
             .transpose(),
@@ -330,11 +483,70 @@ fn ausfuehren(s: &Schreiber, v: &VorschlagInhalt) -> Result<()> {
             lesbar_ab_setzen(s)?;
         }
         VorschlagInhalt::QuelleAendern { quelle, neu } => quelle_aendern_in(&s.tx, *quelle, neu)?,
+        VorschlagInhalt::VerschiedenAufheben { personen } => {
+            verschieden_aufheben_in(s, &personen_ids(&s.tx, personen)?)?;
+        }
+        VorschlagInhalt::PersonUmbenennen {
+            person,
+            vorname,
+            nachname,
+        } => {
+            if let Some(id) = person_id(&s.tx, person)? {
+                schreibung_festhalten(&s.tx, "person_id = ?1", id)?;
+                person_umbenennen_in(&s.tx, id, vorname, nachname)?;
+            }
+        }
+        VorschlagInhalt::Familienname { formen, neu } => {
+            familienname_in(s, formen, neu)?;
+        }
+        VorschlagInhalt::Abschrift { quelle, original } => {
+            abschrift_setzen_in(s, *quelle, *original)?;
+        }
+        VorschlagInhalt::QuelleZaehlung { quelle, zaehlung } => {
+            quelle_verschieben_in(s, *quelle, *zaehlung)?;
+        }
+        VorschlagInhalt::Prueffaelle { .. }
+        | VorschlagInhalt::RegelSpeichern { .. }
+        | VorschlagInhalt::RegelLoeschen { .. }
+        | VorschlagInhalt::ZaehlungAnlegen { .. }
+        | VorschlagInhalt::ZuordnungenSuchen { .. }
+        | VorschlagInhalt::ZuordnungenBestaetigen { .. }
+        | VorschlagInhalt::ZuordnungSetzen { .. }
+        | VorschlagInhalt::LesepultEinlesen { .. }
+        | VorschlagInhalt::LesepultAntwort { .. }
+        | VorschlagInhalt::LesepultSchalter { .. }
+        | VorschlagInhalt::LesepultEntfernen { .. }
+        | VorschlagInhalt::TabelleImportieren { .. }
+        | VorschlagInhalt::KarteImportieren { .. } => ordnung::ausfuehren(s, v)?,
         VorschlagInhalt::ZeichnungAendern { zeichnung, neu } => {
             angaben_setzen(s, *zeichnung, neu)?;
         }
     }
     Ok(())
+}
+
+/// Hält eine geltende Änderung fest, mit allem, was sie zurücknimmt.
+fn eintragen(
+    s: &Schreiber,
+    durchgang: i64,
+    inhalt: &VorschlagInhalt,
+    (titel, zeilen): (&str, &[Zeile]),
+    grund: &str,
+    umkehr: &[umkehr::Eintrag],
+) -> Result<i64> {
+    s.tx.execute(
+        "INSERT INTO ki_aenderungen (durchgang_id, inhalt, titel, zeilen, grund, zeit, umkehr) \
+         VALUES (?1, ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M', 'now', 'localtime'), ?6)",
+        params![
+            durchgang,
+            als_json(inhalt)?,
+            titel,
+            als_json(&zeilen)?,
+            grund.trim(),
+            als_json(&umkehr)?
+        ],
+    )?;
+    Ok(s.tx.last_insert_rowid())
 }
 
 fn als_json(v: &impl Serialize) -> Result<String> {
@@ -356,6 +568,10 @@ fn gleich(a: &VorschlagInhalt, b: &VorschlagInhalt) -> bool {
         | (
             VorschlagInhalt::Verschieden { personen: a },
             VorschlagInhalt::Verschieden { personen: b },
+        )
+        | (
+            VorschlagInhalt::VerschiedenAufheben { personen: a },
+            VorschlagInhalt::VerschiedenAufheben { personen: b },
         ) => a.iter().filter(|k| b.contains(k)).count() > 1,
         _ => a == b,
     }
@@ -426,8 +642,6 @@ impl Projekt {
         }
         let (vorher, ersetzt) = self.vorschlag_pruefen(durchgang, inhalt, grund, true)?;
         let (titel, zeilen) = self.beschreiben(inhalt)?;
-        let json = als_json(inhalt)?;
-        let zeilen = als_json(&zeilen)?;
         self.mit_sicherung(durchgang, |s| {
             // seit dem Nachsehen kann die App etwas geändert haben
             if let Some(h) = hindernis(&s.tx, inhalt, &vorher)? {
@@ -440,12 +654,8 @@ impl Projekt {
             for id in ersetzt {
                 s.tx.execute("DELETE FROM vorschlaege WHERE id = ?1", [id])?;
             }
-            s.tx.execute(
-                "INSERT INTO ki_aenderungen (durchgang_id, inhalt, titel, zeilen, grund, zeit, umkehr) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M', 'now', 'localtime'), ?6)",
-                params![durchgang, json, titel, zeilen, grund.trim(), als_json(&umkehr)?],
-            )?;
-            Ok((KiErgebnis::Geaendert(s.tx.last_insert_rowid()), true))
+            let id = eintragen(s, durchgang, inhalt, (&titel, &zeilen), grund, &umkehr)?;
+            Ok((KiErgebnis::Geaendert(id), true))
         })
     }
 
@@ -494,11 +704,16 @@ impl Projekt {
 
     /// Ein Mensch hat die Änderung angesehen und lässt sie gelten.
     pub fn ki_aenderung_geprueft(&mut self, id: i64) -> Result<()> {
-        self.conn.execute(
-            "UPDATE ki_aenderungen SET status = 'geprueft' WHERE id = ?1 AND status = 'offen'",
-            [id],
-        )?;
-        Ok(())
+        self.transaktion(|s| {
+            let n = s.tx.execute(
+                "UPDATE ki_aenderungen SET status = 'geprueft' WHERE id = ?1 AND status = 'offen'",
+                [id],
+            )?;
+            if n > 0 {
+                ordnung::prueffaelle_bestaetigen(&s.tx, id)?;
+            }
+            Ok(())
+        })
     }
 
     /// Nimmt eine Änderung zurück. Dasselbe ändert oder schlägt die KI nicht noch einmal vor.
@@ -576,6 +791,7 @@ impl Projekt {
         &mut self,
         durchgang: i64,
         alles: bool,
+        verwerfen: bool,
     ) -> Result<(usize, usize)> {
         let liste: Vec<(i64, bool)> = self
             .conn
@@ -591,7 +807,7 @@ impl Projekt {
                 geblieben += 1;
                 continue;
             }
-            match self.aenderung_umkehren(id, false) {
+            match self.aenderung_umkehren(id, verwerfen) {
                 Ok(()) => zurueck += 1,
                 Err(Fehler::Ungueltig(_)) => geblieben += 1,
                 Err(e) => return Err(e),
@@ -660,7 +876,8 @@ impl Projekt {
                 }
             }
             VorschlagInhalt::Zusammenfuehren { personen }
-            | VorschlagInhalt::Verschieden { personen } => {
+            | VorschlagInhalt::Verschieden { personen }
+            | VorschlagInhalt::VerschiedenAufheben { personen } => {
                 let mut einzeln = personen.clone();
                 einzeln.sort();
                 einzeln.dedup();
@@ -856,6 +1073,31 @@ impl Projekt {
                     zeilen,
                 )
             }
+            VorschlagInhalt::VerschiedenAufheben { personen } => {
+                let (namen, zeilen) = self.personen_beschreiben(personen)?;
+                let namen = namen.join(tr!(" und ", " and "));
+                (
+                    trf!(
+                        "Nicht mehr als verschieden markiert: {namen}",
+                        "No longer marked as different: {namen}"
+                    ),
+                    zeilen,
+                )
+            }
+            VorschlagInhalt::PersonUmbenennen {
+                person,
+                vorname,
+                nachname,
+            } => namen::umbenennen_beschreiben(&self.conn, person, vorname, nachname)?,
+            VorschlagInhalt::Familienname { formen, neu } => {
+                namen::familienname_beschreiben(&self.conn, formen, neu)?
+            }
+            VorschlagInhalt::Abschrift { quelle, original } => {
+                namen::abschrift_beschreiben(&self.conn, *quelle, *original)?
+            }
+            VorschlagInhalt::QuelleZaehlung { quelle, zaehlung } => {
+                namen::zaehlung_beschreiben(&self.conn, *quelle, *zaehlung)?
+            }
             VorschlagInhalt::VaterSohn { vater, sohn } => {
                 let (namen, zeilen) = self.personen_beschreiben(&[vater.clone(), sohn.clone()])?;
                 (
@@ -950,6 +1192,19 @@ impl Projekt {
                     ]),
                 )
             }
+            VorschlagInhalt::Prueffaelle { .. }
+            | VorschlagInhalt::RegelSpeichern { .. }
+            | VorschlagInhalt::RegelLoeschen { .. }
+            | VorschlagInhalt::ZaehlungAnlegen { .. }
+            | VorschlagInhalt::ZuordnungenSuchen { .. }
+            | VorschlagInhalt::ZuordnungenBestaetigen { .. }
+            | VorschlagInhalt::ZuordnungSetzen { .. }
+            | VorschlagInhalt::LesepultEinlesen { .. }
+            | VorschlagInhalt::LesepultAntwort { .. }
+            | VorschlagInhalt::LesepultSchalter { .. }
+            | VorschlagInhalt::LesepultEntfernen { .. }
+            | VorschlagInhalt::TabelleImportieren { .. }
+            | VorschlagInhalt::KarteImportieren { .. } => self.ordnung_beschreiben(v)?,
             VorschlagInhalt::ZeichnungAendern { zeichnung: z, neu } => {
                 let Some(alt) = zeichnung(&self.conn, *z)? else {
                     return Ok((
@@ -1093,7 +1348,7 @@ impl Projekt {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::ansicht::tests::{Beispiel, beispiel};
     use crate::durchgang::tests::fund;
@@ -1380,7 +1635,7 @@ mod tests {
     }
 
     /// Der ganze Inhalt der Datei, ohne die Buchführung über Durchgänge.
-    fn inhalt(p: &Projekt) -> Vec<String> {
+    pub(super) fn inhalt(p: &Projekt) -> Vec<String> {
         let mut aus = Vec::new();
         for t in [
             "sources",
@@ -1413,7 +1668,7 @@ mod tests {
         aus
     }
 
-    fn geaendert(e: KiErgebnis) -> i64 {
+    pub(super) fn geaendert(e: KiErgebnis) -> i64 {
         match e {
             KiErgebnis::Geaendert(id) => id,
             e => panic!("{e:?}"),

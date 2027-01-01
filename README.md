@@ -43,7 +43,7 @@ Zum Ausprobieren gibt es auf der Startseite **Beispiel öffnen**: ein erfundenes
 
 ## KI anbinden (optional)
 
-Hausgeschichte lässt sich ganz ohne KI-Programm nutzen, dann bleiben alle Daten auf dem eigenen Rechner. Wer möchte, verbindet ein KI-Programm, das MCP unterstützt (zum Beispiel Claude Desktop). In dessen Konfiguration eintragen und es neu starten:
+Hausgeschichte lässt sich ganz ohne KI-Programm nutzen, dann bleiben alle Daten auf dem eigenen Rechner. Wer möchte, verbindet ein KI-Programm, das MCP unterstützt (zum Beispiel Claude Desktop): **Einstellungen › KI › Verbinden**, dann das Programm neu starten. Bei einem anderen Programm den Eintrag dort kopieren und in dessen Konfiguration einfügen. Er sieht so aus:
 
 ```json
 {
@@ -64,6 +64,7 @@ Danach kann man zum Beispiel fragen: „Wer besaß in Haselbronn das Haus 102 na
 - Eintragen darf sie erst, wenn es für das Projekt eingeschaltet ist: Prüfen › Von KI › „KI darf hier eintragen“. Das gilt nur auf diesem Rechner.
 - Was sie sicher weiß, gilt sofort und steht als „KI, ungeprüft“ unter Prüfen, bis ein Mensch es bestätigt. Unsicheres zählt erst danach.
 - Sie darf dann auch ändern, zusammenführen und löschen, aber nicht, was ein Mensch eingetragen oder entschieden hat; das kann sie nur vorschlagen. Jede Änderung und jeder ganze Durchgang lässt sich zurücknehmen; vorher legt Hausgeschichte eine Kopie der Projektdatei daneben.
+- Tabellen und Pläne liest sie nur aus dem Ordner `Dokumente/Hausgeschichte/Austausch`. Neue Projekte legt sie nur an, wenn es in den Einstellungen erlaubt ist.
 - Was sie liest, geht an ihren Anbieter. Das gilt auch für Namen und Wortlaut aus den Quellen.
 - Eine KI irrt sich: Antworten an der genannten Fundstelle nachprüfen.
 

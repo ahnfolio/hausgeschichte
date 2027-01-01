@@ -6,7 +6,8 @@
 //! * [`Wort`]: Text in einer Konstante, gelesen mit [`Wort::t`].
 //!
 //! Deutsch bleibt, was in Dateien steht oder verglichen wird (etwa `"Prüfer"` in einer Seite).
-//! Ohne [`setzen`] gilt Deutsch, so in den Tests und in der Schnittstelle für die KI.
+//! Ohne [`setzen`] gilt Deutsch, so in den Tests. In der Schnittstelle für die KI heißen
+//! Werkzeuge und Felder immer deutsch; Meldungen und Beschreibungen folgen der Sprache der App.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

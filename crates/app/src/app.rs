@@ -128,6 +128,8 @@ pub enum Menue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dialog {
     Einstellungen,
+    /// Einstellungen › KI
+    Ki,
     Tastenkuerzel,
 }
 
@@ -145,6 +147,15 @@ pub enum Message {
     /// Neue Fassung suchen, laden, einbauen.
     Aktualisierung(AktualisierungNachricht),
     EinstellungenZeigen,
+    KiEinstellungenZeigen,
+    /// Ein KI-Programm verbinden oder trennen (Stelle in der Liste).
+    KiVerbinden(usize, bool),
+    /// Den Eintrag für ein anderes Programm in die Zwischenablage.
+    KiEintragKopieren,
+    /// Eine KI darf neue Projekte anlegen.
+    KiNeueProjekte(bool),
+    /// Den Ordner „Austausch“ zeigen.
+    KiAustauschOeffnen,
     TastenkuerzelZeigen,
     DialogSchliessen,
     /// Einstellungen › Sprache.
@@ -166,6 +177,10 @@ pub enum Message {
     NamenWeiter,
     // Prüfen › Von KI
     KiFreigeben(bool),
+    /// Die Stelle öffnen, an der die KI gerade arbeitet.
+    KiStelleZeigen,
+    /// Die KI darf hier ab sofort nur noch lesen.
+    KiAnhalten,
     /// Die offenen Fundstellen dieses Durchgangs der Reihe nach prüfen.
     KiDurchgangPruefen(i64),
     /// Ebenso, was im Lesepult eine KI gelesen hat.
@@ -333,6 +348,8 @@ pub enum Message {
     Suche(String),
     SucheAbschicken,
     TrefferOeffnen(String),
+    /// Ein Suchtreffer in einer Fundstelle.
+    TrefferStelle(i64),
     // Häuser
     HausOeffnen(String),
     AlleHaeuser,
@@ -407,6 +424,8 @@ pub enum Message {
     /// Ein von Hand gesetztes Haus zeigen und zum Wegnehmen wählen.
     KarteAnwaehlen(i64),
     KarteWegnehmen,
+    /// Diese Stelle des Plans in die Mitte, nah heran.
+    KarteStelle([f64; 2]),
     /// Karte bearbeiten.
     Zeichnen(crate::zeichnen::Nachricht),
 }
@@ -572,6 +591,8 @@ pub struct ProjektTab {
     /// Offene Fundstellen, die im Lesepult eine KI gelesen hat.
     pub lesepult_ki: Vec<i64>,
     pub ki_frei: bool,
+    /// Wo eine KI hier gerade arbeitet oder eben noch war.
+    pub ki_taetigkeit: Option<crate::taetigkeit::Gezeigt>,
     pub ki_zuruecknehmen: Option<i64>,
     pub pruef_liste: Vec<PruefKurz>,
     pub pruef_pos: usize,
@@ -722,6 +743,7 @@ impl ProjektTab {
             vorschlaege: Vec::new(),
             ki_aenderungen: Vec::new(),
             lesepult_ki: Vec::new(),
+            ki_taetigkeit: None,
             ki_frei: false,
             ki_zuruecknehmen: None,
             pruef_liste: Vec::new(),
@@ -1184,12 +1206,17 @@ pub struct App {
     pub aktualisierung: aktualisierung::Zustand,
     /// Fenster und was gerade verschoben wird.
     pub(crate) lage: crate::anordnung::Lage,
+    /// Zeit der letzten Bitte einer KI, etwas zu zeigen.
+    pub(crate) ki_gezeigt: u64,
+    /// Einstellungen › KI
+    pub ki_verbinden: crate::verbinden::Zustand,
 }
 
 impl App {
     pub fn neu() -> (App, Task<Message>) {
         let mut app = App::mit_zuletzt(zuletzt::standard_datei());
         app.beispiel_ordner = crate::beispiel::ordner();
+        app.ki_verbinden.orte = crate::verbinden::Orte::dieses_rechners();
         app.systemsprache = Sprache::aus_kennung(&sys_locale::get_locale().unwrap_or_default());
         app.sprache_anwenden();
         let start = app.aktualisierung_beim_start();
@@ -1219,6 +1246,8 @@ impl App {
             aktiv: 0,
             aktualisierung: aktualisierung::Zustand::laden(zuletzt_datei.as_deref()),
             lage: Default::default(),
+            ki_gezeigt: 0,
+            ki_verbinden: Default::default(),
             zuletzt,
             zuletzt_datei,
             beispiel_ordner: Vec::new(),
@@ -1282,10 +1311,11 @@ impl App {
                 Err(e) => self.melden(e, true),
             }
         }
-        crate::lesepult::nachsehen(self)
+        let ki = crate::taetigkeit::nachsehen(self);
+        Task::batch([ki, crate::lesepult::nachsehen(self)])
     }
 
-    fn tab_waehlen(&mut self, i: usize) {
+    pub(crate) fn tab_waehlen(&mut self, i: usize) {
         if i < self.tabs.len() {
             if matches!(self.tabs[i], Tab::Projekt(_)) {
                 self.letztes_projekt = Some(i);
@@ -1341,6 +1371,10 @@ impl App {
                 self.menue = None;
                 crate::familien::update(self, n);
                 return Task::none();
+            }
+            Message::KiStelleZeigen | Message::KiAnhalten => {
+                self.menue = None;
+                return crate::taetigkeit::update(self, m);
             }
             m => m,
         };
@@ -1534,6 +1568,7 @@ impl App {
                 | Message::KarteKlick(_)
                 | Message::KarteGrundstueck(_)
                 | Message::KarteHaus(_)
+                | Message::KarteStelle(_)
                 | Message::KarteHausZu
                 | Message::KarteHausGross
                 | Message::KarteZeigen(_)
@@ -1638,6 +1673,11 @@ impl App {
                 }
             }
             Message::EinstellungenZeigen => self.dialog = Some(Dialog::Einstellungen),
+            Message::KiEinstellungenZeigen
+            | Message::KiVerbinden(..)
+            | Message::KiEintragKopieren
+            | Message::KiNeueProjekte(_)
+            | Message::KiAustauschOeffnen => return einstellungsfenster::ki_update(self, m),
             Message::TastenkuerzelZeigen => self.dialog = Some(Dialog::Tastenkuerzel),
             Message::DialogSchliessen => self.dialog = None,
             Message::FensterOffen(id) => {
@@ -1720,17 +1760,14 @@ impl App {
             }
             Message::Suche(text) => {
                 if let Some(p) = self.projekt_mut() {
-                    p.treffer = p.projekt.suchen(&text, 8).unwrap_or_default();
+                    p.treffer = p.projekt.suchen_ueberall(&text, 8).unwrap_or_default();
                     p.suche = text;
                 }
             }
             Message::SucheAbschicken => {
-                let erster = self
-                    .projekt()
-                    .and_then(|p| p.treffer.first())
-                    .map(|t| t.haus.clone());
-                if let Some(nr) = erster {
-                    return self.update(Message::TrefferOeffnen(nr));
+                let erster = self.projekt().and_then(|p| p.treffer.first());
+                if let Some(m) = erster.map(shell::treffer_oeffnen) {
+                    return self.update(m);
                 }
             }
             Message::TrefferOeffnen(nr) => {
@@ -1739,6 +1776,16 @@ impl App {
                     p.treffer.clear();
                 }
                 self.haus_oeffnen(&nr);
+            }
+            Message::TrefferStelle(id) => {
+                if let Some(p) = self.projekt_mut() {
+                    p.suche.clear();
+                    p.treffer.clear();
+                }
+                return crate::taetigkeit::springen(
+                    self,
+                    &crate::taetigkeit::Stelle::Fundstelle(id),
+                );
             }
             Message::HausOeffnen(nr) => self.haus_oeffnen(&nr),
             Message::AlleHaeuser => {
@@ -1842,6 +1889,7 @@ impl App {
         if let Some(d) = self.dialog {
             let dialog = match d {
                 Dialog::Einstellungen => einstellungsfenster::dialog(self),
+                Dialog::Ki => einstellungsfenster::ki(self),
                 Dialog::Tastenkuerzel => hilfe::dialog(),
             };
             return stack![basis, dialog].into();

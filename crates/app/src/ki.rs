@@ -412,6 +412,7 @@ fn tabelle<'a>(
         inhalt,
         VorschlagInhalt::Zusammenfuehren { .. }
             | VorschlagInhalt::Verschieden { .. }
+            | VorschlagInhalt::VerschiedenAufheben { .. }
             | VorschlagInhalt::VaterSohn { .. }
     );
     let feld = |s: String, breite| container(t(s)).width(Length::FillPortion(breite));

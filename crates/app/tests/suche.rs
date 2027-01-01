@@ -66,3 +66,15 @@ fn karte_zeigt_hinweis() {
     let mut ui = simulator(app.view());
     assert!(ui.find("Noch keine Karte").is_ok());
 }
+
+#[test]
+fn treffer_im_wortlaut_oeffnet_die_fundstelle() {
+    let (_d, mut app) = haselbronn();
+    let _ = app.update(Message::Suche("scheuer".into()));
+    let t = app.projekt().unwrap().treffer[0].clone();
+    assert_eq!(t.art, TrefferArt::Fundstelle);
+    let _ = app.update(Message::SucheAbschicken);
+    let p = app.projekt().unwrap();
+    assert!(p.suche.is_empty() && p.treffer.is_empty());
+    assert_eq!(p.workspace, Workspace::Quellen);
+}

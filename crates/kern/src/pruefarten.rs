@@ -24,6 +24,8 @@ pub const ART_GENITIV: &str = "Genitiv-s?";
 /// Fundstelle, die eine KI eingetragen hat. Erledigt wird das nur einzeln, mit `als_geprueft`;
 /// deshalb passt keine Regel dazu.
 pub const ART_KI: &str = "von KI eingetragen";
+/// Den letzten offenen Grund hat eine KI erledigt: zählt, aber kein Mensch hat es bestätigt.
+pub const ART_KI_ERLEDIGT: &str = "von KI erledigt";
 
 /// Ein Prüfgrund, zerlegt.
 #[derive(Debug, Clone, PartialEq)]
@@ -112,7 +114,7 @@ impl PruefRegel {
     /// Die Regeln, die zu einer Art passen; die erste ist der Vorschlag.
     pub fn fuer(art: &str) -> &'static [PruefRegel] {
         match art {
-            ART_KI => &[],
+            ART_KI | ART_KI_ERLEDIGT => &[],
             ART_ZEILE => &[PruefRegel::AlsBemerkung, PruefRegel::DeutungBestaetigen],
             ART_VERTAUSCHT => &[PruefRegel::Tauschen, PruefRegel::Belassen],
             ART_GENITIV => &[PruefRegel::GenitivEntfernen, PruefRegel::Belassen],
@@ -438,7 +440,7 @@ impl Projekt {
         self.transaktion(|s| {
             let mut erledigt = 0;
             for &id in fundstellen {
-                if erledigen_in(&s.tx, id, art, detail, regel, &regeln)? {
+                if erledigen_in(&s.tx, id, art, detail, regel, &regeln, false)? {
                     erledigt += 1;
                 }
             }
@@ -449,6 +451,7 @@ impl Projekt {
 
 /// Erledigt in einer Fundstelle die Gründe dieser Art (und Einzelheit) nach der Regel.
 /// `true`, wenn mindestens ein Grund erledigt wurde.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn erledigen_in(
     tx: &Transaction<'_>,
     id: i64,
@@ -456,6 +459,7 @@ pub(crate) fn erledigen_in(
     detail: Option<&str>,
     regel: PruefRegel,
     regeln: &crate::Zuordnungsregeln,
+    von_ki: bool,
 ) -> Result<bool> {
     let zeile: Option<(Option<String>, Option<String>, Option<String>)> = tx
         .query_row(
@@ -511,11 +515,13 @@ pub(crate) fn erledigen_in(
         return Ok(false);
     }
     let mut vermerk: Vec<String> = notizen.filter(nicht_leer).into_iter().collect();
-    vermerk.extend(
-        fertig
-            .iter()
-            .map(|g| format!("geprüft nach Regel: {} ({g})", regel.name().de)),
-    );
+    vermerk.extend(fertig.iter().map(|g| {
+        let wer = if von_ki { ART_KI_ERLEDIGT } else { "geprüft" };
+        format!("{wer} nach Regel: {} ({g})", regel.name().de)
+    }));
+    if von_ki && bleiben.is_empty() {
+        bleiben.push(ART_KI_ERLEDIGT);
+    }
     let rest = (!bleiben.is_empty()).then(|| bleiben.join(TRENNER));
     tx.execute(
         "UPDATE citations SET pruefgrund = ?1, \

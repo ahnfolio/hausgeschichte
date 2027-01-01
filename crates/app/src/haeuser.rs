@@ -33,7 +33,8 @@ fn gruppen(haeuser: &[HausKurz]) -> Vec<(String, f64, f64)> {
         .collect()
 }
 
-fn kachel(h: &HausKurz) -> Element<'_, Message> {
+/// `ki`: Hier arbeitet gerade eine KI.
+fn kachel(h: &HausKurz, ki: bool) -> Element<'_, Message> {
     let teil = h.nr.chars().any(|c| !c.is_ascii_digit());
     let nummer = text(h.nr.as_str())
         .size(if teil { 12 } else { 13 })
@@ -61,6 +62,10 @@ fn kachel(h: &HausKurz) -> Element<'_, Message> {
         } else {
             stil::LINIE
         };
+        if ki {
+            st.background = Some(stil::VIOLETT_GRUND.into());
+            st.border = stil::rand(stil::VIOLETT, 2.0, st.border.radius.top_left);
+        }
         st
     })
     .on_press(Message::HausOeffnen(h.nr.clone()));
@@ -193,7 +198,12 @@ pub fn uebersicht(p: &ProjektTab) -> Element<'_, Message> {
         }
         let mut raster = row![].spacing(6);
         for h in &haeuser {
-            raster = raster.push(kachel(h));
+            raster = raster.push(kachel(
+                h,
+                p.ki_taetigkeit
+                    .as_ref()
+                    .is_some_and(|k| k.ist_haus(h.zaehlung_id, &h.nr)),
+            ));
         }
         inhalt = inhalt.push(
             column![

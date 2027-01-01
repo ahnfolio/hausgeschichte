@@ -70,6 +70,7 @@ impl Pruefstand {
 /// [`Pruefstand`] als Zahl für `citations c` und `LEFT JOIN lesepult_eintraege l`.
 pub(crate) const PRUEFSTAND: &str = "CASE \
      WHEN c.status = 'pruefen' AND c.durchgang_id IS NOT NULL AND c.pruefgrund IS 'von KI eingetragen' THEN 1 \
+     WHEN c.status = 'pruefen' AND c.pruefgrund IS 'von KI erledigt' THEN 1 \
      WHEN c.status = 'pruefen' AND (c.durchgang_id IS NOT NULL OR l.ki_offen IS 1) THEN 2 \
      WHEN c.status = 'pruefen' THEN 3 WHEN l.ki_offen IS 1 THEN 1 ELSE 0 END";
 

@@ -629,6 +629,10 @@ fn fundstellen_teil<'a>(
             .into()
         };
         let markiert = p.fundstelle_markiert == Some(f.id);
+        let ki = p
+            .ki_taetigkeit
+            .as_ref()
+            .is_some_and(|k| k.ist_fundstelle(f.id));
         tabelle = tabelle.push(ui::linie()).push(
             container(
                 spalten(
@@ -661,7 +665,13 @@ fn fundstellen_teil<'a>(
                 .padding([7, 12]),
             )
             .style(move |th| {
-                if markiert {
+                if ki {
+                    iced::widget::container::Style {
+                        background: Some(stil::VIOLETT_GRUND.into()),
+                        border: stil::rand(stil::VIOLETT, 1.0, 4.0),
+                        ..Default::default()
+                    }
+                } else if markiert {
                     stil::markiert(th)
                 } else {
                     iced::widget::container::Style::default()

@@ -121,9 +121,16 @@ pub fn werkzeugleiste(p: &ProjektTab) -> Element<'_, Message> {
             teile.insert(0, Teil::Strich);
         }
         let breite: f32 = teile.iter().map(|t| t.breite() + ABSTAND).sum();
-        let kurz = 2.0 * RAND + modus + breite > platz.width;
+        // der Hinweis auf die KI ganz, wenn er neben die Werkzeuge mit Wort passt, sonst kurz
+        let frei = platz.width - 2.0 * RAND - modus - breite - 2.0 * ABSTAND;
+        let ki = crate::taetigkeit::hinweis(p, false)
+            .filter(|(_, b)| *b <= frei)
+            .or_else(|| crate::taetigkeit::hinweis(p, true));
+        let kurz = ki.as_ref().map_or(0.0, |k| k.1) > frei;
         row![umschalter]
             .extend(teile.into_iter().map(|t| t.ansicht(kurz)))
+            .push(ki.is_some().then(iced::widget::space::horizontal))
+            .push(ki.map(|k| k.0))
             .spacing(ABSTAND)
             .align_y(Alignment::Center)
             .height(Length::Fill)
@@ -384,6 +391,14 @@ pub fn menue_overlay(app: &App, menue: Menue) -> Element<'_, Message> {
     .into()
 }
 
+/// Was ein Klick auf einen Treffer öffnet.
+pub(crate) fn treffer_oeffnen(t: &kern::Treffer) -> Message {
+    match t.fundstelle {
+        Some(id) => Message::TrefferStelle(id),
+        None => Message::TrefferOeffnen(t.haus.clone()),
+    }
+}
+
 /// Trefferliste der Suche, rechts unter dem Suchfeld.
 pub fn treffer_overlay(p: &ProjektTab) -> Element<'_, Message> {
     let mut liste = column![].spacing(2);
@@ -391,6 +406,7 @@ pub fn treffer_overlay(p: &ProjektTab) -> Element<'_, Message> {
         let (sym, unter) = match tr.art {
             kern::TrefferArt::Haus => (pfad::HAUS, tr!("Haus öffnen", "Open house").to_string()),
             kern::TrefferArt::Person => (pfad::PERSON, trf!("Haus {}", "House {}", tr.haus)),
+            kern::TrefferArt::Fundstelle => (pfad::QUELLE, tr.haus.clone()),
         };
         liste = liste.push(
             button(
@@ -405,7 +421,7 @@ pub fn treffer_overlay(p: &ProjektTab) -> Element<'_, Message> {
             .padding([8, 12])
             .width(Length::Fill)
             .style(stil::flach)
-            .on_press(Message::TrefferOeffnen(tr.haus.clone())),
+            .on_press(treffer_oeffnen(tr)),
         );
     }
     container(container(liste).style(stil::menue).padding(6).width(460))

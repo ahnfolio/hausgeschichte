@@ -68,6 +68,10 @@ fn ohne_freigabe_schreibt_kein_werkzeug() {
         "vorschlagen",
         "aendern",
         "aenderung_zuruecknehmen",
+        "durchgang_zuruecknehmen",
+        "lesepult_einlesen",
+        "tabelle_importieren",
+        "karte_importieren",
     ];
     for name in alle {
         let f = rufen(&d.q, name, json!({})).unwrap_err();
@@ -506,4 +510,326 @@ fn karte_lesen_und_vorschlagen() {
         rufen(&d.q, "vorschlagen", wunsch).is_err(),
         "Formen ändert sie nicht"
     );
+}
+
+#[test]
+fn namen_und_quellen_ordnen() {
+    let mut d = dorf(true);
+    let nr = beginnen(&d);
+    let ruf = |d: &Dorf, art: &str, mut a: Value| {
+        a["durchgang"] = json!(nr);
+        a["art"] = json!(art);
+        a["begruendung"] = json!("steht so da");
+        rufen(&d.q, "aendern", a)
+    };
+    let g = rufen(&d.q, "schreibweisen", json!({"liste": "im_haus"})).unwrap();
+    assert!(g["gruppen"][0]["personen"][1]["person"].is_i64(), "{g}");
+    rufen(&d.q, "schreibweisen", json!({"liste": "x"})).unwrap_err();
+
+    // Vor- und Nachname tauschen: genannt wird nur, was sich ändert
+    let id = g["gruppen"][0]["personen"][0]["person"].clone();
+    let name =
+        |d: &Dorf| rufen(&d.q, "person_lesen", json!({"person": id})).unwrap()["name"].clone();
+    let vorher = name(&d);
+    let r = ruf(
+        &d,
+        "person_umbenennen",
+        json!({"person": id, "neu": {"nachname": "Neumann"}}),
+    )
+    .unwrap();
+    assert_eq!(r["geaendert"], true);
+    assert!(name(&d).as_str().unwrap().ends_with(" Neumann"));
+    ruf(
+        &d,
+        "person_umbenennen",
+        json!({"person": id, "neu": {"nachnahme": "x"}}),
+    )
+    .unwrap_err();
+    ruf(
+        &d,
+        "person_umbenennen",
+        json!({"person": id, "neu": {"nachname": ""}}),
+    )
+    .unwrap_err();
+
+    // ein Familienname in allen Häusern
+    let l = rufen(&d.q, "schreibweisen", json!({"liste": "familiennamen"})).unwrap();
+    let formen = |i: usize| l["familiennamen"][0]["formen"][i]["form"].clone();
+    let r = ruf(
+        &d,
+        "familienname",
+        json!({"formen": [formen(0), formen(1)], "neu": {"nachname": formen(0)}}),
+    )
+    .unwrap();
+    assert_eq!(r["geaendert"], true);
+    let danach = rufen(&d.q, "schreibweisen", json!({"liste": "familiennamen"})).unwrap();
+    assert!(
+        !danach
+            .to_string()
+            .contains(&format!("\"form\":{}", formen(1)))
+    );
+
+    // Quellen: Abschrift gilt gleich, die Zählung einer fremden Quelle ist ein Vorschlag
+    let u = rufen(&d.q, "projekt_uebersicht", json!({})).unwrap();
+    let quelle = |i: usize| u["quellen"][i]["quelle"].clone();
+    ruf(&d, "abschrift", json!({"quelle": quelle(1), "neu": {}})).unwrap_err();
+    let r = ruf(
+        &d,
+        "abschrift",
+        json!({"quelle": quelle(1), "neu": {"abschrift_von": quelle(0)}}),
+    )
+    .unwrap();
+    assert_eq!(r["geaendert"], true);
+    ruf(
+        &d,
+        "quelle_zaehlung",
+        json!({"quelle": quelle(4), "neu": {"zaehlung": "gibt es nicht"}}),
+    )
+    .unwrap_err();
+
+    // die App zeigt alles, und der ganze Durchgang geht zurück
+    let _ = d.app.update(Message::FremdPruefen);
+    assert_eq!(d.app.projekt().unwrap().ki_aenderungen.len(), 3);
+    let r = rufen(&d.q, "durchgang_zuruecknehmen", json!({"durchgang": nr})).unwrap();
+    assert_eq!(r["aenderungen_zurueckgenommen"], 3, "{r}");
+    assert_eq!(name(&d), vorher);
+    rufen(&d.q, "durchgang_zuruecknehmen", json!({"durchgang": nr})).unwrap_err();
+
+    // den eines anderen Programms nicht
+    let mut p = kern::Projekt::oeffnen(&d.app.projekt().unwrap().pfad).unwrap();
+    let fremd = p.durchgang_beginnen("Anderes", "x").unwrap();
+    drop(p);
+    let f = rufen(&d.q, "durchgang_zuruecknehmen", json!({"durchgang": fremd})).unwrap_err();
+    assert!(f.contains("Anderes"), "{f}");
+}
+
+#[test]
+fn prueffaelle_regeln_und_zaehlungen() {
+    let d = dorf(true);
+    let nr = beginnen(&d);
+    let ruf = |art: &str, mut a: Value| {
+        a["durchgang"] = json!(nr);
+        a["art"] = json!(art);
+        a["begruendung"] = json!("steht so da");
+        rufen(&d.q, "aendern", a)
+    };
+    let lesen = |name: &str, a: Value| rufen(&d.q, name, a);
+
+    // Prüffälle: eine Einzelheit, dann der Rest der Art
+    let arten = lesen("pruefstellen", json!({})).unwrap();
+    let art = arten["arten"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["loesungen"][0] == "bestaetigen")
+        .unwrap();
+    let alle = lesen("pruefstellen", json!({"art": art["art"]})).unwrap();
+    assert_eq!(alle["loesungen"][0], "bestaetigen");
+    let eine = alle["faelle"][0]["fundstelle"].clone();
+    let e = ruf(
+        "prueffaelle",
+        json!({"pruefart": art["art"], "loesung": "tauschen"}),
+    )
+    .unwrap_err();
+    assert!(e.contains("bestaetigen"), "{e}");
+    let wunsch = json!({"pruefart": art["art"], "loesung": "bestaetigen", "fundstellen": [eine]});
+    assert_eq!(
+        ruf("prueffaelle", wunsch.clone()).unwrap()["geaendert"],
+        true
+    );
+    ruf("prueffaelle", wunsch).unwrap_err();
+    let f = lesen("fundstelle_lesen", json!({"fundstelle": eine})).unwrap();
+    assert_eq!(f["zu_pruefen"], true, "geprüft hat es kein Mensch: {f}");
+    let rest = json!({"pruefart": art["art"], "loesung": "bestaetigen"});
+    assert_eq!(ruf("prueffaelle", rest).unwrap()["geaendert"], true);
+    lesen("pruefstellen", json!({"art": art["art"]})).unwrap_err();
+
+    // Regeln
+    let regeln = || lesen("regeln_lesen", json!({})).unwrap()["regeln"].clone();
+    let vorher = regeln().as_array().unwrap().len();
+    let neu = json!({"neu": {"muster": "danach", "bedeutung": "nachfolger"}});
+    assert_eq!(ruf("regel_speichern", neu).unwrap()["geaendert"], true);
+    let l = regeln();
+    assert_eq!(l.as_array().unwrap().len(), vorher + 1);
+    let id = l
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["muster"] == "danach")
+        .unwrap()["regel"]
+        .clone();
+    // eine vorhandene Regel kann von einem Menschen sein
+    let r = ruf("regel_loeschen", json!({"regel": id})).unwrap();
+    assert_eq!(r["geaendert"], false);
+    ruf(
+        "regel_speichern",
+        json!({"neu": {"muster": "x", "bedeutung": "y"}}),
+    )
+    .unwrap_err();
+
+    // Zählungen
+    let u = lesen("projekt_uebersicht", json!({})).unwrap();
+    let alt = u["zaehlungen"][0]["zaehlung"].clone();
+    ruf(
+        "zaehlung_anlegen",
+        json!({"neu": {"name": "Neu 1900", "von": 1900}}),
+    )
+    .unwrap();
+    ruf("zaehlung_anlegen", json!({"neu": {"name": "Neu 1900"}})).unwrap_err();
+    let beide = json!({"zaehlungen": [alt, "Neu 1900"]});
+    let z = lesen("zuordnungen_lesen", beide.clone()).unwrap();
+    assert_eq!(z["insgesamt"], 0);
+    lesen("zuordnungen_lesen", json!({"zaehlungen": [alt, alt]})).unwrap_err();
+    ruf("zuordnungen_bestaetigen", beide).unwrap_err();
+    let h = |z: &Value, n: &str| json!({"nummer": n, "zaehlung": z});
+    let e = ruf(
+        "zuordnung_setzen",
+        json!({"haeuser": [h(&alt, "102"), h(&json!("Neu 1900"), "5")], "stand": "sicher"}),
+    )
+    .unwrap_err();
+    assert!(e.contains("Kein Haus „5“"), "{e}");
+
+    let r = lesen("durchgang_lesen", json!({"durchgang": nr})).unwrap();
+    assert_eq!(r["davon_aenderungen_ungeprueft"], 4, "{r}");
+    let r = rufen(&d.q, "durchgang_zuruecknehmen", json!({"durchgang": nr})).unwrap();
+    assert_eq!(r["aenderungen_zurueckgenommen"], 4);
+    assert_eq!(lesen("pruefstellen", json!({})).unwrap(), arten);
+}
+
+#[test]
+fn uebergabe_aus_dem_lesepult_einlesen() {
+    let d = dorf(true);
+    let p = d.app.projekt().unwrap();
+    let schreiben = |nummer: i64, ziel: &str, titel: &str| {
+        let mut i = gemeinsam::brandkataster(ziel);
+        i["titel"] = json!(titel);
+        let kurz = i["herkunft"].as_str().unwrap()[..8].to_owned();
+        let name = format!("haselbronn.{kurz}.aufbereitung.json");
+        let text = json!({
+            "format": "lesepult-aufbereitung/2", "nummer": nummer,
+            "erzeugt": "2027-01-10T14:05:00",
+            "pruefsumme": kern::lesepult::pruefsumme(&i), "inhalt": i,
+        });
+        std::fs::write(d.dir.path().join(&name), text.to_string()).unwrap();
+        name
+    };
+    let hier = p.projekt.projekt_kennung().unwrap();
+    let nr = beginnen(&d);
+    let lesen = || rufen(&d.q, "lesepult_lesen", json!({})).unwrap();
+    let ein = |mut a: Value| {
+        a["durchgang"] = json!(nr);
+        a["begruendung"] = json!("vom Nutzer gewünscht");
+        rufen(&d.q, "lesepult_einlesen", a)
+    };
+
+    // für ein anderes Projekt bestimmt: nicht ohne den Nutzer
+    let name = schreiben(1, &"0".repeat(32), "Fremd");
+    assert!(lesen()["uebergaben"][0]["geht_nicht"].is_string());
+    ein(json!({"datei": name})).unwrap_err();
+
+    schreiben(1, &hier, "Musterdorf");
+    let l = lesen();
+    assert_eq!(l["uebergaben"][0]["zum_ersten_mal"], true, "{l}");
+    assert_eq!(l["uebergaben"][0]["datei"], name);
+    assert!(l["uebergaben"][0].get("geht_nicht").is_none(), "{l}");
+    for falsch in [
+        json!({"datei": "../haselbronn.hausgeschichte"}),
+        json!({"datei": name, "zaehlungen": [{"name": "gibt es nicht"}]}),
+        json!({"datei": name, "baende": [{"band": "gibt es nicht"}]}),
+    ] {
+        ein(falsch).unwrap_err();
+    }
+    let r = ein(json!({"datei": name})).unwrap();
+    assert!(r["neue_eintraege"].as_u64().unwrap() > 0, "{r}");
+    let l = lesen();
+    assert_eq!(l["projekte"][0]["titel"], "Musterdorf");
+    assert_eq!(l["uebergaben"][0]["geht_nicht"], "schon eingelesen");
+    ein(json!({"datei": name})).unwrap_err();
+
+    // Schalter gilt gleich, das Entfernen ist immer nur ein Vorschlag
+    let ruf = |art: &str, mut a: Value| {
+        a["durchgang"] = json!(nr);
+        a["art"] = json!(art);
+        a["begruendung"] = json!("x");
+        a["lesepult"] = l["projekte"][0]["lesepult"].clone();
+        rufen(&d.q, "aendern", a)
+    };
+    ruf("lesepult_schalter", json!({"an": false})).unwrap();
+    assert_eq!(lesen()["projekte"][0]["uebernimmt_von_selbst"], false);
+    let r = ruf("lesepult_entfernen", json!({})).unwrap();
+    assert_eq!(r["geaendert"], false);
+
+    let r = rufen(&d.q, "durchgang_zuruecknehmen", json!({"durchgang": nr})).unwrap();
+    assert_eq!(r["aenderungen_zurueckgenommen"], 2, "{r}");
+    assert!(lesen()["projekte"].as_array().unwrap().is_empty());
+}
+
+/// Eine hier und im Lesepult verschieden geänderte Angabe wird zur Frage.
+#[test]
+fn frage_aus_dem_lesepult_beantworten() {
+    let d = dorf(true);
+    let pfad = d.app.projekt().unwrap().pfad.clone();
+    let hier = d.app.projekt().unwrap().projekt.projekt_kennung().unwrap();
+    let mut i = gemeinsam::brandkataster(&hier);
+    let schreiben = |nummer: i64, i: &Value| {
+        let kurz = &i["herkunft"].as_str().unwrap()[..8];
+        let name = format!("haselbronn.{kurz}.aufbereitung.json");
+        let text = json!({
+            "format": "lesepult-aufbereitung/2", "nummer": nummer,
+            "erzeugt": "2027-01-10T14:05:00",
+            "pruefsumme": kern::lesepult::pruefsumme(i), "inhalt": i,
+        });
+        std::fs::write(d.dir.path().join(&name), text.to_string()).unwrap();
+        name
+    };
+    let nr = beginnen(&d);
+    let ein = |name: &str| {
+        rufen(
+            &d.q,
+            "lesepult_einlesen",
+            json!({"durchgang": nr, "datei": name, "begruendung": "gewünscht"}),
+        )
+        .unwrap()
+    };
+    ein(&schreiben(1, &i));
+    let mut p = kern::Projekt::oeffnen(&pfad).unwrap();
+    let q = p
+        .quellen_info()
+        .unwrap()
+        .into_iter()
+        .find(|q| q.aus_lesepult)
+        .unwrap();
+    let f = p.fundstellen_der_quelle(q.id, false).unwrap()[0].id;
+    let mut e = p.erfassung_von(f).unwrap().unwrap();
+    e.haus = "55".into();
+    p.fundstelle_speichern(Some(f), &e).unwrap();
+    drop(p);
+    for x in i["eintraege"].as_array_mut().unwrap() {
+        x["haus"]["nummer"] = json!("56");
+    }
+    let r = ein(&schreiben(2, &i));
+    assert!(r["offene_fragen"].as_u64().unwrap() > 0, "{r}");
+    let l = rufen(&d.q, "lesepult_lesen", json!({})).unwrap();
+    let frage = l["fragen"][0].clone();
+    let antworten: Vec<&str> = frage["antworten"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["antwort"].as_str().unwrap())
+        .collect();
+    assert_eq!(antworten, ["hier", "lesepult"], "{frage}");
+    let ruf = |antwort: &str| {
+        rufen(
+            &d.q,
+            "aendern",
+            json!({"durchgang": nr, "art": "lesepult_antwort", "begruendung": "x",
+                "frage": frage["frage"], "antwort": antwort}),
+        )
+    };
+    ruf("vielleicht").unwrap_err();
+    // überschriebe, was ein Mensch geändert hat
+    assert_eq!(ruf("lesepult").unwrap()["geaendert"], false);
+    assert_eq!(ruf("hier").unwrap()["geaendert"], true);
+    let danach = rufen(&d.q, "lesepult_lesen", json!({})).unwrap();
+    assert!(!danach["fragen"].as_array().unwrap().contains(&frage));
 }

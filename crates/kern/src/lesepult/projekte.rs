@@ -15,7 +15,7 @@ use super::zeilen::{self, FELDER_ZEILE};
 use crate::durchgang::{aenderungszaehler, lesbar_ab_setzen};
 use crate::erfassen::aufraeumen;
 use crate::projekt::sicherung_anlegen;
-use crate::{Fehler, Projekt, Result};
+use crate::{Fehler, Projekt, Result, Schreiber};
 
 /// So viele Sicherungen vor Übernahmen bleiben neben der Projektdatei.
 const SICHERUNGEN: usize = 5;
@@ -351,49 +351,53 @@ impl Projekt {
     /// ([`Projekt::lesepult_entfernen_vorschau`]).
     pub fn lesepult_entfernen(&mut self, herkunft: &str) -> Result<Entfernt> {
         let vorschau = self.lesepult_entfernen_vorschau(herkunft)?;
-        self.transaktion(|s| {
-            for e in bekannte(&s.tx, herkunft)? {
-                eltern_loesen(s, "eintrag = ?1", &e.kennung)?;
-            }
-            for e in bekannte(&s.tx, herkunft)? {
-                eintrag_loeschen(s, &e.kennung)?;
-            }
-            let ids = |sql: &str| -> Result<Vec<i64>> {
-                Ok(s.tx
-                    .prepare(sql)?
-                    .query_map([herkunft], |r| r.get(0))?
-                    .collect::<rusqlite::Result<_>>()?)
-            };
-            let quellen = ids(
-                "SELECT DISTINCT source_id FROM lesepult_baende WHERE herkunft = ?1 AND angelegt = 1",
-            )?;
-            let zaehlungen = ids(
-                "SELECT zaehlung_id FROM lesepult_zaehlungen WHERE herkunft = ?1 AND angelegt = 1",
-            )?;
-            s.tx.execute("DELETE FROM lesepult_projekte WHERE herkunft = ?1", [herkunft])?;
-            aufraeumen(s)?;
-            for q in quellen {
-                s.tx.execute(
+        self.transaktion(|s| entfernen_in(s, herkunft))?;
+        Ok(vorschau)
+    }
+}
+
+/// Siehe [`Projekt::lesepult_entfernen`].
+pub(crate) fn entfernen_in(s: &Schreiber, herkunft: &str) -> Result<()> {
+    for e in bekannte(&s.tx, herkunft)? {
+        eltern_loesen(s, "eintrag = ?1", &e.kennung)?;
+    }
+    for e in bekannte(&s.tx, herkunft)? {
+        eintrag_loeschen(s, &e.kennung)?;
+    }
+    let ids = |sql: &str| -> Result<Vec<i64>> {
+        Ok(s.tx
+            .prepare(sql)?
+            .query_map([herkunft], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    };
+    let quellen =
+        ids("SELECT DISTINCT source_id FROM lesepult_baende WHERE herkunft = ?1 AND angelegt = 1")?;
+    let zaehlungen =
+        ids("SELECT zaehlung_id FROM lesepult_zaehlungen WHERE herkunft = ?1 AND angelegt = 1")?;
+    s.tx.execute(
+        "DELETE FROM lesepult_projekte WHERE herkunft = ?1",
+        [herkunft],
+    )?;
+    aufraeumen(s)?;
+    for q in quellen {
+        s.tx.execute(
                     "DELETE FROM sources WHERE id = ?1 \
                      AND id NOT IN (SELECT source_id FROM citations) \
                      AND id NOT IN (SELECT source_id FROM lesepult_baende) \
                      AND id NOT IN (SELECT abschrift_von FROM sources WHERE abschrift_von IS NOT NULL)",
                     [q],
                 )?;
-            }
-            for z in zaehlungen {
-                s.tx.execute(
-                    "DELETE FROM zaehlungen WHERE id = ?1 \
+    }
+    for z in zaehlungen {
+        s.tx.execute(
+            "DELETE FROM zaehlungen WHERE id = ?1 \
                      AND id NOT IN (SELECT zaehlung_id FROM sources) \
                      AND id NOT IN (SELECT zaehlung_id FROM houses) \
                      AND id NOT IN (SELECT zaehlung_id FROM plaene) \
                      AND id NOT IN (SELECT zaehlung_id FROM lesepult_zaehlungen) \
                      AND (SELECT count(*) FROM zaehlungen) > 1",
-                    [z],
-                )?;
-            }
-            lesbar_ab_setzen(s)
-        })?;
-        Ok(vorschau)
+            [z],
+        )?;
     }
+    lesbar_ab_setzen(s)
 }

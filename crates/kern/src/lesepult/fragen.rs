@@ -57,7 +57,8 @@ impl FrageArt {
 }
 
 /// Was man auf eine Frage antworten kann.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Antwort {
     /// So lassen, wie es hier steht.
     Hier,
@@ -488,13 +489,16 @@ impl Projekt {
     /// Beantwortet eine Frage. `true` heißt: Die Übergabedatei muss danach noch einmal
     /// übernommen werden, weil sich erst jetzt Einträge daraus zuordnen lassen.
     pub fn lesepult_antworten(&mut self, frage: i64, antwort: &Antwort) -> Result<bool> {
-        self.transaktion(|s| {
-            let erneut = antworten_in(s, frage, antwort)?;
-            aufraeumen(s)?;
-            lesbar_ab_setzen(s)?;
-            Ok(erneut)
-        })
+        self.transaktion(|s| beantworten_in(s, frage, antwort))
     }
+}
+
+/// Siehe [`Projekt::lesepult_antworten`].
+pub(crate) fn beantworten_in(s: &Schreiber, frage: i64, antwort: &Antwort) -> Result<bool> {
+    let erneut = antworten_in(s, frage, antwort)?;
+    aufraeumen(s)?;
+    lesbar_ab_setzen(s)?;
+    Ok(erneut)
 }
 
 fn stand_nachfuehren(

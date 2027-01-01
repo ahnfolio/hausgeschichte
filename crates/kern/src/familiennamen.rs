@@ -3,11 +3,11 @@
 
 use std::collections::HashMap;
 
-use rusqlite::params;
+use rusqlite::{Connection, params};
 
 use crate::personen::abstand_hoechstens_eins;
 use crate::zaehlungen::vereinfachen;
-use crate::{Fehler, Projekt, Result};
+use crate::{Fehler, Projekt, Result, Schreiber};
 
 /// Eine Schreibung eines Familiennamens.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +23,49 @@ pub struct Namensform {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Familienname {
     pub formen: Vec<Namensform>,
+}
+
+/// Hält an Nennungen ohne Schreibung der Quelle den bisherigen Namen fest.
+pub(crate) fn schreibung_festhalten(
+    conn: &Connection,
+    wo: &str,
+    wert: impl rusqlite::ToSql,
+) -> Result<()> {
+    conn.execute(
+        &format!(
+            "UPDATE events SET name_original = (SELECT trim(vorname || ' ' || nachname) \
+             FROM persons WHERE id = person_id) WHERE name_original IS NULL AND {wo}"
+        ),
+        [wert],
+    )?;
+    Ok(())
+}
+
+/// Siehe [`Projekt::familienname_vereinheitlichen`].
+pub(crate) fn familienname_in(s: &Schreiber, formen: &[String], neu: &str) -> Result<usize> {
+    let neu = neu.trim();
+    if neu.is_empty() {
+        return Err(Fehler::Ungueltig(
+            tr!(
+                "Der Nachname darf nicht leer sein.",
+                "The last name must not be empty."
+            )
+            .into(),
+        ));
+    }
+    let mut zahl = 0;
+    for alt in formen.iter().filter(|f| f.as_str() != neu) {
+        schreibung_festhalten(
+            &s.tx,
+            "person_id IN (SELECT id FROM persons WHERE nachname = ?1)",
+            alt,
+        )?;
+        zahl += s.tx.execute(
+            "UPDATE persons SET nachname = ?1 WHERE nachname = ?2",
+            params![neu, alt],
+        )?;
+    }
+    Ok(zahl)
 }
 
 impl Projekt {
@@ -83,32 +126,7 @@ impl Projekt {
     /// Nennung noch die Schreibung der Quelle, wird sie vorher festgehalten. Führt niemanden
     /// zusammen. Gibt die Zahl der geänderten Personen zurück.
     pub fn familienname_vereinheitlichen(&mut self, formen: &[String], neu: &str) -> Result<usize> {
-        let neu = neu.trim();
-        if neu.is_empty() {
-            return Err(Fehler::Ungueltig(
-                tr!(
-                    "Der Nachname darf nicht leer sein.",
-                    "The last name must not be empty."
-                )
-                .into(),
-            ));
-        }
-        self.transaktion(|s| {
-            let mut zahl = 0;
-            for alt in formen.iter().filter(|f| f.as_str() != neu) {
-                s.tx.execute(
-                    "UPDATE events SET name_original = (SELECT trim(vorname || ' ' || nachname) \
-                     FROM persons WHERE id = person_id) WHERE name_original IS NULL \
-                     AND person_id IN (SELECT id FROM persons WHERE nachname = ?1)",
-                    [alt],
-                )?;
-                zahl += s.tx.execute(
-                    "UPDATE persons SET nachname = ?1 WHERE nachname = ?2",
-                    params![neu, alt],
-                )?;
-            }
-            Ok(zahl)
-        })
+        self.transaktion(|s| familienname_in(s, formen, neu))
     }
 }
 

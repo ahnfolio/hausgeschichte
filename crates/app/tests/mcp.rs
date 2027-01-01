@@ -46,6 +46,8 @@ fn inhalt(d: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
     let mut l: Vec<_> = std::fs::read_dir(d)
         .unwrap()
         .map(|e| e.unwrap())
+        // wo die KI gerade ist, steht neben der Liste der Projekte
+        .filter(|e| e.file_name() != "ki-taetigkeit.json")
         .map(|e| (e.file_name(), std::fs::read(e.path()).unwrap()))
         .collect();
     l.sort();
@@ -62,17 +64,24 @@ fn begruessung_und_werkzeuge() {
     assert_eq!(a["result"]["protocolVersion"], "2025-11-25");
     let a = fragen(&q, "tools/list", json!({}));
     let l = a["result"]["tools"].as_array().unwrap();
-    assert_eq!(l.len(), 21);
+    assert_eq!(l.len(), 35);
     for w in l {
         let schreibt = [
             "beispiel_oeffnen",
+            "zeigen",
+            "durchgang_zuruecknehmen",
             "durchgang_beginnen",
             "quelle_eintragen",
             "fundstellen_eintragen",
             "eintrag_berichtigen",
             "aendern",
             "aenderung_zuruecknehmen",
+            "lesepult_einlesen",
             "vorschlagen",
+            "projekt_anlegen",
+            "tabelle_importieren",
+            "karte_importieren",
+            "exportieren",
         ]
         .contains(&w["name"].as_str().unwrap());
         assert_eq!(w["annotations"]["readOnlyHint"], !schreibt, "{w}");
@@ -201,6 +210,31 @@ fn suchen_nennt_haus_und_personen() {
     assert!(t.get("haus").is_none());
     let t = im_dorf(&q, "suchen", json!({"text": 102})).unwrap();
     assert_eq!(t["haus"], "102");
+    // auch im Wortlaut, mit Ort und Umfeld
+    let t = im_dorf(&q, "suchen", json!({"text": "scheuer"})).unwrap();
+    let s = &t["in_fundstellen"]["stellen"][0];
+    assert!(s["fundstelle"].is_i64() && s["wo"].is_string(), "{t}");
+}
+
+#[test]
+fn ein_jahr_im_ganzen_dorf() {
+    let (_d, q) = dorf();
+    let j = |a: Value| im_dorf(&q, "jahr_uebersicht", a);
+    let t = j(json!({"jahr": 1820, "hoechstens": 500})).unwrap();
+    assert!(t["insgesamt"].as_u64().unwrap() > 50, "{}", t["insgesamt"]);
+    let h = t["haeuser"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["nummer"] == "102")
+        .unwrap();
+    assert!(h.to_string().contains("Martin Falkner"), "{h}");
+    for w in h["gebaeude"].as_array().unwrap() {
+        assert!(w["jahr"].as_i64().is_none_or(|j| j <= 1820), "{w}");
+    }
+    assert_eq!(j(json!({"jahr": 1500})).unwrap()["insgesamt"], 0);
+    j(json!({"jahr": 12})).unwrap_err();
+    j(json!({})).unwrap_err();
 }
 
 #[test]
@@ -405,4 +439,50 @@ fn umgezogene_quelle_ist_gekennzeichnet() {
         let da = x["ins_lesepult_umgezogen"].is_string();
         assert_eq!(da, x["quelle"] == id, "{x}");
     }
+}
+
+/// Fassung 2026-07-28: keine Begrüßung, jede Anfrage nennt Fassung und Programm.
+#[test]
+fn ohne_begruessung() {
+    let (_d, q) = dorf();
+    let meta = |fassung: &str| {
+        json!({
+            "io.modelcontextprotocol/protocolVersion": fassung,
+            "io.modelcontextprotocol/clientInfo": {"name": "neu", "version": "1"},
+            "io.modelcontextprotocol/clientCapabilities": {},
+        })
+    };
+    let m = meta("2026-07-28");
+    let a = fragen(&q, "server/discover", json!({"_meta": m}));
+    let r = &a["result"];
+    assert_eq!(r["supportedVersions"], json!(["2026-07-28"]), "{a}");
+    assert!(r["capabilities"]["tools"].is_object());
+    for methode in ["server/discover", "tools/list"] {
+        let r = fragen(&q, methode, json!({"_meta": m}))["result"].clone();
+        assert_eq!(r["resultType"], "complete");
+        assert!(r["ttlMs"].is_u64() && r["cacheScope"].is_string());
+        let wer = &r["_meta"]["io.modelcontextprotocol/serverInfo"];
+        assert_eq!(wer["name"], "hausgeschichte");
+    }
+    let r = fragen(
+        &q,
+        "tools/call",
+        json!({"name": "projekte_auflisten", "arguments": {}, "_meta": m}),
+    );
+    assert_eq!(r["result"]["resultType"], "complete");
+    assert_eq!(*q.programm.borrow(), "neu");
+
+    let code = |methode: &str, p: Value| fragen(&q, methode, p)["error"]["code"].clone();
+    let f = fragen(&q, "tools/list", json!({"_meta": meta("2099-01-01")}));
+    assert_eq!(f["error"]["code"], -32022);
+    assert_eq!(f["error"]["data"]["requested"], "2099-01-01");
+    let halb = json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28"});
+    assert_eq!(code("tools/list", json!({"_meta": halb})), -32602);
+    assert_eq!(code("server/discover", json!({})), -32602);
+    for weg in ["ping", "initialize"] {
+        assert_eq!(code(weg, json!({"_meta": m})), -32601);
+    }
+    // die alten Fassungen gehen weiter wie bisher
+    let a = fragen(&q, "tools/list", json!({"_meta": {"progressToken": 1}}));
+    assert!(a["result"].get("resultType").is_none());
 }

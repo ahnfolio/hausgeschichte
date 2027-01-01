@@ -409,6 +409,12 @@ pub fn update(app: &mut App, m: Message) -> Task<Message> {
             }
             haus = Some(nr);
         }
+        Message::KarteStelle(mitte) => {
+            p.karten_sicht = KartenSicht {
+                zoom: ZOOM_HAUS,
+                mitte: Some(mitte),
+            };
+        }
         Message::KarteHausZu => {
             p.karte_haus = false;
             p.auswahl = None;
@@ -676,6 +682,8 @@ fn farben(z: Zustand, art: FlaechenArt) -> (Color, Option<Color>) {
 // ---------- Canvas ----------
 
 struct Kartenbild<'a> {
+    /// Wo eine KI gerade arbeitet
+    ki: Option<&'a crate::taetigkeit::Gezeigt>,
     plan: &'a PlanAnsicht,
     sicht: KartenSicht,
     schwebe: Option<i64>,
@@ -949,6 +957,21 @@ impl canvas::Program<Message> for Kartenbild<'_> {
             frame.stroke(
                 &weg,
                 Stroke::default().with_color(stil::BLAU).with_width(2.5),
+            );
+        }
+        // Hier arbeitet gerade eine KI
+        for f in self.plan.flaechen.iter().filter(|f| {
+            let nr = f.nr.as_deref().unwrap_or_default();
+            sichtbar(f)
+                && self
+                    .ki
+                    .is_some_and(|k| k.ist_haus(self.plan.plan.zaehlung_id, nr))
+        }) {
+            let weg = pfad(&a, f);
+            frame.fill(&weg, stil::VIOLETT_GRUND);
+            frame.stroke(
+                &weg,
+                Stroke::default().with_color(stil::VIOLETT).with_width(2.5),
             );
         }
         // Hervorhebung: gewählt zum Zuordnen, darüber die Fläche unter der Maus
@@ -1702,6 +1725,7 @@ pub fn teile<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Vec<Teil<'a>> {
         auswahl: p.karte_auswahl,
         setzen: p.karte_setzen.is_some(),
         daneben: daneben.map(|h| h.nr.as_str()),
+        ki: p.ki_taetigkeit.as_ref(),
         bearbeiten: &p.zeichnen,
     })
     .width(Length::Fill)

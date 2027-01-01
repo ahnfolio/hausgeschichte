@@ -37,6 +37,38 @@ fn umschalten_wirkt_sofort_und_bleibt() {
     let _ = app.update(Message::WorkspaceWaehlen(Workspace::Pruefen));
     assert!(simulator(app.view()).find("Source entries").is_ok());
 
+    // Die Anbindung für KI-Programme folgt der App: Meldungen englisch, Namen bleiben.
+    {
+        use hausgeschichte_app::mcp::{Quellen, dienen};
+        sprache::setzen(Sprache::Deutsch);
+        let q = Quellen {
+            zuletzt: Some(dir.path().join("zuletzt.json")),
+            systemsprache: Some(Sprache::Deutsch),
+            ..Default::default()
+        };
+        let ein = concat!(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"haus_lesen","arguments":{"projekt":"haselbronn","nummer":"999"}}}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":3,"method":"initialize","params":{}}"#,
+            "\n",
+        );
+        let mut aus = Vec::new();
+        dienen(&q, ein.as_bytes(), &mut aus).unwrap();
+        let aus = String::from_utf8(aus).unwrap();
+        for da in [
+            "List projects",
+            "haus_lesen",
+            "No house “999”",
+            "Start with projekte_auflisten",
+        ] {
+            assert!(aus.contains(da), "{da}");
+        }
+        assert!(!aus.contains("Projekte auflisten"));
+        assert_eq!(sprache::aktuell(), Sprache::Englisch);
+    }
+
     // „Wie das System“ folgt dem Rechner.
     let _ = app.update(Message::SpracheGewaehlt(SprachWahl::System));
     assert_eq!(sprache::aktuell(), Sprache::Deutsch);

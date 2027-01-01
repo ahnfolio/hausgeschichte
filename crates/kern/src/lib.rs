@@ -17,6 +17,7 @@ pub mod folge;
 pub mod gebaeude;
 pub mod gegenueber;
 pub mod hausnummer;
+pub mod jahr;
 pub mod karte;
 pub mod kennung;
 pub mod lesepult;
@@ -45,6 +46,7 @@ pub use export::{Export, als_json};
 pub use folge::{Beleg, Besitzer, belegt_haus};
 pub use gebaeude::{ErfasstesGebaeude, Wertgeschichte, wertgeschichte};
 pub use gegenueber::{Gegenueber, Hindernis, Merkmal, Verschiedene, Zeichen, Zelle};
+pub use jahr::{BesitzerImJahr, HausImJahr, ImJahr, WertImJahr};
 pub use karte::zeichnen::{NeueZeichnung, Zeichnung, ZeichnungAngaben, ZeichnungArt};
 pub use karte::{
     FlaechenArt, NeuerPlan, PlanAnsicht, PlanBeschriftung, PlanFlaeche, PlanImport, PlanInfo,
@@ -62,13 +64,13 @@ pub use schreiben::{
     EreignisId, FundstelleId, HausId, NeueFundstelle, NeuePerson, NeueQuelle, NeuesEreignis,
     NeuesGebaeude, PersonId, QuelleId, Schreiber,
 };
-pub use suche::{PersonTreffer, Treffer, TrefferArt};
+pub use suche::{Fundort, PersonTreffer, StellenTreffer, Treffer, TrefferArt};
 pub use ueber_haeuser::{
     Einschaetzung, HausKennung, Hinweis, KandidatPerson, NennungenImHaus, PersonAnsicht,
     PersonNennung, PersonVerweis, PersonenKandidat, Zeitraum,
 };
 pub use verlauf::Stand;
-pub use vorschlag::{KiAenderung, KiErgebnis, Vorschlag, VorschlagInhalt};
+pub use vorschlag::{KiAenderung, KiErgebnis, KiPruefregel, Vorschlag, VorschlagInhalt};
 pub use zaehlungen::{
     HausZuordnung, Reparatur, ZaehlungInfo, ZuordnungZeile, ZuordnungsStatus, ZuordnungsVorschlag,
 };

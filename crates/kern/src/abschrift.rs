@@ -9,10 +9,148 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::personen::{aehnlich, zusammenfuehren_in};
 use crate::zusatz::{alt_und_jung, generationen};
-use crate::{Fehler, Projekt, Result};
+use crate::{Fehler, Projekt, Result, Schreiber};
 
 /// Eine Person der Vorlage in einem Haus: Kennung, Vorname, Nachname, Vater.
 type Vorlage = (i64, String, String, Option<i64>);
+
+/// Siehe [`Projekt::abschrift_setzen`].
+pub(crate) fn abschrift_setzen_in(
+    s: &Schreiber,
+    quelle: i64,
+    original: Option<i64>,
+) -> Result<usize> {
+    if original == Some(quelle) {
+        return Err(Fehler::Ungueltig(
+            tr!(
+                "Eine Quelle kann nicht Abschrift von sich selbst sein.",
+                "A source cannot be a copy of itself."
+            )
+            .into(),
+        ));
+    }
+    let gens = generationen(&s.tx)?;
+    let da = |id: i64| -> Result<bool> {
+        Ok(s.tx
+            .query_row("SELECT 1 FROM sources WHERE id = ?1", [id], |_| Ok(()))
+            .optional()?
+            .is_some())
+    };
+    if !da(quelle)? || original.is_some_and(|o| !da(o).unwrap_or(false)) {
+        return Err(Fehler::Ungueltig(
+            tr!("Diese Quelle gibt es nicht.", "This source does not exist.").into(),
+        ));
+    }
+    let aus_lesepult: bool = s.tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM lesepult_baende WHERE source_id = ?1 OR source_id = ?2)",
+        params![quelle, original],
+        |r| r.get(0),
+    )?;
+    if original.is_some() && aus_lesepult {
+        return Err(Fehler::Ungueltig(
+                    tr!("Bei Quellen aus dem Lesepult geht das nicht: Personen würden ohne Nachfrage \
+                     zusammengeführt.", "This does not work with sources from Lesepult: persons would be merged without asking.")
+                        .into(),
+                ));
+    }
+    // kein Kreis: die Vorlage darf nicht selbst (mittelbar) Abschrift dieser Quelle sein
+    let mut weiter = original;
+    let mut schritte = 0;
+    while let Some(o) = weiter {
+        if o == quelle || schritte > 100 {
+            return Err(Fehler::Ungueltig(
+                tr!(
+                    "Die Vorlage ist schon eine Abschrift dieser Quelle.",
+                    "The original is already a copy of this source."
+                )
+                .into(),
+            ));
+        }
+        weiter =
+            s.tx.query_row(
+                "SELECT abschrift_von FROM sources WHERE id = ?1",
+                [o],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        schritte += 1;
+    }
+    s.tx.execute(
+        "UPDATE sources SET abschrift_von = ?1 WHERE id = ?2",
+        params![original, quelle],
+    )?;
+    let Some(original) = original else {
+        return Ok(0);
+    };
+
+    // Personen, deren Nennungen alle aus der Abschrift stammen, mit ihren Häusern
+    let mut stmt = s.tx.prepare(
+        "SELECT DISTINCT e.person_id, e.haus_id, p.vorname, p.nachname, p.vater_id \
+                 FROM events e JOIN persons p ON p.id = e.person_id \
+                 JOIN event_citations ec ON ec.event_id = e.id \
+                 JOIN citations c ON c.id = ec.citation_id \
+                 WHERE c.source_id = ?1 AND e.haus_id IS NOT NULL AND NOT EXISTS ( \
+                   SELECT 1 FROM events e2 JOIN event_citations ec2 ON ec2.event_id = e2.id \
+                   JOIN citations c2 ON c2.id = ec2.citation_id \
+                   WHERE e2.person_id = e.person_id AND c2.source_id != ?1) \
+                 ORDER BY e.person_id",
+    )?;
+    type Zeile = (i64, i64, String, String, Option<i64>);
+    let nur_abschrift: Vec<Zeile> = stmt
+        .query_map([quelle], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    drop(stmt);
+    let verschieden: HashSet<(i64, i64)> =
+        s.tx.prepare("SELECT a, b FROM personen_verschieden")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+    let mut stmt = s.tx.prepare(
+        "SELECT DISTINCT p.id, p.vorname, p.nachname, p.vater_id FROM events e \
+                 JOIN persons p ON p.id = e.person_id \
+                 JOIN event_citations ec ON ec.event_id = e.id \
+                 JOIN citations c ON c.id = ec.citation_id \
+                 WHERE c.source_id = ?1 AND e.haus_id = ?2",
+    )?;
+    let mut vorlage: HashMap<i64, Vec<Vorlage>> = HashMap::new();
+    let mut zusammen: Vec<(i64, i64)> = Vec::new();
+    let mut weg: HashSet<i64> = HashSet::new();
+    for (person, haus, vor, nach, vater) in &nur_abschrift {
+        if weg.contains(person) {
+            continue;
+        }
+        if !vorlage.contains_key(haus) {
+            let liste = stmt
+                .query_map(params![original, haus], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            vorlage.insert(*haus, liste);
+        }
+        let passend: Vec<i64> = vorlage[haus]
+            .iter()
+            .filter(|(o, ov, on, ovater)| {
+                aehnlich(&(vor.clone(), nach.clone()), &(ov.clone(), on.clone()))
+                    && !verschieden.contains(&(*o.min(person), *o.max(person)))
+                    && *ovater != Some(*person)
+                    && *vater != Some(*o)
+                    && !alt_und_jung(gens.get(o).copied(), gens.get(person).copied())
+            })
+            .map(|x| x.0)
+            .collect();
+        if let [o] = passend[..] {
+            zusammen.push((o, *person));
+            weg.insert(*person);
+        }
+    }
+    drop(stmt);
+    for (behalten, o) in &zusammen {
+        zusammenfuehren_in(s, *behalten, *o)?;
+    }
+    Ok(zusammen.len())
+}
 
 impl Projekt {
     /// Markiert `quelle` als Abschrift von `original` (`None` hebt die Markierung auf) und
@@ -22,132 +160,7 @@ impl Projekt {
     /// Schreibweise der Abschrift bleibt in jeder Nennung. Gibt die Zahl der zusammengeführten
     /// Personen zurück.
     pub fn abschrift_setzen(&mut self, quelle: i64, original: Option<i64>) -> Result<usize> {
-        if original == Some(quelle) {
-            return Err(Fehler::Ungueltig(
-                tr!(
-                    "Eine Quelle kann nicht Abschrift von sich selbst sein.",
-                    "A source cannot be a copy of itself."
-                )
-                .into(),
-            ));
-        }
-        let gens = generationen(&self.conn)?;
-        self.transaktion(|s| {
-            let da = |id: i64| -> Result<bool> {
-                Ok(s.tx
-                    .query_row("SELECT 1 FROM sources WHERE id = ?1", [id], |_| Ok(()))
-                    .optional()?
-                    .is_some())
-            };
-            if !da(quelle)? || original.is_some_and(|o| !da(o).unwrap_or(false)) {
-                return Err(Fehler::Ungueltig(tr!("Diese Quelle gibt es nicht.", "This source does not exist.").into()));
-            }
-            let aus_lesepult: bool = s.tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM lesepult_baende WHERE source_id = ?1 OR source_id = ?2)",
-                params![quelle, original],
-                |r| r.get(0),
-            )?;
-            if original.is_some() && aus_lesepult {
-                return Err(Fehler::Ungueltig(
-                    tr!("Bei Quellen aus dem Lesepult geht das nicht: Personen würden ohne Nachfrage \
-                     zusammengeführt.", "This does not work with sources from Lesepult: persons would be merged without asking.")
-                        .into(),
-                ));
-            }
-            // kein Kreis: die Vorlage darf nicht selbst (mittelbar) Abschrift dieser Quelle sein
-            let mut weiter = original;
-            let mut schritte = 0;
-            while let Some(o) = weiter {
-                if o == quelle || schritte > 100 {
-                    return Err(Fehler::Ungueltig(
-                        tr!("Die Vorlage ist schon eine Abschrift dieser Quelle.", "The original is already a copy of this source.").into(),
-                    ));
-                }
-                weiter =
-                    s.tx.query_row(
-                        "SELECT abschrift_von FROM sources WHERE id = ?1",
-                        [o],
-                        |r| r.get(0),
-                    )
-                    .optional()?
-                    .flatten();
-                schritte += 1;
-            }
-            s.tx.execute(
-                "UPDATE sources SET abschrift_von = ?1 WHERE id = ?2",
-                params![original, quelle],
-            )?;
-            let Some(original) = original else {
-                return Ok(0);
-            };
-
-            // Personen, deren Nennungen alle aus der Abschrift stammen, mit ihren Häusern
-            let mut stmt = s.tx.prepare(
-                "SELECT DISTINCT e.person_id, e.haus_id, p.vorname, p.nachname, p.vater_id \
-                 FROM events e JOIN persons p ON p.id = e.person_id \
-                 JOIN event_citations ec ON ec.event_id = e.id \
-                 JOIN citations c ON c.id = ec.citation_id \
-                 WHERE c.source_id = ?1 AND e.haus_id IS NOT NULL AND NOT EXISTS ( \
-                   SELECT 1 FROM events e2 JOIN event_citations ec2 ON ec2.event_id = e2.id \
-                   JOIN citations c2 ON c2.id = ec2.citation_id \
-                   WHERE e2.person_id = e.person_id AND c2.source_id != ?1) \
-                 ORDER BY e.person_id",
-            )?;
-            type Zeile = (i64, i64, String, String, Option<i64>);
-            let nur_abschrift: Vec<Zeile> = stmt
-                .query_map([quelle], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-                })?
-                .collect::<rusqlite::Result<_>>()?;
-            drop(stmt);
-            let verschieden: HashSet<(i64, i64)> =
-                s.tx.prepare("SELECT a, b FROM personen_verschieden")?
-                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                    .collect::<rusqlite::Result<_>>()?;
-            let mut stmt = s.tx.prepare(
-                "SELECT DISTINCT p.id, p.vorname, p.nachname, p.vater_id FROM events e \
-                 JOIN persons p ON p.id = e.person_id \
-                 JOIN event_citations ec ON ec.event_id = e.id \
-                 JOIN citations c ON c.id = ec.citation_id \
-                 WHERE c.source_id = ?1 AND e.haus_id = ?2",
-            )?;
-            let mut vorlage: HashMap<i64, Vec<Vorlage>> = HashMap::new();
-            let mut zusammen: Vec<(i64, i64)> = Vec::new();
-            let mut weg: HashSet<i64> = HashSet::new();
-            for (person, haus, vor, nach, vater) in &nur_abschrift {
-                if weg.contains(person) {
-                    continue;
-                }
-                if !vorlage.contains_key(haus) {
-                    let liste = stmt
-                        .query_map(params![original, haus], |r| {
-                            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                        })?
-                        .collect::<rusqlite::Result<_>>()?;
-                    vorlage.insert(*haus, liste);
-                }
-                let passend: Vec<i64> = vorlage[haus]
-                    .iter()
-                    .filter(|(o, ov, on, ovater)| {
-                        aehnlich(&(vor.clone(), nach.clone()), &(ov.clone(), on.clone()))
-                            && !verschieden.contains(&(*o.min(person), *o.max(person)))
-                            && *ovater != Some(*person)
-                            && *vater != Some(*o)
-                            && !alt_und_jung(gens.get(o).copied(), gens.get(person).copied())
-                    })
-                    .map(|x| x.0)
-                    .collect();
-                if let [o] = passend[..] {
-                    zusammen.push((o, *person));
-                    weg.insert(*person);
-                }
-            }
-            drop(stmt);
-            for (behalten, o) in &zusammen {
-                zusammenfuehren_in(s, *behalten, *o)?;
-            }
-            Ok(zusammen.len())
-        })
+        self.transaktion(|s| abschrift_setzen_in(s, quelle, original))
     }
 }
 

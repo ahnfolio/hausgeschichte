@@ -200,8 +200,8 @@ fn suchen(wunsch: bool, datei: &'static str) -> Task<Message> {
     )
 }
 
-/// Öffnet eine Internetseite im Browser.
-fn seite_oeffnen(seite: &str) -> Result<(), String> {
+/// Öffnet eine Internetseite im Browser oder einen Ordner.
+pub(crate) fn seite_oeffnen(seite: &str) -> Result<(), String> {
     let programm = if cfg!(target_os = "macos") {
         "open"
     } else if cfg!(windows) {

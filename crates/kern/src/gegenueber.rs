@@ -316,6 +316,20 @@ fn verschiedene_paare(conn: &Connection) -> Result<HashSet<(i64, i64)>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
+/// Siehe [`Projekt::verschieden_aufheben`].
+pub(crate) fn verschieden_aufheben_in(s: &crate::Schreiber, personen: &[i64]) -> Result<()> {
+    for (i, a) in personen.iter().enumerate() {
+        for b in &personen[i + 1..] {
+            let (a, b) = paar(*a, *b);
+            s.tx.execute(
+                "DELETE FROM personen_verschieden WHERE a = ?1 AND b = ?2",
+                params![a, b],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 impl Projekt {
     /// Stellt diese Personen nebeneinander, in der gegebenen Reihenfolge. Wen es nicht (mehr)
     /// gibt, der fehlt.
@@ -510,18 +524,7 @@ impl Projekt {
 
     /// Nimmt „verschieden“ zwischen diesen Personen zurück; sie werden wieder verglichen.
     pub fn verschieden_aufheben(&mut self, personen: &[i64]) -> Result<()> {
-        self.transaktion(|s| {
-            for (i, a) in personen.iter().enumerate() {
-                for b in &personen[i + 1..] {
-                    let (a, b) = paar(*a, *b);
-                    s.tx.execute(
-                        "DELETE FROM personen_verschieden WHERE a = ?1 AND b = ?2",
-                        params![a, b],
-                    )?;
-                }
-            }
-            Ok(())
-        })
+        self.transaktion(|s| verschieden_aufheben_in(s, personen))
     }
 }
 

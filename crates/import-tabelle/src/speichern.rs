@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use kern::{Fehler, NeueFundstelle, NeuePerson, NeueQuelle, NeuesEreignis, Projekt};
+use kern::{Fehler, NeueFundstelle, NeuePerson, NeueQuelle, NeuesEreignis, Projekt, Schreiber};
 
 use crate::eintraege::Eintrag;
 
@@ -30,6 +30,16 @@ pub fn speichern(
     zaehlung: Option<i64>,
     eintraege: &[Eintrag],
 ) -> kern::Result<Zaehler> {
+    projekt.transaktion(|s| speichern_in(s, quelle, zaehlung, eintraege))
+}
+
+/// Wie [`speichern`], in einer laufenden Transaktion.
+pub fn speichern_in(
+    s: &Schreiber,
+    quelle: &NeueQuelle,
+    zaehlung: Option<i64>,
+    eintraege: &[Eintrag],
+) -> kern::Result<Zaehler> {
     if quelle.titel.trim().is_empty() {
         return Err(Fehler::Ungueltig(
             tr!(
@@ -53,75 +63,73 @@ pub fn speichern(
         typ: quelle.typ.clone().or_else(|| Some(QUELLENTYP.into())),
         ..quelle.clone()
     };
-    projekt.transaktion(|s| {
-        let q = s.quelle_anlegen(&quelle)?;
-        if let Some(z) = zaehlung {
-            s.quelle_in_zaehlung(q, z)?;
-        }
-        let zaehlung = s.quelle_zaehlung(q)?;
-        let mut z = Zaehler {
-            quelle: q.0,
-            ..Default::default()
+    let q = s.quelle_anlegen(&quelle)?;
+    if let Some(z) = zaehlung {
+        s.quelle_in_zaehlung(q, z)?;
+    }
+    let zaehlung = s.quelle_zaehlung(q)?;
+    let mut z = Zaehler {
+        quelle: q.0,
+        ..Default::default()
+    };
+    let mut haeuser = HashSet::new();
+    let mut personen = HashSet::new();
+    for e in eintraege {
+        let haus = match &e.haus {
+            Some(nr) => Some(s.haus_in(zaehlung, nr)?),
+            None => None,
         };
-        let mut haeuser = HashSet::new();
-        let mut personen = HashSet::new();
-        for e in eintraege {
-            let haus = match &e.haus {
-                Some(nr) => Some(s.haus_in(zaehlung, nr)?),
-                None => None,
-            };
-            if let Some(h) = haus {
-                haeuser.insert(h.0);
-            }
-            let f = s.fundstelle_anlegen(&NeueFundstelle {
-                quelle: q,
-                haus,
-                angabe: e.stelle.clone(),
-                originaltext: Some(e.original.clone()),
-                zeilen: Some(e.zeilen),
-                pruefgruende: e.pruefgruende.clone(),
-                lage: None,
-                bemerkung: e.bemerkung.clone(),
-            })?;
-            z.fundstellen += 1;
-            if !e.pruefgruende.is_empty() {
-                z.pruefen += 1;
-            }
-            for (i, n) in e.nennungen.iter().enumerate() {
-                let neu = NeuePerson {
-                    vorname: n.vorname.clone(),
-                    nachname: n.nachname.clone(),
-                    // „sen.“ und „jun.“ trennen gleichnamige Personen im Haus
-                    zusatz: n.zusatz.clone(),
-                    ..Default::default()
-                };
-                let p = match haus {
-                    Some(h) => s.person_im_haus(h, &neu)?,
-                    None => s.person_anlegen(&neu)?,
-                };
-                personen.insert(p.0);
-                s.ereignis_anlegen(
-                    &NeuesEreignis {
-                        person: p,
-                        haus,
-                        typ: n.rolle.clone(),
-                        jahr: n.jahr,
-                        datum_text: n.datum_text.clone(),
-                        datum: n.datum.clone(),
-                        reihenfolge: Some(i as u32 + 1),
-                        name_original: Some(n.name_original.clone()),
-                        beruf: n.beruf.clone(),
-                        zusatz: n.zusatz.clone(),
-                        notizen: None,
-                        folge: n.folge,
-                    },
-                    f,
-                )?;
-            }
-            z.gebaeude += s.gebaeude_erfassen(f, haus, &e.gebaeude)?;
+        if let Some(h) = haus {
+            haeuser.insert(h.0);
         }
-        z.haeuser = haeuser.len() as u64;
-        z.personen = personen.len() as u64;
-        Ok(z)
-    })
+        let f = s.fundstelle_anlegen(&NeueFundstelle {
+            quelle: q,
+            haus,
+            angabe: e.stelle.clone(),
+            originaltext: Some(e.original.clone()),
+            zeilen: Some(e.zeilen),
+            pruefgruende: e.pruefgruende.clone(),
+            lage: None,
+            bemerkung: e.bemerkung.clone(),
+        })?;
+        z.fundstellen += 1;
+        if !e.pruefgruende.is_empty() {
+            z.pruefen += 1;
+        }
+        for (i, n) in e.nennungen.iter().enumerate() {
+            let neu = NeuePerson {
+                vorname: n.vorname.clone(),
+                nachname: n.nachname.clone(),
+                // „sen.“ und „jun.“ trennen gleichnamige Personen im Haus
+                zusatz: n.zusatz.clone(),
+                ..Default::default()
+            };
+            let p = match haus {
+                Some(h) => s.person_im_haus(h, &neu)?,
+                None => s.person_anlegen(&neu)?,
+            };
+            personen.insert(p.0);
+            s.ereignis_anlegen(
+                &NeuesEreignis {
+                    person: p,
+                    haus,
+                    typ: n.rolle.clone(),
+                    jahr: n.jahr,
+                    datum_text: n.datum_text.clone(),
+                    datum: n.datum.clone(),
+                    reihenfolge: Some(i as u32 + 1),
+                    name_original: Some(n.name_original.clone()),
+                    beruf: n.beruf.clone(),
+                    zusatz: n.zusatz.clone(),
+                    notizen: None,
+                    folge: n.folge,
+                },
+                f,
+            )?;
+        }
+        z.gebaeude += s.gebaeude_erfassen(f, haus, &e.gebaeude)?;
+    }
+    z.haeuser = haeuser.len() as u64;
+    z.personen = personen.len() as u64;
+    Ok(z)
 }

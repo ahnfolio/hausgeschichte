@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::folge::ereignisse_daneben;
 use crate::kennung::{Uebergang, kennung_weitergeben};
@@ -40,7 +40,7 @@ impl ZuordnungsStatus {
         }
     }
 
-    fn aus_text(t: &str) -> ZuordnungsStatus {
+    pub fn aus_text(t: &str) -> ZuordnungsStatus {
         match t {
             "sicher" => ZuordnungsStatus::Sicher,
             "abgelehnt" => ZuordnungsStatus::Abgelehnt,
@@ -150,6 +150,87 @@ struct Glied {
     nach: HashMap<String, String>,
 }
 
+/// Siehe [`Projekt::quelle_verschieben`].
+pub(crate) fn quelle_verschieben_in(s: &Schreiber, quelle: i64, zaehlung: i64) -> Result<()> {
+    let da: Option<i64> =
+        s.tx.query_row("SELECT id FROM zaehlungen WHERE id = ?1", [zaehlung], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if da.is_none() {
+        return Err(Fehler::Ungueltig(
+            tr!(
+                "Diese Zählung gibt es nicht.",
+                "This numbering does not exist."
+            )
+            .into(),
+        ));
+    }
+    let aus_lesepult: bool = s.tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM lesepult_baende WHERE source_id = ?1)",
+        [quelle],
+        |r| r.get(0),
+    )?;
+    if aus_lesepult {
+        return Err(Fehler::Ungueltig(
+                    tr!("Diese Quelle kommt aus dem Lesepult. Dort steht bei jedem Eintrag, zu welcher \
+                     Zählung sein Haus gehört.", "This source comes from Lesepult. There, every entry states which numbering its house belongs to.")
+                        .into(),
+                ));
+    }
+    let vorher = s.quelle_zaehlung(crate::QuelleId(quelle))?;
+    // Personen dieser Quelle, die nur in einem Haus stehen: so legt sie der Import an
+    let mut stmt = s.tx.prepare(
+        "SELECT e.person_id FROM events e WHERE e.haus_id IS NOT NULL AND e.person_id IN \
+                 (SELECT x.person_id FROM events x JOIN event_citations ec ON ec.event_id = x.id \
+                  JOIN citations c ON c.id = ec.citation_id WHERE c.source_id = ?1) \
+                 GROUP BY e.person_id HAVING count(DISTINCT e.haus_id) = 1",
+    )?;
+    let einzeln: Vec<i64> = stmt
+        .query_map([quelle], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    drop(stmt);
+    s.quelle_in_zaehlung(crate::QuelleId(quelle), zaehlung)?;
+    let mut stmt = s.tx.prepare(
+        "SELECT c.id, h.hausnummer FROM citations c JOIN houses h ON h.id = c.haus_id \
+                 WHERE c.source_id = ?1",
+    )?;
+    let liste: Vec<(i64, String)> = stmt
+        .query_map([quelle], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    drop(stmt);
+    for (fundstelle, nr) in liste {
+        let haus = s.haus_in(zaehlung, &nr)?;
+        s.tx.execute(
+            "UPDATE citations SET haus_id = ?1 WHERE id = ?2",
+            params![haus.0, fundstelle],
+        )?;
+        s.tx.execute(
+            "UPDATE events SET haus_id = ?1 WHERE id IN \
+                     (SELECT event_id FROM event_citations WHERE citation_id = ?2)",
+            params![haus.0, fundstelle],
+        )?;
+        s.tx.execute(
+            "UPDATE buildings SET haus_id = ?1 WHERE citation_id = ?2",
+            params![haus.0, fundstelle],
+        )?;
+    }
+    if vorher != zaehlung {
+        for p in einzeln {
+            nach_verschieben_trennen(s, p, zaehlung)?;
+        }
+    }
+    crate::erfassen::aufraeumen(s)?;
+    s.tx.execute(
+        "DELETE FROM zaehlungen WHERE id NOT IN (SELECT zaehlung_id FROM sources) \
+                 AND id NOT IN (SELECT zaehlung_id FROM houses) \
+                 AND id NOT IN (SELECT zaehlung_id FROM plaene) \
+                 AND (SELECT count(*) FROM zaehlungen) > 1",
+        [],
+    )?;
+    Ok(())
+}
+
 impl Projekt {
     /// Alle Zählungen mit Zahl der Quellen und Häuser.
     pub fn zaehlungen(&self) -> Result<Vec<ZaehlungInfo>> {
@@ -182,30 +263,7 @@ impl Projekt {
         von: Option<i32>,
         bis: Option<i32>,
     ) -> Result<i64> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(Fehler::Ungueltig(
-                tr!(
-                    "Bitte der Zählung einen Namen geben.",
-                    "Please give the numbering a name."
-                )
-                .into(),
-            ));
-        }
-        if let Some(id) = self
-            .conn
-            .query_row("SELECT id FROM zaehlungen WHERE name = ?1", [name], |r| {
-                r.get(0)
-            })
-            .optional()?
-        {
-            return Ok(id);
-        }
-        self.conn.execute(
-            "INSERT INTO zaehlungen (name, von, bis) VALUES (?1, ?2, ?3)",
-            params![name, von, bis],
-        )?;
-        Ok(self.conn.last_insert_rowid())
+        zaehlung_anlegen_in(&self.conn, name, von, bis)
     }
 
     /// Kennung des Hauses mit dieser Nummer in einer Zählung.
@@ -231,79 +289,7 @@ impl Projekt {
     /// Bleibt dabei nichts zurück, wird sie mit dieser Person im Zielhaus zusammengeführt;
     /// so ergeben B VII 4 und B VII 5 nacheinander verschoben wieder eine Person.
     pub fn quelle_verschieben(&mut self, quelle: i64, zaehlung: i64) -> Result<()> {
-        self.transaktion(|s| {
-            let da: Option<i64> =
-                s.tx.query_row("SELECT id FROM zaehlungen WHERE id = ?1", [zaehlung], |r| {
-                    r.get(0)
-                })
-                .optional()?;
-            if da.is_none() {
-                return Err(Fehler::Ungueltig(tr!("Diese Zählung gibt es nicht.", "This numbering does not exist.").into()));
-            }
-            let aus_lesepult: bool = s.tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM lesepult_baende WHERE source_id = ?1)",
-                [quelle],
-                |r| r.get(0),
-            )?;
-            if aus_lesepult {
-                return Err(Fehler::Ungueltig(
-                    tr!("Diese Quelle kommt aus dem Lesepult. Dort steht bei jedem Eintrag, zu welcher \
-                     Zählung sein Haus gehört.", "This source comes from Lesepult. There, every entry states which numbering its house belongs to.")
-                        .into(),
-                ));
-            }
-            let vorher = s.quelle_zaehlung(crate::QuelleId(quelle))?;
-            // Personen dieser Quelle, die nur in einem Haus stehen: so legt sie der Import an
-            let mut stmt = s.tx.prepare(
-                "SELECT e.person_id FROM events e WHERE e.haus_id IS NOT NULL AND e.person_id IN \
-                 (SELECT x.person_id FROM events x JOIN event_citations ec ON ec.event_id = x.id \
-                  JOIN citations c ON c.id = ec.citation_id WHERE c.source_id = ?1) \
-                 GROUP BY e.person_id HAVING count(DISTINCT e.haus_id) = 1",
-            )?;
-            let einzeln: Vec<i64> = stmt
-                .query_map([quelle], |r| r.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            drop(stmt);
-            s.quelle_in_zaehlung(crate::QuelleId(quelle), zaehlung)?;
-            let mut stmt = s.tx.prepare(
-                "SELECT c.id, h.hausnummer FROM citations c JOIN houses h ON h.id = c.haus_id \
-                 WHERE c.source_id = ?1",
-            )?;
-            let liste: Vec<(i64, String)> = stmt
-                .query_map([quelle], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            drop(stmt);
-            for (fundstelle, nr) in liste {
-                let haus = s.haus_in(zaehlung, &nr)?;
-                s.tx.execute(
-                    "UPDATE citations SET haus_id = ?1 WHERE id = ?2",
-                    params![haus.0, fundstelle],
-                )?;
-                s.tx.execute(
-                    "UPDATE events SET haus_id = ?1 WHERE id IN \
-                     (SELECT event_id FROM event_citations WHERE citation_id = ?2)",
-                    params![haus.0, fundstelle],
-                )?;
-                s.tx.execute(
-                    "UPDATE buildings SET haus_id = ?1 WHERE citation_id = ?2",
-                    params![haus.0, fundstelle],
-                )?;
-            }
-            if vorher != zaehlung {
-                for p in einzeln {
-                    nach_verschieben_trennen(s, p, zaehlung)?;
-                }
-            }
-            crate::erfassen::aufraeumen(s)?;
-            s.tx.execute(
-                "DELETE FROM zaehlungen WHERE id NOT IN (SELECT zaehlung_id FROM sources) \
-                 AND id NOT IN (SELECT zaehlung_id FROM houses) \
-                 AND id NOT IN (SELECT zaehlung_id FROM plaene) \
-                 AND (SELECT count(*) FROM zaehlungen) > 1",
-                [],
-            )?;
-            Ok(())
-        })
+        self.transaktion(|s| quelle_verschieben_in(s, quelle, zaehlung))
     }
 
     /// Repariert Dateien aus der Zeit, als `quelle_verschieben` Personen nicht trennte: Eine
@@ -351,22 +337,7 @@ impl Projekt {
         status: ZuordnungsStatus,
         begruendung: Option<&str>,
     ) -> Result<()> {
-        if haus == ziel {
-            return Err(Fehler::Ungueltig(
-                tr!(
-                    "Ein Haus kann nicht sich selbst zugeordnet werden.",
-                    "A house cannot be assigned to itself."
-                )
-                .into(),
-            ));
-        }
-        self.conn.execute(
-            "INSERT INTO haus_zuordnungen (haus_id, ziel_id, status, begruendung) VALUES (?1, ?2, ?3, ?4) \
-             ON CONFLICT (haus_id, ziel_id) DO UPDATE SET status = excluded.status, \
-             begruendung = coalesce(excluded.begruendung, haus_zuordnungen.begruendung)",
-            params![haus, ziel, status.als_text(), begruendung],
-        )?;
-        Ok(())
+        zuordnung_setzen_in(&self.conn, haus, ziel, status, begruendung)
     }
 
     /// Ändert den Status einer Zuordnung.
@@ -424,142 +395,15 @@ impl Projekt {
         Ok(liste)
     }
 
-    fn folge(&self, zaehlung: i64) -> Result<Vec<Glied>> {
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT h.id, h.hausnummer, p.vorname, p.nachname FROM houses h \
-             LEFT JOIN events e ON e.haus_id = h.id \
-             AND e.id NOT IN ({}) LEFT JOIN persons p ON p.id = e.person_id \
-             WHERE h.zaehlung_id = ?1 AND EXISTS (SELECT 1 FROM citations c WHERE c.haus_id = h.id \
-             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen_daneben)) \
-             ORDER BY h.sortierung, h.hausnummer, h.id",
-            ereignisse_daneben()
-        ))?;
-        let mut folge: Vec<Glied> = Vec::new();
-        let mut zeilen = stmt.query([zaehlung])?;
-        while let Some(z) = zeilen.next()? {
-            let id: i64 = z.get(0)?;
-            if folge.last().is_none_or(|g| g.id != id) {
-                folge.push(Glied {
-                    id,
-                    nr: z.get(1)?,
-                    voll: HashMap::new(),
-                    nach: HashMap::new(),
-                });
-            }
-            let (Some(vor), Some(nach)) = (
-                z.get::<_, Option<String>>(2)?,
-                z.get::<_, Option<String>>(3)?,
-            ) else {
-                continue;
-            };
-            let nach_s = schluessel(&nach);
-            if nach_s.chars().count() < 3 {
-                continue;
-            }
-            let g = folge.last_mut().expect("eben angelegt");
-            if !vor.trim().is_empty() {
-                g.voll.insert(
-                    format!(
-                        "{} {nach_s}",
-                        schluessel(vor.split_whitespace().next().unwrap_or(""))
-                    ),
-                    format!("{} {}", vor.trim(), nach.trim()),
-                );
-            }
-            g.nach.insert(nach_s, nach.trim().to_string());
-        }
-        Ok(folge)
-    }
-
     /// Schlägt Paare alt → neu vor: Abgleich der beiden Hausfolgen (Reihenfolge bleibt, Lücken
     /// erlaubt). Gemeinsame volle Namen zählen doppelt, seltene mehr als häufige.
     pub fn zuordnung_vorschlagen(&self, alt: i64, neu: i64) -> Result<Vec<ZuordnungsVorschlag>> {
-        let a = self.folge(alt)?;
-        let b = self.folge(neu)?;
-        let mut haeufig: HashMap<&str, f64> = HashMap::new();
-        for g in a.iter().chain(b.iter()) {
-            for k in g.voll.keys().chain(g.nach.keys()) {
-                *haeufig.entry(k.as_str()).or_default() += 1.0;
-            }
-        }
-        let wert = |x: &Glied, y: &Glied| -> (f64, Vec<String>) {
-            let mut w = 0.0;
-            let mut belege = Vec::new();
-            let mut nach_belegt: HashSet<&str> = HashSet::new();
-            for (k, anzeige) in &x.voll {
-                if y.voll.contains_key(k) {
-                    w += 2.0 / haeufig[k.as_str()];
-                    belege.push(anzeige.clone());
-                    if let Some(n) = k.split(' ').next_back() {
-                        nach_belegt.insert(n);
-                    }
-                }
-            }
-            for (k, anzeige) in &x.nach {
-                if y.nach.contains_key(k) && !nach_belegt.contains(k.as_str()) {
-                    w += 1.0 / haeufig[k.as_str()];
-                    belege.push(anzeige.clone());
-                }
-            }
-            belege.sort();
-            (w, belege)
-        };
-        const LUECKE: f64 = -0.15;
-        const FEHLER: f64 = -0.2;
-        let (n, m) = (a.len(), b.len());
-        let mut f = vec![vec![0.0f64; m + 1]; n + 1];
-        for (i, zeile) in f.iter_mut().enumerate() {
-            zeile[0] = i as f64 * LUECKE;
-        }
-        for (j, x) in f[0].iter_mut().enumerate() {
-            *x = j as f64 * LUECKE;
-        }
-        let treffer = |i: usize, j: usize| {
-            let w = wert(&a[i], &b[j]).0;
-            if w > 0.0 { w * 3.0 } else { FEHLER }
-        };
-        for i in 1..=n {
-            for j in 1..=m {
-                f[i][j] = (f[i - 1][j - 1] + treffer(i - 1, j - 1))
-                    .max(f[i - 1][j] + LUECKE)
-                    .max(f[i][j - 1] + LUECKE);
-            }
-        }
-        let (mut i, mut j) = (n, m);
-        let mut paare = Vec::new();
-        while i > 0 && j > 0 {
-            if (f[i][j] - (f[i - 1][j - 1] + treffer(i - 1, j - 1))).abs() < 1e-9 {
-                let (w, belege) = wert(&a[i - 1], &b[j - 1]);
-                if w > 0.0 {
-                    paare.push(ZuordnungsVorschlag {
-                        alt_id: a[i - 1].id,
-                        neu_id: b[j - 1].id,
-                        alt: a[i - 1].nr.clone(),
-                        neu: b[j - 1].nr.clone(),
-                        belege,
-                        gewicht: w,
-                    });
-                }
-                i -= 1;
-                j -= 1;
-            } else if (f[i][j] - (f[i - 1][j] + LUECKE)).abs() < 1e-9 {
-                i -= 1;
-            } else {
-                j -= 1;
-            }
-        }
-        paare.reverse();
-        Ok(paare)
+        zuordnung_vorschlagen_in(&self.conn, alt, neu)
     }
 
     /// Bestätigt alle offenen Vorschläge zwischen zwei Zählungen; abgelehnte bleiben abgelehnt.
     pub fn vorschlaege_bestaetigen(&mut self, alt: i64, neu: i64) -> Result<usize> {
-        Ok(self.conn.execute(
-            "UPDATE haus_zuordnungen SET status = 'sicher' WHERE status = 'vorschlag' \
-             AND haus_id IN (SELECT id FROM houses WHERE zaehlung_id = ?1) \
-             AND ziel_id IN (SELECT id FROM houses WHERE zaehlung_id = ?2)",
-            params![alt, neu],
-        )?)
+        vorschlaege_bestaetigen_in(&self.conn, alt, neu)
     }
 
     /// Speichert Vorschläge als Zuordnungen mit Status „vorschlag“; vorhandene bleiben unberührt.
@@ -571,18 +415,227 @@ impl Projekt {
         vorschlaege: &[ZuordnungsVorschlag],
     ) -> Result<usize> {
         let _ = (alt, neu);
-        self.transaktion(|s| {
-            let mut n = 0;
-            for v in vorschlaege {
-                n += s.tx.execute(
-                    "INSERT OR IGNORE INTO haus_zuordnungen (haus_id, ziel_id, status, begruendung) \
-                     VALUES (?1, ?2, 'vorschlag', ?3)",
-                    params![v.alt_id, v.neu_id, format!("Belege: {}", v.belege.join(", "))],
-                )?;
-            }
-            Ok(n)
-        })
+        self.transaktion(|s| vorschlaege_speichern_in(&s.tx, vorschlaege))
     }
+}
+
+/// Siehe [`Projekt::zaehlung_anlegen`].
+pub(crate) fn zaehlung_anlegen_in(
+    conn: &Connection,
+    name: &str,
+    von: Option<i32>,
+    bis: Option<i32>,
+) -> Result<i64> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(Fehler::Ungueltig(
+            tr!(
+                "Bitte der Zählung einen Namen geben.",
+                "Please give the numbering a name."
+            )
+            .into(),
+        ));
+    }
+    if let Some(id) = conn
+        .query_row("SELECT id FROM zaehlungen WHERE name = ?1", [name], |r| {
+            r.get(0)
+        })
+        .optional()?
+    {
+        return Ok(id);
+    }
+    conn.execute(
+        "INSERT INTO zaehlungen (name, von, bis) VALUES (?1, ?2, ?3)",
+        params![name, von, bis],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Siehe [`Projekt::zuordnung_setzen`].
+pub(crate) fn zuordnung_setzen_in(
+    conn: &Connection,
+    haus: i64,
+    ziel: i64,
+    status: ZuordnungsStatus,
+    begruendung: Option<&str>,
+) -> Result<()> {
+    if haus == ziel {
+        return Err(Fehler::Ungueltig(
+            tr!(
+                "Ein Haus kann nicht sich selbst zugeordnet werden.",
+                "A house cannot be assigned to itself."
+            )
+            .into(),
+        ));
+    }
+    conn.execute(
+            "INSERT INTO haus_zuordnungen (haus_id, ziel_id, status, begruendung) VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT (haus_id, ziel_id) DO UPDATE SET status = excluded.status, \
+             begruendung = coalesce(excluded.begruendung, haus_zuordnungen.begruendung)",
+            params![haus, ziel, status.als_text(), begruendung],
+        )?;
+    Ok(())
+}
+
+/// Siehe [`Projekt::zuordnung_vorschlagen`].
+pub(crate) fn zuordnung_vorschlagen_in(
+    conn: &Connection,
+    alt: i64,
+    neu: i64,
+) -> Result<Vec<ZuordnungsVorschlag>> {
+    let a = hausfolge(conn, alt)?;
+    let b = hausfolge(conn, neu)?;
+    let mut haeufig: HashMap<&str, f64> = HashMap::new();
+    for g in a.iter().chain(b.iter()) {
+        for k in g.voll.keys().chain(g.nach.keys()) {
+            *haeufig.entry(k.as_str()).or_default() += 1.0;
+        }
+    }
+    let wert = |x: &Glied, y: &Glied| -> (f64, Vec<String>) {
+        let mut w = 0.0;
+        let mut belege = Vec::new();
+        let mut nach_belegt: HashSet<&str> = HashSet::new();
+        for (k, anzeige) in &x.voll {
+            if y.voll.contains_key(k) {
+                w += 2.0 / haeufig[k.as_str()];
+                belege.push(anzeige.clone());
+                if let Some(n) = k.split(' ').next_back() {
+                    nach_belegt.insert(n);
+                }
+            }
+        }
+        for (k, anzeige) in &x.nach {
+            if y.nach.contains_key(k) && !nach_belegt.contains(k.as_str()) {
+                w += 1.0 / haeufig[k.as_str()];
+                belege.push(anzeige.clone());
+            }
+        }
+        belege.sort();
+        (w, belege)
+    };
+    const LUECKE: f64 = -0.15;
+    const FEHLER: f64 = -0.2;
+    let (n, m) = (a.len(), b.len());
+    let mut f = vec![vec![0.0f64; m + 1]; n + 1];
+    for (i, zeile) in f.iter_mut().enumerate() {
+        zeile[0] = i as f64 * LUECKE;
+    }
+    for (j, x) in f[0].iter_mut().enumerate() {
+        *x = j as f64 * LUECKE;
+    }
+    let treffer = |i: usize, j: usize| {
+        let w = wert(&a[i], &b[j]).0;
+        if w > 0.0 { w * 3.0 } else { FEHLER }
+    };
+    for i in 1..=n {
+        for j in 1..=m {
+            f[i][j] = (f[i - 1][j - 1] + treffer(i - 1, j - 1))
+                .max(f[i - 1][j] + LUECKE)
+                .max(f[i][j - 1] + LUECKE);
+        }
+    }
+    let (mut i, mut j) = (n, m);
+    let mut paare = Vec::new();
+    while i > 0 && j > 0 {
+        if (f[i][j] - (f[i - 1][j - 1] + treffer(i - 1, j - 1))).abs() < 1e-9 {
+            let (w, belege) = wert(&a[i - 1], &b[j - 1]);
+            if w > 0.0 {
+                paare.push(ZuordnungsVorschlag {
+                    alt_id: a[i - 1].id,
+                    neu_id: b[j - 1].id,
+                    alt: a[i - 1].nr.clone(),
+                    neu: b[j - 1].nr.clone(),
+                    belege,
+                    gewicht: w,
+                });
+            }
+            i -= 1;
+            j -= 1;
+        } else if (f[i][j] - (f[i - 1][j] + LUECKE)).abs() < 1e-9 {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+    }
+    paare.reverse();
+    Ok(paare)
+}
+
+/// Siehe [`Projekt::vorschlaege_bestaetigen`].
+pub(crate) fn vorschlaege_bestaetigen_in(conn: &Connection, alt: i64, neu: i64) -> Result<usize> {
+    Ok(conn.execute(
+        "UPDATE haus_zuordnungen SET status = 'sicher' WHERE status = 'vorschlag' \
+             AND haus_id IN (SELECT id FROM houses WHERE zaehlung_id = ?1) \
+             AND ziel_id IN (SELECT id FROM houses WHERE zaehlung_id = ?2)",
+        params![alt, neu],
+    )?)
+}
+
+/// Siehe [`Projekt::vorschlaege_speichern`].
+pub(crate) fn vorschlaege_speichern_in(
+    conn: &Connection,
+    vorschlaege: &[ZuordnungsVorschlag],
+) -> Result<usize> {
+    let mut n = 0;
+    for v in vorschlaege {
+        n += conn.execute(
+            "INSERT OR IGNORE INTO haus_zuordnungen (haus_id, ziel_id, status, begruendung) \
+                     VALUES (?1, ?2, 'vorschlag', ?3)",
+            params![
+                v.alt_id,
+                v.neu_id,
+                format!("Belege: {}", v.belege.join(", "))
+            ],
+        )?;
+    }
+    Ok(n)
+}
+
+fn hausfolge(conn: &Connection, zaehlung: i64) -> Result<Vec<Glied>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT h.id, h.hausnummer, p.vorname, p.nachname FROM houses h \
+             LEFT JOIN events e ON e.haus_id = h.id \
+             AND e.id NOT IN ({}) LEFT JOIN persons p ON p.id = e.person_id \
+             WHERE h.zaehlung_id = ?1 AND EXISTS (SELECT 1 FROM citations c WHERE c.haus_id = h.id \
+             AND c.id NOT IN (SELECT id FROM lesepult_fundstellen_daneben)) \
+             ORDER BY h.sortierung, h.hausnummer, h.id",
+        ereignisse_daneben()
+    ))?;
+    let mut folge: Vec<Glied> = Vec::new();
+    let mut zeilen = stmt.query([zaehlung])?;
+    while let Some(z) = zeilen.next()? {
+        let id: i64 = z.get(0)?;
+        if folge.last().is_none_or(|g| g.id != id) {
+            folge.push(Glied {
+                id,
+                nr: z.get(1)?,
+                voll: HashMap::new(),
+                nach: HashMap::new(),
+            });
+        }
+        let (Some(vor), Some(nach)) = (
+            z.get::<_, Option<String>>(2)?,
+            z.get::<_, Option<String>>(3)?,
+        ) else {
+            continue;
+        };
+        let nach_s = schluessel(&nach);
+        if nach_s.chars().count() < 3 {
+            continue;
+        }
+        let g = folge.last_mut().expect("eben angelegt");
+        if !vor.trim().is_empty() {
+            g.voll.insert(
+                format!(
+                    "{} {nach_s}",
+                    schluessel(vor.split_whitespace().next().unwrap_or(""))
+                ),
+                format!("{} {}", vor.trim(), nach.trim()),
+            );
+        }
+        g.nach.insert(nach_s, nach.trim().to_string());
+    }
+    Ok(folge)
 }
 
 /// Nach dem Verschieben: Person `p` (vorher in einem Haus) nicht über Zählungen verbinden.

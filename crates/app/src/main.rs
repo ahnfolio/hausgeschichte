@@ -18,6 +18,9 @@ fn main() -> iced::Result {
         let q = hausgeschichte_app::mcp::Quellen {
             zuletzt: hausgeschichte_app::zuletzt::standard_datei(),
             beispiel: hausgeschichte_app::beispiel::ordner(),
+            systemsprache: Some(sprache::Sprache::aus_kennung(
+                &sys_locale::get_locale().unwrap_or_default(),
+            )),
             ..Default::default()
         };
         if let Err(e) =

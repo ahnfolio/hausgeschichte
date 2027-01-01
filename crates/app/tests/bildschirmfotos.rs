@@ -872,6 +872,17 @@ fn aussehen() {
     let _ = app.update(Message::MenueSchliessen);
     let _ = app.update(Message::EinstellungenZeigen);
     foto(&app, "24d-einstellungen");
+    std::fs::create_dir_all(_d.path().join("Claude")).unwrap();
+    std::fs::create_dir_all(_d.path().join(".cursor")).unwrap();
+    app.ki_verbinden.orte = hausgeschichte_app::verbinden::Orte {
+        daheim: Some(_d.path().into()),
+        einstellungen: Some(_d.path().into()),
+        lokal: None,
+    };
+    let _ = app.update(Message::KiVerbinden(1, true));
+    let _ = app.update(Message::KiEinstellungenZeigen);
+    let _ = app.update(Message::KiVerbinden(0, true));
+    foto(&app, "24d-einstellungen-ki");
     let _ = app.update(Message::TastenkuerzelZeigen);
     foto(&app, "24e-tastenkuerzel");
     let _ = app.update(Message::DialogSchliessen);
@@ -1188,4 +1199,41 @@ fn quelle_umgezogen() {
     ));
     foto(&app, "22b-rueckgabe");
     foto_in(&app, "22c-rueckgabe-klein", (900.0, 600.0));
+}
+
+#[test]
+#[ignore]
+fn ki_bei_der_arbeit() {
+    use hausgeschichte_app::app::{Message, Workspace};
+    use hausgeschichte_app::{freigabe, mcp};
+    use serde_json::json;
+    let (dir, mut app) = gemeinsam::haselbronn();
+    let zuletzt = dir.path().join("zuletzt.json");
+    freigabe::setzen(Some(&zuletzt), &app.projekt().unwrap().pfad, true).unwrap();
+    let q = mcp::Quellen {
+        zuletzt: Some(zuletzt),
+        ..Default::default()
+    };
+    let rufen = |name: &str, mut a: serde_json::Value| {
+        a["projekt"] = json!("haselbronn");
+        let m = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": a}});
+        mcp::antwort(&q, m.to_string().as_bytes()).unwrap();
+    };
+    rufen("haus_lesen", json!({"nummer": "102"}));
+    let _ = app.update(Message::FremdPruefen);
+    foto(&app, "90-ki-liest-haus");
+    rufen("durchgang_beginnen", json!({"beschreibung": "Probe"}));
+    rufen(
+        "aendern",
+        json!({"durchgang": 1, "art": "fundstelle_aendern", "fundstelle": 5,
+            "neu": {"bemerkung": "Probe"}, "begruendung": "Probe"}),
+    );
+    let _ = app.update(Message::FremdPruefen);
+    let _ = app.update(Message::MeldungSchliessen);
+    let _ = app.update(Message::KiStelleZeigen);
+    foto(&app, "91-ki-arbeitet-quelle");
+    foto_in(&app, "91b-schmal", (1000.0, 700.0));
+    let _ = app.update(Message::WorkspaceWaehlen(Workspace::Haeuser));
+    foto(&app, "92-ki-arbeitet-haeuser");
 }

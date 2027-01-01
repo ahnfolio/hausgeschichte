@@ -534,6 +534,64 @@ fn plan_anlegen(
     Ok(s.tx.last_insert_rowid())
 }
 
+/// Ein gescanntes Bild als Plan, noch ohne Flächen.
+pub fn plan_bild_in(s: &crate::Schreiber, plan: &NeuerPlan, bild: &[u8]) -> Result<i64> {
+    let (format, b, h) = bild_lesen(bild)?;
+    let rahmen = [0.0, 0.0, f64::from(b), f64::from(h)];
+    plan_anlegen(s, plan, format, bild, rahmen)
+}
+
+/// Ein Plan als SVG; dazu die Beschriftungen, die keine Hausnummer sind.
+pub fn plan_svg_in(
+    s: &crate::Schreiber,
+    plan: &NeuerPlan,
+    svg_text: &str,
+) -> Result<(i64, Vec<String>)> {
+    let gelesen = svg::lesen(svg_text)?;
+    if gelesen.formen.is_empty() {
+        return Err(Fehler::Ungueltig(
+                tr!("In der SVG gibt es keine gefüllten Flächen, also nichts, dem eine Hausnummer gehören könnte.", "There are no filled areas in the SVG, so nothing a house number could belong to.").into(),
+            ));
+    }
+    let z = zuordnen(&gelesen);
+    let plan_id = plan_anlegen(s, plan, "svg", svg_text.as_bytes(), gelesen.rahmen)?;
+    let mut haus =
+        s.tx.prepare("SELECT id FROM houses WHERE zaehlung_id = ?1 AND hausnummer = ?2")?;
+    let mut einfuegen = s.tx.prepare(
+        "INSERT INTO plan_flaechen (plan_id, art, pfad, kennung, beschriftung, name, \
+                 text_x, text_y, haus_id, reihenfolge) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+    )?;
+    for f in &z.flaechen {
+        let haus_id: Option<i64> = match &f.nummer {
+            Some(nr) => haus
+                .query_row(params![plan.zaehlung_id, nr], |r| r.get(0))
+                .optional()?,
+            None => None,
+        };
+        einfuegen.execute(params![
+            plan_id,
+            f.art.als_text(),
+            geometrie::pfad_text(&f.form.stuecke),
+            f.form.kennung,
+            f.beschriftung,
+            f.name,
+            f.anker.map(|a| a[0]),
+            f.anker.map(|a| a[1]),
+            haus_id,
+            f.reihenfolge as i64,
+        ])?;
+    }
+    let mut text = s.tx.prepare(
+        "INSERT INTO plan_beschriftungen (plan_id, text, x, y, groesse, winkel) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?;
+    for t in &z.frei {
+        text.execute(params![plan_id, t.text, t.x, t.y, t.groesse, t.winkel])?;
+    }
+    Ok((plan_id, z.unklar))
+}
+
 /// Hausnummer in Normalform und das Haus dazu in dieser Zählung.
 fn haus_der_nummer(conn: &Connection, zaehlung: i64, nummer: &str) -> Result<(String, i64)> {
     let nr = normalisieren(nummer).ok_or_else(|| {
@@ -568,9 +626,7 @@ impl Projekt {
     /// Importiert ein gescanntes Bild (PNG oder JPG) als Plan. Es hat noch keine Flächen; die
     /// Häuser kommen mit [`Projekt::haus_setzen`] darauf.
     pub fn plan_importieren_bild(&mut self, plan: &NeuerPlan, bild: &[u8]) -> Result<PlanImport> {
-        let (format, b, h) = bild_lesen(bild)?;
-        let rahmen = [0.0, 0.0, f64::from(b), f64::from(h)];
-        let id = self.transaktion(|s| plan_anlegen(s, plan, format, bild, rahmen))?;
+        let id = self.transaktion(|s| plan_bild_in(s, plan, bild))?;
         self.plan_abgleich(id)
     }
 
@@ -589,53 +645,9 @@ impl Projekt {
     /// Importiert einen Plan als SVG: Flächen, Beschriftungen und die Zuordnung der
     /// Hausnummern zu den Häusern der Zählung des Plans. Gibt den Abgleich zurück.
     pub fn plan_importieren_svg(&mut self, plan: &NeuerPlan, svg_text: &str) -> Result<PlanImport> {
-        let gelesen = svg::lesen(svg_text)?;
-        if gelesen.formen.is_empty() {
-            return Err(Fehler::Ungueltig(
-                tr!("In der SVG gibt es keine gefüllten Flächen, also nichts, dem eine Hausnummer gehören könnte.", "There are no filled areas in the SVG, so nothing a house number could belong to.").into(),
-            ));
-        }
-        let z = zuordnen(&gelesen);
-        let plan_id = self.transaktion(|s| {
-            let plan_id = plan_anlegen(s, plan, "svg", svg_text.as_bytes(), gelesen.rahmen)?;
-            let mut haus =
-                s.tx.prepare("SELECT id FROM houses WHERE zaehlung_id = ?1 AND hausnummer = ?2")?;
-            let mut einfuegen = s.tx.prepare(
-                "INSERT INTO plan_flaechen (plan_id, art, pfad, kennung, beschriftung, name, \
-                 text_x, text_y, haus_id, reihenfolge) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            )?;
-            for f in &z.flaechen {
-                let haus_id: Option<i64> = match &f.nummer {
-                    Some(nr) => haus
-                        .query_row(params![plan.zaehlung_id, nr], |r| r.get(0))
-                        .optional()?,
-                    None => None,
-                };
-                einfuegen.execute(params![
-                    plan_id,
-                    f.art.als_text(),
-                    geometrie::pfad_text(&f.form.stuecke),
-                    f.form.kennung,
-                    f.beschriftung,
-                    f.name,
-                    f.anker.map(|a| a[0]),
-                    f.anker.map(|a| a[1]),
-                    haus_id,
-                    f.reihenfolge as i64,
-                ])?;
-            }
-            let mut text = s.tx.prepare(
-                "INSERT INTO plan_beschriftungen (plan_id, text, x, y, groesse, winkel) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )?;
-            for t in &z.frei {
-                text.execute(params![plan_id, t.text, t.x, t.y, t.groesse, t.winkel])?;
-            }
-            Ok(plan_id)
-        })?;
+        let (plan_id, unklar) = self.transaktion(|s| plan_svg_in(s, plan, svg_text))?;
         let mut abgleich = self.plan_abgleich(plan_id)?;
-        abgleich.unklar = z.unklar;
+        abgleich.unklar = unklar;
         Ok(abgleich)
     }
 

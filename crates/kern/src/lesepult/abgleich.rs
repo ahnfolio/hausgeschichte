@@ -586,7 +586,7 @@ impl Projekt {
     }
 }
 
-pub(super) fn uebernehmen_in(
+pub(crate) fn uebernehmen_in(
     s: &Schreiber,
     u: &Uebergabe,
     zuordnung: Option<&Zuordnung>,

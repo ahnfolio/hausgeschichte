@@ -686,7 +686,24 @@ impl Projekt {
     /// `alles` jede), seine leeren Quellen und offenen Vorschläge. Vorher gehen seine noch nicht
     /// geprüften Änderungen an Vorhandenem zurück, die letzte zuerst.
     pub fn durchgang_zuruecknehmen(&mut self, id: i64, alles: bool) -> Result<Zuruecknahme> {
-        let (aenderungen, aenderungen_geblieben) = self.ki_aenderungen_zuruecknehmen(id, alles)?;
+        self.durchgang_umkehren(id, alles, false)
+    }
+
+    /// Die KI nimmt ihren eigenen Durchgang zurück: nur, was noch kein Mensch geprüft hat, und
+    /// ohne etwas zu sperren.
+    pub fn durchgang_verwerfen(&mut self, id: i64) -> Result<Zuruecknahme> {
+        durchgang_offen(&self.conn, id)?;
+        self.durchgang_umkehren(id, false, true)
+    }
+
+    fn durchgang_umkehren(
+        &mut self,
+        id: i64,
+        alles: bool,
+        verwerfen: bool,
+    ) -> Result<Zuruecknahme> {
+        let (aenderungen, aenderungen_geblieben) =
+            self.ki_aenderungen_zuruecknehmen(id, alles, verwerfen)?;
         self.transaktion(|s| {
             let mut z = Zuruecknahme {
                 entfernt: 0,

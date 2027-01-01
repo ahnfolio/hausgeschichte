@@ -596,6 +596,7 @@ impl Projekt {
                     None,
                     crate::PruefRegel::Zuordnung,
                     &regeln,
+                    false,
                 )? {
                     bilanz.zeilen_erledigt += 1;
                 }
@@ -638,56 +639,69 @@ impl Projekt {
         muster: &str,
         bedeutung: Bedeutung,
     ) -> Result<i64> {
-        let muster = muster.split_whitespace().collect::<Vec<_>>().join(" ");
-        if muster.is_empty() {
-            return Err(Fehler::Ungueltig(
-                tr!(
-                    "Bitte ein Muster angeben, etwa „nun“ oder „abg. JJJJ“.",
-                    "Please enter a pattern, for example “nun” or “abg. JJJJ”."
-                )
-                .into(),
-            ));
-        }
-        if ausdruck(&muster).is_none() {
-            return Err(Fehler::Ungueltig(trf!(
-                "„{muster}“ lässt sich nicht als Muster lesen.",
-                "“{muster}” cannot be read as a pattern."
-            )));
-        }
-        match id {
-            Some(id) => {
-                let n = self.conn.execute(
-                    "UPDATE zuordnungsregeln SET muster = ?1, bedeutung = ?2 WHERE id = ?3",
-                    params![muster, bedeutung.als_text(), id],
-                )?;
-                if n == 0 {
-                    return Err(Fehler::Ungueltig(
-                        tr!(
-                            "Diese Regel gibt es nicht mehr.",
-                            "This rule no longer exists."
-                        )
-                        .into(),
-                    ));
-                }
-                Ok(id)
-            }
-            None => {
-                self.conn.execute(
-                    "INSERT INTO zuordnungsregeln (muster, bedeutung, reihenfolge) VALUES \
-                     (?1, ?2, (SELECT coalesce(max(reihenfolge), 0) + 1 FROM zuordnungsregeln))",
-                    params![muster, bedeutung.als_text()],
-                )?;
-                Ok(self.conn.last_insert_rowid())
-            }
-        }
+        regel_speichern_in(&self.conn, id, muster, bedeutung)
     }
 
     /// Löscht eine Regel.
     pub fn regel_loeschen(&mut self, id: i64) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM zuordnungsregeln WHERE id = ?1", [id])?;
-        Ok(())
+        regel_loeschen_in(&self.conn, id)
     }
+}
+
+/// Siehe [`Projekt::regel_speichern`].
+pub(crate) fn regel_speichern_in(
+    conn: &rusqlite::Connection,
+    id: Option<i64>,
+    muster: &str,
+    bedeutung: Bedeutung,
+) -> Result<i64> {
+    let muster = muster.split_whitespace().collect::<Vec<_>>().join(" ");
+    if muster.is_empty() {
+        return Err(Fehler::Ungueltig(
+            tr!(
+                "Bitte ein Muster angeben, etwa „nun“ oder „abg. JJJJ“.",
+                "Please enter a pattern, for example “nun” or “abg. JJJJ”."
+            )
+            .into(),
+        ));
+    }
+    if ausdruck(&muster).is_none() {
+        return Err(Fehler::Ungueltig(trf!(
+            "„{muster}“ lässt sich nicht als Muster lesen.",
+            "“{muster}” cannot be read as a pattern."
+        )));
+    }
+    match id {
+        Some(id) => {
+            let n = conn.execute(
+                "UPDATE zuordnungsregeln SET muster = ?1, bedeutung = ?2 WHERE id = ?3",
+                params![muster, bedeutung.als_text(), id],
+            )?;
+            if n == 0 {
+                return Err(Fehler::Ungueltig(
+                    tr!(
+                        "Diese Regel gibt es nicht mehr.",
+                        "This rule no longer exists."
+                    )
+                    .into(),
+                ));
+            }
+            Ok(id)
+        }
+        None => {
+            conn.execute(
+                "INSERT INTO zuordnungsregeln (muster, bedeutung, reihenfolge) VALUES \
+                     (?1, ?2, (SELECT coalesce(max(reihenfolge), 0) + 1 FROM zuordnungsregeln))",
+                params![muster, bedeutung.als_text()],
+            )?;
+            Ok(conn.last_insert_rowid())
+        }
+    }
+}
+
+pub(crate) fn regel_loeschen_in(conn: &rusqlite::Connection, id: i64) -> Result<()> {
+    conn.execute("DELETE FROM zuordnungsregeln WHERE id = ?1", [id])?;
+    Ok(())
 }
 
 #[cfg(test)]

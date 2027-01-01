@@ -107,6 +107,16 @@ pub(crate) fn schluessel(teil: &str) -> String {
 }
 
 impl Schreiber<'_> {
+    /// Zahl der Fundstellen einer Quelle.
+    pub fn fundstellen_zahl(&self, quelle: i64) -> Result<usize> {
+        let n: i64 = self.tx.query_row(
+            "SELECT count(*) FROM citations WHERE source_id = ?1",
+            [quelle],
+            |r| r.get(0),
+        )?;
+        Ok(usize::try_from(n).unwrap_or(0))
+    }
+
     pub fn quelle_anlegen(&self, q: &NeueQuelle) -> Result<QuelleId> {
         self.tx.execute(
             "INSERT INTO sources (titel, typ, signatur, archiv, von, bis, bearbeitung, zaehlung_id) \

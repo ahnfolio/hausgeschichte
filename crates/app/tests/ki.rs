@@ -242,3 +242,44 @@ fn unsicheres_steht_beim_haus_und_zaehlt_nach_dem_pruefen() {
     let _ = app.update(Message::HausOeffnen("102".into()));
     assert!(simulator(app.view()).find("unsicher, erst prüfen").is_err());
 }
+
+#[test]
+fn ki_verbinden_in_den_einstellungen() {
+    use hausgeschichte_app::freigabe::neue_projekte;
+    use hausgeschichte_app::verbinden::Orte;
+    let (dir, mut app) = gemeinsam::haselbronn();
+    let cursor = dir.path().join(".cursor");
+    std::fs::create_dir(&cursor).unwrap();
+    app.ki_verbinden.orte = Orte {
+        daheim: Some(dir.path().into()),
+        ..Default::default()
+    };
+    let _ = app.update(Message::KiEinstellungenZeigen);
+    for da in [
+        "Cursor",
+        "Verbinden",
+        "Anderes Programm",
+        "Eintrag kopieren",
+    ] {
+        assert!(iced_test::simulator(app.view()).find(da).is_ok(), "{da}");
+    }
+    let _ = app.update(Message::KiVerbinden(0, true));
+    for da in ["Trennen", "Cursor jetzt neu starten."] {
+        assert!(iced_test::simulator(app.view()).find(da).is_ok(), "{da}");
+    }
+    let datei = cursor.join("mcp.json");
+    assert!(std::fs::read_to_string(&datei).unwrap().contains("--mcp"));
+    let _ = app.update(Message::KiVerbinden(0, false));
+    assert!(!std::fs::read_to_string(&datei).unwrap().contains("--mcp"));
+    std::fs::write(&datei, "kaputt").unwrap();
+    let _ = app.update(Message::KiVerbinden(0, true));
+    assert!(app.ki_verbinden.meldung.as_ref().unwrap().1);
+    assert_eq!(std::fs::read_to_string(&datei).unwrap(), "kaputt");
+
+    let z = app.zuletzt_datei.clone();
+    assert!(!neue_projekte(z.as_deref()));
+    let _ = app.update(Message::KiNeueProjekte(true));
+    assert!(neue_projekte(z.as_deref()));
+    let _ = app.update(Message::KiNeueProjekte(false));
+    assert!(!neue_projekte(z.as_deref()));
+}

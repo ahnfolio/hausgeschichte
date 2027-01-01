@@ -1,6 +1,6 @@
 //! Änderungen aus der App: prüfen, umbenennen, Beruf, Angaben einer Quelle.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Fehler, NeueQuelle, Projekt, Result};
 
@@ -38,6 +38,29 @@ pub(crate) fn quelle_aendern_in(conn: &Connection, id: i64, q: &NeueQuelle) -> R
     Ok(())
 }
 
+pub(crate) fn person_umbenennen_in(
+    conn: &Connection,
+    person: i64,
+    vorname: &str,
+    nachname: &str,
+) -> Result<()> {
+    let nachname = nachname.trim();
+    if nachname.is_empty() {
+        return Err(Fehler::Ungueltig(
+            tr!(
+                "Der Nachname darf nicht leer sein.",
+                "The last name must not be empty."
+            )
+            .into(),
+        ));
+    }
+    conn.execute(
+        "UPDATE persons SET vorname = ?1, nachname = ?2 WHERE id = ?3",
+        params![vorname.trim(), nachname, person],
+    )?;
+    Ok(())
+}
+
 impl Projekt {
     /// Ein Mensch hat die Fundstelle geprüft. Der Prüfgrund bleibt als Vermerk erhalten.
     pub fn als_geprueft(&mut self, fundstelle: i64) -> Result<()> {
@@ -70,21 +93,19 @@ impl Projekt {
 
     /// Ändert Vor- und Nachnamen einer Person (wirkt auf alle ihre Nennungen).
     pub fn person_umbenennen(&mut self, person: i64, vorname: &str, nachname: &str) -> Result<()> {
-        let nachname = nachname.trim();
-        if nachname.is_empty() {
-            return Err(Fehler::Ungueltig(
-                tr!(
-                    "Der Nachname darf nicht leer sein.",
-                    "The last name must not be empty."
-                )
-                .into(),
-            ));
-        }
-        self.conn.execute(
-            "UPDATE persons SET vorname = ?1, nachname = ?2 WHERE id = ?3",
-            params![vorname.trim(), nachname, person],
-        )?;
-        Ok(())
+        person_umbenennen_in(&self.conn, person, vorname, nachname)
+    }
+
+    /// Vor- und Nachname einer Person.
+    pub fn person_name(&self, person: i64) -> Result<Option<(String, String)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT vorname, nachname FROM persons WHERE id = ?1",
+                [person],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
     }
 
     /// Setzt den Beruf einer Nennung; leer oder `None` löscht ihn.

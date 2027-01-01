@@ -41,7 +41,8 @@ fn in_anfuehrung(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-/// Tabellen des Projekts mit Spalten; ohne die, die Bilder enthalten (keine KI ändert Karten).
+/// Tabellen des Projekts mit Spalten, ohne die Bilder darin: Ein geladener Plan lässt sich
+/// wieder entfernen, ein gelöschter käme ohne sein Bild nicht zurück (keine KI löscht Pläne).
 fn tabellen(conn: &Connection) -> Result<BTreeMap<String, Tabelle>> {
     let namen: Vec<String> = conn
         .prepare(
@@ -58,9 +59,6 @@ fn tabellen(conn: &Connection) -> Result<BTreeMap<String, Tabelle>> {
             .prepare("SELECT name, type, pk FROM pragma_table_info(?1)")?
             .query_map([&name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        if spalten.iter().any(|s| s.1 == "BLOB") {
-            continue;
-        }
         aus.insert(
             name,
             Tabelle {
@@ -69,7 +67,11 @@ fn tabellen(conn: &Connection) -> Result<BTreeMap<String, Tabelle>> {
                     .filter(|s| s.2 > 0)
                     .map(|s| s.0.clone())
                     .collect(),
-                spalten: spalten.into_iter().map(|s| s.0).collect(),
+                spalten: spalten
+                    .into_iter()
+                    .filter(|s| s.1 != "BLOB")
+                    .map(|s| s.0)
+                    .collect(),
             },
         );
     }

@@ -44,3 +44,31 @@ pub fn setzen(zuletzt_datei: Option<&Path>, projekt: &Path, an: bool) -> Result<
         )
     })
 }
+
+/// Steht neben `ki.json`, wenn eine KI neue Projekte anlegen darf.
+fn projekte_datei(zuletzt_datei: &Path) -> PathBuf {
+    zuletzt_datei.with_file_name("ki-neue-projekte.json")
+}
+
+/// Darf eine KI neue Projekte anlegen? Von Haus aus nicht.
+pub fn neue_projekte(zuletzt_datei: Option<&Path>) -> bool {
+    zuletzt_datei.is_some_and(|z| {
+        std::fs::read_to_string(projekte_datei(z)).is_ok_and(|t| t.trim() == "true")
+    })
+}
+
+pub fn neue_projekte_setzen(zuletzt_datei: Option<&Path>, an: bool) -> Result<(), String> {
+    let datei = projekte_datei(zuletzt_datei.ok_or(tr!(
+        "Die Einstellungen lassen sich hier nicht speichern.",
+        "The settings cannot be saved here."
+    ))?);
+    if let Some(ordner) = datei.parent() {
+        std::fs::create_dir_all(ordner).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&datei, an.to_string()).map_err(|e| {
+        trf!(
+            "Die Einstellung ließ sich nicht speichern: {e}",
+            "The setting could not be saved: {e}"
+        )
+    })
+}

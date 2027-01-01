@@ -18,11 +18,13 @@ pub(crate) mod tests;
 mod umzug_tests;
 mod zeilen;
 
-pub(crate) use abgleich::haeuser_der_nennungen;
 pub use abgleich::{Bericht, Zuordnung, datum_anzeige};
+pub(crate) use abgleich::{haeuser_der_nennungen, uebernehmen_in};
 pub use ausleihe::{Aenderung, Rueckgabe, Umgezogen};
 pub use datei::{Lesefehler, Uebergabe, gehoert_zu, lesen, pruefsumme, uebergabedateien};
+pub(crate) use fragen::beantworten_in;
 pub use fragen::{Antwort, Frage, FrageArt};
+pub(crate) use projekte::entfernen_in;
 pub use projekte::{BandVorschau, Entfernt, Lage, LesepultProjekt, Vorschau, ZaehlungVorschau};
 pub use zeilen::EigeneAngabe;
 pub(crate) use zeilen::angaben_aus;

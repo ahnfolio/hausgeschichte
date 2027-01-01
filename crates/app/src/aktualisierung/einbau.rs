@@ -58,6 +58,21 @@ pub fn ort() -> Result<Ort, String> {
     Ok(ort)
 }
 
+/// Das Programm an dem Ort, an dem es auch nach dem Beenden noch liegt.
+pub(crate) fn dauerhaft(exe: &Path) -> Result<PathBuf, String> {
+    if exe.starts_with("/Volumes") || exe.iter().any(|t| t == "AppTranslocation") {
+        return Err(MAC_ZIEHEN.into());
+    }
+    let datei = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    let eingehaengt = std::env::var_os("APPDIR").map(PathBuf::from);
+    Ok(
+        match appimage_ort(datei.as_deref(), eingehaengt.as_deref(), exe) {
+            Ok(Ort::AppImage(p)) => p,
+            _ => exe.into(),
+        },
+    )
+}
+
 fn mac_ort(exe: &Path) -> Result<Ort, String> {
     // …/Hausgeschichte.app/Contents/MacOS/hausgeschichte-app
     let buendel = exe

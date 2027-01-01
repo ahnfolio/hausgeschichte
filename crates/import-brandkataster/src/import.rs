@@ -26,8 +26,25 @@ struct Gelesen {
     anhang: Vec<Anhangseintrag>,
 }
 
+/// Gelesene und gedeutete Abschriften, bereit zum Schreiben.
+pub struct Gelesenes(Vec<Gelesen>);
+
+impl Gelesenes {
+    /// Gibt die neuen Quellen zurück.
+    pub fn schreiben(&self, s: &Schreiber) -> kern::Result<Vec<i64>> {
+        self.0.iter().map(|g| schreiben(s, g)).collect()
+    }
+}
+
 /// Importiert die Abschriften in eine leere Projektdatei. Alles oder nichts.
 pub fn importieren(projekt: &mut Projekt, dateien: &[PathBuf]) -> Result<Zaehler, ImportFehler> {
+    let gelesen = vorbereiten(projekt, dateien)?;
+    projekt.transaktion(|s| gelesen.schreiben(s))?;
+    Ok(projekt.zaehler()?)
+}
+
+/// Liest und deutet die Abschriften, ohne etwas zu schreiben.
+pub fn vorbereiten(projekt: &Projekt, dateien: &[PathBuf]) -> Result<Gelesenes, ImportFehler> {
     let buecher = buecher_zuordnen(dateien)?;
     if !projekt.ist_leer()? {
         return Err(ImportFehler::Allgemein(
@@ -54,13 +71,7 @@ pub fn importieren(projekt: &mut Projekt, dateien: &[PathBuf]) -> Result<Zaehler
         });
     }
     genitiv_pruefen(&mut gelesen, &projekt.nachnamen()?);
-    projekt.transaktion(|s| {
-        for g in &gelesen {
-            schreiben(s, g)?;
-        }
-        Ok(())
-    })?;
-    Ok(projekt.zaehler()?)
+    Ok(Gelesenes(gelesen))
 }
 
 /// Prüfgrund „Genitiv-s?“, wo ein Nachname auf -s ein Genitiv sein kann: Besitzbezug beim
@@ -145,7 +156,7 @@ fn dateiname(p: &Path) -> String {
     )
 }
 
-fn schreiben(s: &Schreiber, g: &Gelesen) -> kern::Result<()> {
+fn schreiben(s: &Schreiber, g: &Gelesen) -> kern::Result<i64> {
     let quelle = s.quelle_anlegen(&g.buch.quelle())?;
     for (block, d) in &g.bloecke {
         let haus = s.haus(&block.hausnummer)?;
@@ -194,7 +205,7 @@ fn schreiben(s: &Schreiber, g: &Gelesen) -> kern::Result<()> {
     for a in &g.anhang {
         anhang_schreiben(s, quelle, a)?;
     }
-    Ok(())
+    Ok(quelle.0)
 }
 
 #[allow(clippy::too_many_arguments)]

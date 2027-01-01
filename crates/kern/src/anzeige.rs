@@ -44,7 +44,7 @@ pub fn rolle_erklaert(r: &str) -> String {
 
 /// Arten der Prüfgründe, wie sie der Import und der Kern schreiben: ganzer Text oder der Teil
 /// vor „: “. Längere stehen vor kürzeren mit demselben Anfang.
-const GRUENDE: [Wort; 27] = [
+const GRUENDE: [Wort; 28] = [
     Wort::neu("Gesamtwert", "total value"),
     Wort::neu("Zeile nicht zugeordnet", "Line not assigned"),
     Wort::neu(
@@ -53,6 +53,7 @@ const GRUENDE: [Wort; 27] = [
     ),
     Wort::neu("Genitiv-s?", "Genitive -s?"),
     Wort::neu("von KI eingetragen", "entered by AI"),
+    Wort::neu("von KI erledigt", "settled by AI"),
     Wort::neu("unsicher gelesen", "uncertain reading"),
     Wort::neu("Person nicht eindeutig", "person ambiguous"),
     Wort::neu(

@@ -7,6 +7,8 @@ pub mod eintraege;
 pub mod lesen;
 pub mod speichern;
 
+pub use import_brandkataster::import::{Gelesenes, vorbereiten};
+
 /// Sind das Abschriften der Zellinger Brandkataster (B VII 1–5)? Dann liest sie der eigene Leser.
 pub fn brandkataster(dateien: &[std::path::PathBuf]) -> bool {
     !dateien.is_empty()
@@ -22,4 +24,4 @@ pub use eintraege::{
     eintraege_mit, neuer_eintrag, vorschlag,
 };
 pub use lesen::{Tabelle, TabellenZeile, lesen};
-pub use speichern::{QUELLENTYP, Zaehler, speichern};
+pub use speichern::{QUELLENTYP, Zaehler, speichern, speichern_in};
