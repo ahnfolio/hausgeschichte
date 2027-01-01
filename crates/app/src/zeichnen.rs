@@ -1,5 +1,5 @@
 //! Karte bearbeiten: Grundstücke, Straßen und Häuser zeichnen und ändern. Links der Plan als
-//! Liste, in der Mitte die Karte, rechts das Werkzeug.
+//! Liste, in der Mitte die Karte, rechts die Angaben; die Werkzeuge stehen in der Werkzeugleiste.
 //!
 //! Beim Ziehen zeigt `p.plan` schon die neue Form; gespeichert wird erst beim Loslassen.
 
@@ -15,7 +15,8 @@ use kern::{
 
 use crate::app::{App, Message, ProjektTab, Workspace};
 
-pub use leisten::{plan, stand_im_jahr, werkzeug};
+pub(crate) use leisten::werkzeuge;
+pub use leisten::{angaben_leiste, plan, stand_im_jahr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Werkzeug {
@@ -231,6 +232,31 @@ impl Zustand {
         self.offen && !self.entwurf.is_empty()
     }
 
+    /// Hält der Zeiger an der ersten Ecke? Der nächste Klick schließt den Umriss.
+    pub fn schliesst(&self) -> bool {
+        !self.fertig
+            && self.werkzeug != Werkzeug::Strasse
+            && self.entwurf.len() > 2
+            && self.zeiger.is_some()
+            && self.zeiger.as_ref() == self.entwurf.first()
+    }
+
+    /// Eine Straße wird gezeichnet; die Breite des nächsten Punkts lässt sich ändern.
+    pub fn strasse_entsteht(&self) -> bool {
+        self.offen && self.werkzeug == Werkzeug::Strasse && !self.fertig
+    }
+
+    /// Nimmt die Punkte weg. Name und Jahre einer Straße stehen vor dem Zeichnen da und bleiben.
+    fn punkte_weg(&mut self) {
+        if self.werkzeug != Werkzeug::Strasse {
+            self.entwurf_weg();
+            return;
+        }
+        self.entwurf.clear();
+        self.breiten.clear();
+        self.fertig = false;
+    }
+
     fn entwurf_weg(&mut self) {
         self.entwurf.clear();
         self.breiten.clear();
@@ -248,7 +274,7 @@ impl Zustand {
         self.entwurf.pop();
         self.breiten.pop();
         if self.entwurf.is_empty() {
-            self.entwurf_weg();
+            self.punkte_weg();
         }
     }
 
@@ -258,7 +284,7 @@ impl Zustand {
             return false;
         }
         if !self.entwurf.is_empty() {
-            self.entwurf_weg();
+            self.punkte_weg();
         } else if self.ecke.take().is_some() {
         } else if self.wahl.take().is_some() {
             self.entwurf_weg();
@@ -280,7 +306,7 @@ impl Zustand {
             self.entwurf_weg();
         }
         let Some(a) = plan else { return };
-        if !self.entwurf.is_empty() {
+        if !self.entwurf.is_empty() || self.strasse_entsteht() {
             return;
         }
         if self.wahl.is_some_and(|d| !self.sichtbar(a, d)) {
@@ -679,6 +705,16 @@ fn entwurf_speichern(p: &mut ProjektTab) -> Result<(), String> {
     laden(p)
 }
 
+/// Eine Straße, die vor dem Zeichnen benannt wurde, ist mit dem letzten Punkt gespeichert.
+fn benannte_strasse_speichern(p: &mut ProjektTab) -> Result<(), String> {
+    let z = &p.zeichnen;
+    if z.fertig && z.werkzeug == Werkzeug::Strasse && !z.felder.name.trim().is_empty() {
+        entwurf_speichern(p)
+    } else {
+        Ok(())
+    }
+}
+
 /// Schließt die Form und schlägt die Häuser vor, die darin stehen.
 fn schliessen(z: &mut Zustand, a: &PlanAnsicht) {
     let genug = if z.werkzeug == Werkzeug::Strasse {
@@ -710,22 +746,43 @@ fn schliessen(z: &mut Zustand, a: &PlanAnsicht) {
     };
 }
 
+/// So viel weiter als das übrige Einrasten zieht die erste Ecke an, in `radius`.
+const MAGNET: f64 = 1.8;
+
+/// Wo der nächste Punkt hinkommt. Bei einem Umriss zieht die erste Ecke an, sobald er sich
+/// schließen lässt; etwas weiter weg gehen fremde Ecken und Kanten vor.
+fn naechster_punkt(z: &Zustand, a: &PlanAnsicht, stelle: Punkt, radius: f64) -> Punkt {
+    let strasse = z.werkzeug == Werkzeug::Strasse;
+    let p = einrasten(z, a, stelle, radius, strasse, None, None);
+    match z.entwurf.first() {
+        Some(erste) if !strasse && z.entwurf.len() > 2 => {
+            let weit = form::abstand(*erste, stelle);
+            if weit <= radius || (weit <= radius * MAGNET && p == stelle) {
+                *erste
+            } else {
+                p
+            }
+        }
+        _ => p,
+    }
+}
+
 fn punkt_setzen(z: &mut Zustand, a: &PlanAnsicht, stelle: Punkt, radius: f64) {
     if z.fertig {
         return;
     }
     let strasse = z.werkzeug == Werkzeug::Strasse;
-    let nah = |q: Option<&Punkt>| q.is_some_and(|q| form::abstand(*q, stelle) <= radius);
+    let p = naechster_punkt(z, a, stelle, radius);
+    let letzte = (z.entwurf.last()).is_some_and(|q| form::abstand(*q, stelle) <= radius);
     let zu = if strasse {
-        nah(z.entwurf.last()) && z.entwurf.len() > 1
+        letzte && z.entwurf.len() > 1
     } else {
-        z.entwurf.len() > 2 && (nah(z.entwurf.first()) || nah(z.entwurf.last()))
+        z.entwurf.len() > 2 && (letzte || z.entwurf.first() == Some(&p))
     };
     if zu {
         schliessen(z, a);
         return;
     }
-    let p = einrasten(z, a, stelle, radius, strasse, None, None);
     if z.entwurf
         .last()
         .is_some_and(|q| form::abstand(*q, p) < 1e-9)
@@ -906,6 +963,7 @@ pub fn update(app: &mut App, n: Nachricht) -> Task<Message> {
     };
     let mut rollen = false;
     let mut haus = None;
+    let zum_namen = matches!(n, Nachricht::Werkzeug(Werkzeug::Strasse));
     let ergebnis = match n {
         Nachricht::Umschalten => felder_speichern(p).map(|()| {
             let z = &mut p.zeichnen;
@@ -972,9 +1030,7 @@ pub fn update(app: &mut App, n: Nachricht) -> Task<Message> {
         }
         Nachricht::Zeiger { stelle, radius } => {
             if let Some(a) = &p.plan {
-                let strasse = p.zeichnen.werkzeug == Werkzeug::Strasse;
-                p.zeichnen.zeiger =
-                    stelle.map(|s| einrasten(&p.zeichnen, a, s, radius, strasse, None, None));
+                p.zeichnen.zeiger = stelle.map(|s| naechster_punkt(&p.zeichnen, a, s, radius));
             }
             Ok(())
         }
@@ -1002,7 +1058,7 @@ pub fn update(app: &mut App, n: Nachricht) -> Task<Message> {
                 if let Some(a) = &p.plan {
                     punkt_setzen(&mut p.zeichnen, a, stelle, radius);
                 }
-                Ok(())
+                benannte_strasse_speichern(p)
             }
         },
         Nachricht::Ziehen {
@@ -1028,12 +1084,12 @@ pub fn update(app: &mut App, n: Nachricht) -> Task<Message> {
             if let Some(a) = &p.plan {
                 schliessen(&mut p.zeichnen, a);
             }
-            Ok(())
+            benannte_strasse_speichern(p)
         }
         Nachricht::Speichern if p.zeichnen.fertig => entwurf_speichern(p),
         Nachricht::Speichern => felder_speichern(p),
         Nachricht::Verwerfen => {
-            p.zeichnen.entwurf_weg();
+            p.zeichnen.punkte_weg();
             Ok(())
         }
         Nachricht::EckeLoeschen if p.workspace != Workspace::Karte || !p.zeichnen.offen => Ok(()),
@@ -1049,7 +1105,13 @@ pub fn update(app: &mut App, n: Nachricht) -> Task<Message> {
         Nachricht::Loeschen => loeschen(p),
         Nachricht::HausAnsehen => felder_speichern(p).map(|()| haus = haus_der_wahl(p)),
     };
-    let task = if rollen { zur_zeile(p) } else { Task::none() };
+    let task = if rollen {
+        zur_zeile(p)
+    } else if zum_namen {
+        iced::widget::operation::focus(leisten::strassenname_id())
+    } else {
+        Task::none()
+    };
     match ergebnis {
         Err(e) => app.melden(e, true),
         Ok(()) => {

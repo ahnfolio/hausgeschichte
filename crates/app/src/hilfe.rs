@@ -67,6 +67,14 @@ pub const SCHLUSS: (Wort, Wort) = (
     ),
 );
 
+pub const BREITE: (Wort, Wort) = (
+    Wort::neu("Umschalt+Mausrad", "Shift+mouse wheel"),
+    Wort::neu(
+        "Karte bearbeiten: Breite der Straße beim Zeichnen",
+        "Edit map: width of the street while drawing",
+    ),
+);
+
 /// Alle Tastenkürzel: (Taste, Bedeutung), in der Reihenfolge des Dialogs.
 pub const KUERZEL: &[(Wort, Wort)] = &[
     HAEUSER,
@@ -83,6 +91,7 @@ pub const KUERZEL: &[(Wort, Wort)] = &[
     ESC,
     ECKE,
     SCHLUSS,
+    BREITE,
 ];
 
 /// Dialog „Tastenkürzel“.

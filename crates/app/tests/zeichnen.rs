@@ -6,7 +6,7 @@ use gemeinsam::haselbronn;
 use hausgeschichte_app::app::{App, Message, Workspace};
 use hausgeschichte_app::karte::Abbildung;
 use hausgeschichte_app::zeichnen::{Ding, Ebene, Griff, Nachricht as N, Werkzeug};
-use iced::{Event, Point, Size, mouse};
+use iced::{Event, Point, Size, keyboard, mouse};
 use iced_test::simulator;
 use kern::karte::form::Punkt;
 use kern::{PlanAnsicht, Zeichnung};
@@ -417,6 +417,12 @@ fn nachrichten(app: &App, schritte: &[(Punkt, &str)]) -> Vec<Message> {
             "los" => e.push(Event::Mouse(mouse::Event::ButtonReleased(
                 mouse::Button::Left,
             ))),
+            "umschalt" => e.push(Event::Keyboard(keyboard::Event::ModifiersChanged(
+                keyboard::Modifiers::SHIFT,
+            ))),
+            "rad" => e.push(Event::Mouse(mouse::Event::WheelScrolled {
+                delta: mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 },
+            })),
             _ => {}
         }
         let _ = ui.simulate(e);
@@ -486,4 +492,97 @@ fn klick_auf_das_grundstueck_zeigt_sein_haus() {
     let _ = app.update(Message::MenueSchliessen);
     assert!(app.projekt().unwrap().haus_neben_der_karte().is_none());
     assert!(da(&app, "Legende"));
+}
+
+#[test]
+fn erste_ecke_zieht_an() {
+    let (_d, mut app) = mit_karte();
+    let zeiger = |app: &mut App, stelle: Punkt| {
+        let stelle = Some(stelle);
+        tu(
+            app,
+            N::Zeiger {
+                stelle,
+                radius: 3.0,
+            },
+        );
+        let z = &app.projekt().unwrap().zeichnen;
+        (z.zeiger.unwrap(), z.schliesst())
+    };
+    tu(&mut app, N::Werkzeug(Werkzeug::Grundstueck));
+    klick(&mut app, UM_55[0]);
+    klick(&mut app, UM_55[1]);
+    let daneben = [24.0, 42.0];
+    assert_eq!(zeiger(&mut app, daneben), (daneben, false), "zwei Ecken");
+    klick(&mut app, UM_55[3]);
+    assert_eq!(zeiger(&mut app, daneben), (UM_55[0], true));
+    assert_eq!(zeiger(&mut app, [27.0, 42.0]), ([27.0, 42.0], false));
+    // Klick, wo der Zeiger hängt, schließt ohne weitere Ecke
+    klick(&mut app, daneben);
+    let z = &app.projekt().unwrap().zeichnen;
+    assert!(z.fertig);
+    assert_eq!(z.entwurf.len(), 3);
+}
+
+#[test]
+fn erste_ecke_laesst_fremden_ecken_den_vortritt() {
+    let (_d, mut app) = mit_karte();
+    tu(&mut app, N::Werkzeug(Werkzeug::Grundstueck));
+    // 4 neben der Hausecke bei 40/60
+    for e in [[36.0, 60.0], [10.0, 20.0], [90.0, 20.0]] {
+        klick(&mut app, e);
+    }
+    klick(&mut app, [40.5, 60.0]);
+    let z = &app.projekt().unwrap().zeichnen;
+    assert!(!z.fertig);
+    assert_eq!(z.entwurf.last(), Some(&[40.0, 60.0]));
+}
+
+#[test]
+fn strasse_erst_benennen_dann_zeichnen() {
+    let (_d, mut app) = mit_karte();
+    klick_text(&mut app, "Straße");
+    tu(&mut app, N::Name("Kirchgasse".into()));
+    tu(&mut app, N::Von("1833".into()));
+    klick(&mut app, [20.0, 180.0]);
+    // alle Punkte zurück: Der Name bleibt
+    let _ = app.update(Message::Rueckgaengig);
+    assert_eq!(app.projekt().unwrap().zeichnen.felder.name, "Kirchgasse");
+    klick(&mut app, [20.0, 180.0]);
+    let _ = app.update(Message::MenueSchliessen);
+    assert_eq!(app.projekt().unwrap().zeichnen.felder.name, "Kirchgasse");
+    klick(&mut app, [20.0, 180.0]);
+    klick(&mut app, [200.0, 190.0]);
+    klick(&mut app, [201.0, 190.0]);
+    let s = erste(&app);
+    assert_eq!(s.name.as_deref(), Some("Kirchgasse"));
+    assert_eq!(s.von, Some(1833));
+    // gleich die nächste
+    let z = &app.projekt().unwrap().zeichnen;
+    assert!(z.entwurf.is_empty() && !z.fertig && z.felder.name.is_empty());
+    assert_eq!(z.werkzeug, Werkzeug::Strasse);
+}
+
+#[test]
+fn umschalt_und_mausrad_aendern_die_breite() {
+    let (_d, mut app) = mit_karte();
+    let hier = [200.0, 190.0];
+    let rad = |app: &App, schritte: &[(Punkt, &str)]| {
+        let n = nachrichten(app, schritte);
+        n.into_iter()
+            .find(|m| !matches!(m, Message::Zeichnen(N::Zeiger { .. })))
+            .unwrap()
+    };
+    tu(&mut app, N::Werkzeug(Werkzeug::Strasse));
+    let m = rad(&app, &[(hier, "umschalt"), (hier, "rad")]);
+    assert!(matches!(m, Message::Zeichnen(N::Breite(f)) if f > 1.0));
+    let vorher = app.projekt().unwrap().zeichnen.breite;
+    let _ = app.update(m);
+    assert!(app.projekt().unwrap().zeichnen.breite > vorher);
+    // ohne Umschalttaste und bei anderen Werkzeugen zoomt das Mausrad
+    let m = rad(&app, &[(hier, "rad")]);
+    assert!(matches!(m, Message::KarteZoom { .. }));
+    tu(&mut app, N::Werkzeug(Werkzeug::Grundstueck));
+    let m = rad(&app, &[(hier, "umschalt"), (hier, "rad")]);
+    assert!(matches!(m, Message::KarteZoom { .. }));
 }

@@ -289,11 +289,11 @@ fn entwurf(frame: &mut Frame, a: &Abbildung, z: &Zustand) {
         frame.fill(
             &zu,
             Color {
-                a: 0.13,
+                a: if z.schliesst() { 0.24 } else { 0.13 },
                 ..stil::BLAU
             },
         );
-        if z.fertig {
+        if z.fertig || z.schliesst() {
             frame.stroke(&zu, strich(stil::BLAU, 2.2));
         } else {
             frame.stroke(&zu, gestrichelt(stil::BLAU, 1.2));
@@ -308,15 +308,14 @@ fn entwurf(frame: &mut Frame, a: &Abbildung, z: &Zustand) {
             } else {
                 i == 0 && z.entwurf.len() > 2
             };
-        let kreis = Path::circle(a.zu_schirm(*p), if schliesst { 7.0 } else { 4.5 });
-        frame.fill(
-            &kreis,
-            if schliesst {
-                stil::HELLBLAU
-            } else {
-                stil::FLAECHE
-            },
-        );
+        let haelt = schliesst && z.schliesst();
+        let (radius, farbe) = match (haelt, schliesst) {
+            (true, _) => (9.0, stil::BLAU),
+            (_, true) => (7.0, stil::HELLBLAU),
+            _ => (4.5, stil::FLAECHE),
+        };
+        let kreis = Path::circle(a.zu_schirm(*p), radius);
+        frame.fill(&kreis, farbe);
         frame.stroke(&kreis, strich(stil::BLAU, 2.0));
     }
     if let Some(p) = zeiger {

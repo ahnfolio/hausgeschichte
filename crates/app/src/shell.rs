@@ -18,13 +18,17 @@ const LEISTE_HOEHE: f32 = 56.0;
 /// Abstand der Teile, Rand der Leiste.
 const ABSTAND: f32 = 4.0;
 const RAND: f32 = 10.0;
+/// Breite eines Werkzeugs ohne Wort.
+const NUR_SYMBOL: f32 = 36.0;
 
 /// Teil der Werkzeugleiste.
 pub(crate) enum Teil<'a> {
     /// Symbol, Name; ohne Nachricht aus.
     Knopf(&'static str, &'static str, Option<Message>),
-    /// Wie `Knopf`, aber an oder aus.
-    Schalter(&'static str, &'static str, bool, Option<Message>),
+    /// Wie `Knopf`, verliert sein Wort bei wenig Platz aber vor den anderen.
+    Nebenbei(&'static str, &'static str, Option<Message>),
+    /// Werkzeug: Symbol, Name, Hinweis beim Darüberfahren, gewählt.
+    Werkzeug(&'static str, &'static str, &'static str, bool, Message),
     Strich,
     /// Auswahlliste und ihre Breite.
     Auswahl(Element<'a, Message>, f32),
@@ -34,7 +38,7 @@ impl<'a> Teil<'a> {
     /// Breite mit den Wörtern.
     fn breite(&self) -> f32 {
         match self {
-            Teil::Knopf(_, name, _) | Teil::Schalter(_, name, ..) => {
+            Teil::Knopf(_, name, _) | Teil::Nebenbei(_, name, _) | Teil::Werkzeug(_, name, ..) => {
                 wort(name, 14.0) + 16.0 + 6.0 + 20.0
             }
             Teil::Strich => 1.0,
@@ -45,7 +49,7 @@ impl<'a> Teil<'a> {
     /// `kurz`: nur das Symbol, der Name als Tooltip.
     fn ansicht(self, kurz: bool) -> Element<'a, Message> {
         match self {
-            Teil::Knopf(p, name, nachricht) if kurz => {
+            Teil::Knopf(p, name, nachricht) | Teil::Nebenbei(p, name, nachricht) if kurz => {
                 let farbe = if nachricht.is_some() {
                     stil::TEXT2
                 } else {
@@ -59,37 +63,46 @@ impl<'a> Teil<'a> {
                     name,
                 )
             }
-            Teil::Knopf(p, name, nachricht) => gestalt::werkzeug(p, name, None, nachricht),
-            Teil::Schalter(p, name, an, nachricht) => {
-                let farbe = match (an, nachricht.is_some()) {
-                    (_, false) => stil::RAND,
-                    (true, _) => stil::BLAU_DUNKEL,
-                    _ => stil::TEXT2,
-                };
-                let inhalt = row![symbol(p, if kurz { 18.0 } else { 16.0 }, farbe)]
-                    .push((!kurz).then(|| t(name)))
-                    .spacing(6)
-                    .align_y(Alignment::Center);
-                let knopf = button(inhalt)
-                    .padding(if kurz { [7, 9] } else { [6, 10] })
-                    .style(move |t, s| {
-                        if an {
-                            stil::knopf_an(true)(t, s)
-                        } else {
-                            stil::flach(t, s)
-                        }
-                    })
-                    .on_press_maybe(nachricht);
+            Teil::Knopf(p, name, nachricht) | Teil::Nebenbei(p, name, nachricht) => {
+                gestalt::werkzeug(p, name, None, nachricht)
+            }
+            Teil::Werkzeug(p, name, text, an, nachricht) => {
+                let knopf = schalter(p, name, an, nachricht, kurz);
                 if kurz {
-                    hinweis(knopf, name)
+                    gestalt::hinweis_mit_titel(knopf, name, text)
                 } else {
-                    knopf.into()
+                    hinweis(knopf, text)
                 }
             }
             Teil::Strich => ui::trenner(28.0),
             Teil::Auswahl(e, _) => e,
         }
     }
+}
+
+fn schalter<'a>(
+    p: &'static str,
+    name: &'static str,
+    an: bool,
+    nachricht: Message,
+    kurz: bool,
+) -> Element<'a, Message> {
+    let farbe = if an { stil::BLAU_DUNKEL } else { stil::TEXT2 };
+    let inhalt = row![symbol(p, if kurz { 18.0 } else { 16.0 }, farbe)]
+        .push((!kurz).then(|| t(name)))
+        .spacing(6)
+        .align_y(Alignment::Center);
+    button(inhalt)
+        .padding(if kurz { [7, 9] } else { [6, 10] })
+        .style(move |t, s| {
+            if an {
+                stil::knopf_an(true)(t, s)
+            } else {
+                stil::flach(t, s)
+            }
+        })
+        .on_press(nachricht)
+        .into()
 }
 
 /// Breite einer Auswahlliste mit diesen Einträgen; lange Namen kürzt die Liste.
@@ -121,9 +134,18 @@ pub fn werkzeugleiste(p: &ProjektTab) -> Element<'_, Message> {
             teile.insert(0, Teil::Strich);
         }
         let breite: f32 = teile.iter().map(|t| t.breite() + ABSTAND).sum();
-        let kurz = 2.0 * RAND + modus + breite > platz.width;
+        let platz = platz.width - 2.0 * RAND - modus;
+        let gespart: f32 = (teile.iter())
+            .filter(|t| matches!(t, Teil::Nebenbei(..)))
+            .map(|t| t.breite() - NUR_SYMBOL)
+            .sum();
+        let nebenbei_kurz = breite > platz;
+        let kurz = breite - gespart > platz;
         row![umschalter]
-            .extend(teile.into_iter().map(|t| t.ansicht(kurz)))
+            .extend(teile.into_iter().map(|t| {
+                let kurz = kurz || nebenbei_kurz && matches!(t, Teil::Nebenbei(..));
+                t.ansicht(kurz)
+            }))
             .spacing(ABSTAND)
             .align_y(Alignment::Center)
             .height(Length::Fill)

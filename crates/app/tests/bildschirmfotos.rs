@@ -505,6 +505,8 @@ fn zeichnen() {
     sicht(&mut app);
     foto(&app, "15a-karte-bearbeiten");
     tu(&mut app, N::Werkzeug(Werkzeug::Strasse));
+    tu(&mut app, N::Name("Kirchgasse".into()));
+    foto(&app, "15i-strasse-benennen");
     for (stelle, breite) in [
         ([380.0, 415.0], 18.0),
         ([560.0, 408.0], 17.0),
@@ -517,11 +519,20 @@ fn zeichnen() {
         ([1420.0, 400.0], 18.0),
     ] {
         app.projekt_mut().unwrap().zeichnen.breite = breite;
+        if stelle[0] == 1063.0 {
+            let stelle = Some([1055.0, 391.0]);
+            tu(
+                &mut app,
+                N::Zeiger {
+                    stelle,
+                    radius: 0.5,
+                },
+            );
+            foto(&app, "15j-strasse-zeichnen");
+        }
         klick(&mut app, stelle);
     }
     tu(&mut app, N::Fertig);
-    tu(&mut app, N::Name("Kirchgasse".into()));
-    tu(&mut app, N::Speichern);
     tu(&mut app, N::Werkzeug(Werkzeug::Grundstueck));
     let ringe: &[&[[f64; 2]]] = &[
         &[
@@ -643,6 +654,16 @@ fn zeichnen() {
         p.karten_sicht.mitte = Some([760.0, 385.0]);
     }
     foto(&app, "15b-grundstueck-zeichnen");
+    klick(&mut app, [603.0, 397.0]);
+    let stelle = Some([604.0, 300.0]);
+    tu(
+        &mut app,
+        N::Zeiger {
+            stelle,
+            radius: 3.0,
+        },
+    );
+    foto(&app, "15k-grundstueck-schliesst");
     tu(&mut app, N::Fertig);
     tu(&mut app, N::Name("Fl.-Nr. 110".into()));
     foto(&app, "15c-grundstueck-angaben");

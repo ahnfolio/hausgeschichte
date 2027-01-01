@@ -1,10 +1,10 @@
-//! Die Leisten beim Bearbeiten: links der Plan als Liste, rechts das Werkzeug.
+//! Beim Bearbeiten: links der Plan als Liste, rechts die Angaben, oben die Werkzeuge.
 
-use iced::widget::{Space, button, column, container, row, scrollable, text, text_input};
+use iced::widget::{button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Length, Padding};
 use kern::{FlaechenArt, PlanAnsicht, PlanFlaeche, Zeichnung, ZeichnungArt};
 
-use super::{Ding, Ebene, Nachricht, Werkzeug, ebene, ecken};
+use super::{Ding, Ebene, Nachricht, Werkzeug, ebene};
 use crate::app::{Message, ProjektTab};
 use crate::stil;
 use crate::ui::{self, halbfett, klein, pfad, symbol, t};
@@ -171,6 +171,11 @@ fn gruppe(p: &ProjektTab, e: Ebene, zahl: usize) -> Element<'_, Message> {
         .into()
 }
 
+/// Name über einem Feld.
+fn feldname(name: &str) -> text::Text<'_> {
+    text(name).size(13).font(stil::SANS)
+}
+
 fn feld<'a>(
     name: &'a str,
     platzhalter: &'a str,
@@ -178,7 +183,7 @@ fn feld<'a>(
     nachricht: fn(String) -> Nachricht,
 ) -> Element<'a, Message> {
     column![
-        klein(name),
+        feldname(name),
         eingabe(platzhalter, wert, nachricht).on_submit(Nachricht::Speichern.into()),
     ]
     .spacing(3)
@@ -201,19 +206,17 @@ fn eingabe<'a>(
 
 /// „Stand im Jahr“, in beiden Ansichten der Karte.
 pub fn stand_im_jahr(p: &ProjektTab) -> Element<'_, Message> {
-    column![
+    ui::hinweis(
         row![
             t(tr!("Stand im Jahr", "As of the year")).width(Length::Fill),
             eingabe(tr!("alle", "all"), &p.zeichnen.jahr, Nachricht::Jahr).width(90),
         ]
         .align_y(Alignment::Center),
-        klein(tr!(
-            "Mit einem Jahr verschwinden Grundstücke und Straßen, die es damals nicht gab.",
-            "With a year, plots and streets that did not exist then disappear."
-        )),
-    ]
-    .spacing(6)
-    .into()
+        tr!(
+            "Zeigt nur Grundstücke und Straßen, die es in diesem Jahr gab.",
+            "Shows only plots and streets that existed in that year."
+        ),
+    )
 }
 
 fn leiste<'a>(inhalt: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
@@ -227,8 +230,6 @@ fn leiste<'a>(inhalt: iced::widget::Column<'a, Message>) -> Element<'a, Message>
 
 /// Linke Leiste: alles auf der Karte.
 pub fn plan<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Message> {
-    let mut unter = vec![a.plan.zaehlung.clone()];
-    unter.extend(a.plan.jahr.map(|j| j.to_string()));
     let mut liste = column![];
     for z in zeilen(p, a) {
         liste = liste.push(match z {
@@ -258,7 +259,7 @@ pub fn plan<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Message> {
     }
     leiste(
         column![
-            column![halbfett(a.plan.name.as_str(), 16), klein(unter.join(" · "))].spacing(2),
+            crate::karte::planname(a),
             ui::linie(),
             scrollable(container(unten).padding(Padding::ZERO.right(12)))
                 .id(liste_id())
@@ -295,36 +296,43 @@ fn primaer<'a>(name: &'a str, n: Nachricht) -> Element<'a, Message> {
         .into()
 }
 
-fn werkzeuge(jetzt: Werkzeug) -> Element<'static, Message> {
-    let eins = |w: Werkzeug, bild, name| {
-        button(
-            column![
-                symbol(bild, 20.0, stil::TEXT2),
-                text(name).size(12.5).font(stil::SANS)
-            ]
-            .spacing(4)
-            .width(Length::Fill)
-            .align_x(Alignment::Center),
-        )
-        .padding([7, 0])
-        .width(Length::Fill)
-        .style(move |t, s| {
-            if w == jetzt {
-                stil::knopf_an(true)(t, s)
-            } else {
-                stil::flach(t, s)
-            }
-        })
-        .on_press(Nachricht::Werkzeug(w).into())
+/// Die Werkzeuge in der Werkzeugleiste.
+pub(crate) fn werkzeuge(p: &ProjektTab) -> Vec<crate::shell::Teil<'_>> {
+    let eins = |w: Werkzeug, bild, name, hinweis| {
+        let an = p.karte_setzen.is_none() && p.zeichnen.werkzeug == w;
+        crate::shell::Teil::Werkzeug(bild, name, hinweis, an, Nachricht::Werkzeug(w).into())
     };
-    row![
-        eins(Werkzeug::Aendern, ZEIGER, tr!("Ändern", "Edit")),
-        eins(Werkzeug::Haus, pfad::HAUS, tr!("Haus", "House")),
-        eins(Werkzeug::Grundstueck, GRUND, tr!("Grund", "Plot")),
-        eins(Werkzeug::Strasse, STRASSE, tr!("Straße", "Street")),
+    let ecken = tr!(
+        "Ecken anklicken, zum Schluss wieder die erste",
+        "Click the corners, then the first one again"
+    );
+    vec![
+        eins(
+            Werkzeug::Aendern,
+            ZEIGER,
+            tr!("Ändern", "Edit"),
+            tr!(
+                "Anklicken, was sich ändern soll",
+                "Click what you want to change"
+            ),
+        ),
+        eins(Werkzeug::Haus, pfad::HAUS, tr!("Haus", "House"), ecken),
+        eins(
+            Werkzeug::Grundstueck,
+            GRUND,
+            tr!("Grundstück", "Plot"),
+            ecken,
+        ),
+        eins(
+            Werkzeug::Strasse,
+            STRASSE,
+            tr!("Straße", "Street"),
+            tr!(
+                "Die Mitte entlang klicken, zum Schluss zweimal auf den letzten Punkt",
+                "Click along the middle, then twice on the last point"
+            ),
+        ),
     ]
-    .spacing(4)
-    .into()
 }
 
 fn zahl(b: f64) -> String {
@@ -349,7 +357,7 @@ fn breite(name: &str, wert: String) -> Element<'_, Message> {
             .on_press(Message::from(Nachricht::Breite(f)))
     };
     column![
-        klein(name),
+        feldname(name),
         row![
             k("−", 1.0 / 1.1),
             t(wert).width(Length::Fill).align_x(Alignment::Center),
@@ -392,82 +400,64 @@ fn nummer_feld(p: &ProjektTab) -> Element<'_, Message> {
 
 fn grundname_feld(p: &ProjektTab) -> Element<'_, Message> {
     feld(
-        tr!(
-            "Name oder Flurnummer (freiwillig)",
-            "Name or parcel number (optional)"
-        ),
+        tr!("Name oder Flurnummer", "Name or parcel number"),
         "",
         &p.zeichnen.felder.name,
         Nachricht::Name,
     )
 }
 
+pub fn strassenname_id() -> iced::widget::Id {
+    iced::widget::Id::new("strassenname")
+}
+
 fn strassenname_feld(p: &ProjektTab) -> Element<'_, Message> {
-    feld(
-        tr!("Name", "Name"),
-        tr!("etwa Kirchgasse", "e.g. Church Lane"),
-        &p.zeichnen.felder.name,
-        Nachricht::Name,
-    )
+    column![
+        feldname(tr!("Name", "Name")),
+        eingabe(
+            tr!("etwa Kirchgasse", "e.g. Church Lane"),
+            &p.zeichnen.felder.name,
+            Nachricht::Name,
+        )
+        .id(strassenname_id())
+        .on_submit(Nachricht::Speichern.into()),
+    ]
+    .spacing(3)
+    .into()
 }
 
 /// Angaben zum neu Gezeichneten.
 fn neu(p: &ProjektTab) -> iced::widget::Column<'_, Message> {
     let z = &p.zeichnen;
     let strasse = z.werkzeug == Werkzeug::Strasse;
-    let (titel, wie) = match z.werkzeug {
-        Werkzeug::Haus => (
-            tr!("Haus zeichnen", "Draw house"),
-            tr!(
-                "Ecke für Ecke auf die Karte klicken. Ein Klick auf die erste Ecke schließt den Umriss.",
-                "Click the corners on the map one by one. A click on the first corner closes the outline."
-            ),
-        ),
-        Werkzeug::Strasse => (
-            tr!("Straße zeichnen", "Draw street"),
-            tr!(
-                "Die Mitte der Straße entlang klicken. Die Breite lässt sich vor jedem Punkt ändern. Noch ein Klick auf den letzten Punkt beendet sie.",
-                "Click along the middle of the street. You can change the width before each point. Another click on the last point finishes it."
-            ),
-        ),
-        _ => (
-            tr!("Grundstück zeichnen", "Draw plot"),
-            tr!(
-                "Ecke für Ecke auf die Karte klicken, so viele wie nötig. Ein Klick auf die erste Ecke schließt das Grundstück. An vorhandenen Ecken und Grenzen rastet es ein.",
-                "Click the corners on the map one by one, as many as you need. A click on the first corner closes the plot. It snaps to existing corners and boundaries."
-            ),
-        ),
+    let titel = match z.werkzeug {
+        Werkzeug::Haus => tr!("Haus zeichnen", "Draw house"),
+        Werkzeug::Strasse => tr!("Straße zeichnen", "Draw street"),
+        _ => tr!("Grundstück zeichnen", "Draw plot"),
     };
     let mut c = column![halbfett(titel, 15)].spacing(11);
     if !z.fertig {
-        c = c.push(klein(wie));
         if strasse {
-            c = c.push(breite(
-                tr!("Breite am nächsten Punkt", "Width at the next point"),
-                zahl(z.breite),
-            ));
+            c = c
+                .push(strassenname_feld(p))
+                .push(jahre(p))
+                .push(ui::hinweis(
+                    breite(tr!("Breite", "Width"), zahl(z.breite)),
+                    tr!(
+                        "Auf der Karte: Umschalt und Mausrad",
+                        "On the map: Shift and mouse wheel"
+                    ),
+                ));
         }
         if !z.entwurf.is_empty() {
             let genug = z.entwurf.len() >= if strasse { 2 } else { 3 };
-            c = c
-                .push(
-                    row![
-                        knopf(tr!("Fertig", "Done"), genug.then_some(Nachricht::Fertig)),
-                        knopf(tr!("Abbrechen", "Cancel"), Some(Nachricht::Verwerfen)),
-                    ]
-                    .spacing(8),
-                )
-                .push(klein(if cfg!(target_os = "macos") {
-                    tr!(
-                        "Cmd+Z nimmt den letzten Punkt weg, Esc bricht ab.",
-                        "Cmd+Z removes the last point, Esc cancels."
-                    )
-                } else {
-                    tr!(
-                        "Strg+Z nimmt den letzten Punkt weg, Esc bricht ab.",
-                        "Ctrl+Z removes the last point, Esc cancels."
-                    )
-                }));
+            c = c.push(
+                row![
+                    knopf(tr!("Fertig", "Done"), genug.then_some(Nachricht::Fertig)),
+                    knopf(tr!("Abbrechen", "Cancel"), Some(Nachricht::Verwerfen)),
+                ]
+                .spacing(8),
+            );
         }
         return c;
     }
@@ -479,12 +469,6 @@ fn neu(p: &ProjektTab) -> iced::widget::Column<'_, Message> {
             .push(grundname_feld(p))
             .push(jahre(p)),
     };
-    if z.werkzeug == Werkzeug::Grundstueck && !z.felder.haeuser.trim().is_empty() {
-        c = c.push(klein(tr!(
-            "Vorgeschlagen sind die Häuser, die darin stehen.",
-            "The houses standing on it are suggested."
-        )));
-    }
     c.push(
         row![
             primaer(tr!("Speichern", "Save"), Nachricht::Speichern),
@@ -492,30 +476,6 @@ fn neu(p: &ProjektTab) -> iced::widget::Column<'_, Message> {
         ]
         .spacing(8),
     )
-}
-
-/// Zu wem die gewählte Ecke noch gehört.
-fn nachbarn(a: &PlanAnsicht, id: i64, ecke: usize) -> Option<String> {
-    let punkt = *a.zeichnung(id)?.punkte.get(ecke)?;
-    let namen: Vec<String> = a
-        .zeichnungen
-        .iter()
-        .filter(|z| {
-            z.id != id
-                && z.art == ZeichnungArt::Grundstueck
-                && z.punkte
-                    .iter()
-                    .any(|q| kern::karte::form::abstand(*q, punkt) < 1e-6)
-        })
-        .map(zeichnungsname)
-        .collect();
-    (!namen.is_empty()).then(|| {
-        trf!(
-            "Diese Ecke gehört auch zum Nachbargrundstück ({}) und wandert dort mit.",
-            "This corner also belongs to the neighbouring plot ({}) and moves there too.",
-            namen.join("; ")
-        )
-    })
 }
 
 /// Angaben zum Gewählten.
@@ -541,7 +501,6 @@ fn gewaehlt<'a>(
         Ding::Zeichnung(id) => a.zeichnung(id),
         Ding::Flaeche(_) => None,
     };
-    let punkt = flaeche.is_some_and(|f| f.art == FlaechenArt::Punkt);
     c = match e {
         Some(Ebene::Grundstuecke) => c
             .push(haeuser_feld(p))
@@ -593,10 +552,10 @@ fn gewaehlt<'a>(
                 .filter(|f| f.nr.is_none())
                 .and_then(|f| f.beschriftung.as_ref())
             {
-                c = c.push(klein(trf!("Im Plan steht „{b}“.", "The plan says “{b}”.")));
+                c = c.push(t(trf!("Im Plan: {b}", "On the plan: {b}")));
             }
             c.push(feld(
-                tr!("Name (freiwillig)", "Name (optional)"),
+                tr!("Name", "Name"),
                 tr!("etwa Rathaus", "e.g. Town hall"),
                 &z.felder.name,
                 Nachricht::Name,
@@ -606,20 +565,6 @@ fn gewaehlt<'a>(
     if z.felder_geaendert() {
         c = c.push(primaer(tr!("Übernehmen", "Apply"), Nachricht::Speichern));
     }
-    if let (Some(x), Some((_, i))) = (zeichnung, z.ecke)
-        && x.art == ZeichnungArt::Grundstueck
-        && let Some(satz) = nachbarn(a, x.id, i)
-    {
-        c = c.push(klein(satz));
-    }
-    let n: usize = ecken(a, d).iter().map(Vec::len).sum();
-    c = c.push(klein(if punkt {
-        tr!("Ziehen verschiebt den Punkt. Mit „Haus“ lässt sich ein Umriss darum zeichnen, der ihn ersetzt.", "Dragging moves the point. With “House” you can draw an outline around it that replaces it.").to_string()
-    } else if zeichnung.is_some_and(|x| x.art == ZeichnungArt::Strasse) {
-        tr!("Runde Punkte verschieben die Straße, eckige Griffe ändern die Breite an dieser Stelle. Kleine Punkte ziehen ergibt einen neuen. Entf löscht den gewählten Punkt.", "Round points move the street, square handles change the width at that spot. Dragging a small point adds a new one. Delete removes the chosen point.").to_string()
-    } else {
-        trf!("{n} Ecken. Große Punkte ziehen verschiebt eine Ecke, kleine Punkte ziehen ergibt eine neue. In der Fläche ziehen verschiebt alles. Entf löscht die gewählte Ecke.", "{n} corners. Dragging a large point moves a corner, dragging a small point adds one. Dragging inside moves everything. Delete removes the chosen corner.")
-    }));
     let mut knoepfe = column![].spacing(8);
     if z.ecke.is_some() {
         knoepfe = knoepfe.push(knopf(
@@ -651,13 +596,13 @@ fn gewaehlt<'a>(
     c.push(knoepfe.push(rot(weg, Nachricht::Loeschen)))
 }
 
-/// Rechte Leiste: Werkzeug und Angaben.
-pub fn werkzeug<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Message> {
+/// Rechte Leiste: Angaben zum Gewählten oder Gezeichneten.
+pub fn angaben_leiste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Message> {
     let z = &p.zeichnen;
     let inhalt = if let Some(nr) = &p.karte_setzen {
         column![
             halbfett(trf!("Haus {nr} setzen", "Place house {nr}"), 15),
-            klein(tr!("Klick auf ein Haus: Die Nummer kommt dazu. Klick auf eine freie Stelle: Dort entsteht ein Punkt. Danach ist die nächste Nummer dran.", "Click a house: the number is added to it. Click an empty spot: a point is created there. Then it is the next number’s turn.")),
+            t(tr!("Auf die Karte klicken", "Click on the map")),
             button(t(tr!("Fertig", "Done")))
                 .padding([6, 14])
                 .style(stil::knopf)
@@ -669,32 +614,14 @@ pub fn werkzeug<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Messag
     } else if let Some(d) = z.wahl {
         gewaehlt(p, a, d)
     } else {
-        column![
-            halbfett(tr!("Ändern", "Edit"), 15),
-            klein(tr!("Auf der Karte oder in der Liste anklicken, was sich ändern soll: Haus, Grundstück, Straße oder Wasser.", "Click what you want to change on the map or in the list: house, plot, street or water.")),
-            klein(tr!("Mausrad zoomt, Ziehen auf freier Stelle verschiebt die Karte.", "The mouse wheel zooms, dragging an empty spot moves the map.")),
-        ]
-        .spacing(11)
+        column![t(tr!(
+            "Haus, Grundstück oder Straße anklicken",
+            "Click a house, plot or street"
+        ))]
     };
-    leiste(
-        column![
-            werkzeuge(if p.karte_setzen.is_some() {
-                Werkzeug::Aendern
-            } else {
-                z.werkzeug
-            }),
-            ui::linie(),
-            scrollable(container(inhalt).padding(Padding::ZERO.right(12)))
-                .height(Length::Fill)
-                .width(Length::Fill),
-            row![
-                Space::new().width(Length::Fill),
-                knopf(
-                    tr!("Bearbeiten beenden", "Stop editing"),
-                    Some(Nachricht::Umschalten)
-                ),
-            ],
-        ]
-        .spacing(12),
-    )
+    leiste(column![
+        scrollable(container(inhalt).padding(Padding::ZERO.right(12)))
+            .height(Length::Fill)
+            .width(Length::Fill),
+    ])
 }

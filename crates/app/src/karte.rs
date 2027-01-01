@@ -726,6 +726,8 @@ struct Ziehen {
     von: Option<Point>,
     bewegt: bool,
     halten: zeichnen::bild::Halten,
+    /// Umschalttaste gedrückt
+    umschalt: bool,
 }
 
 impl Kartenbild<'_> {
@@ -782,6 +784,9 @@ impl canvas::Program<Message> for Kartenbild<'_> {
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Message>> {
         let a = self.abbildung(bounds.size());
+        if let iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(t)) = event {
+            state.umschalt = t.shift();
+        }
         let iced::Event::Mouse(m) = event else {
             return None;
         };
@@ -856,10 +861,20 @@ impl canvas::Program<Message> for Kartenbild<'_> {
                 .then(|| canvas::Action::publish(Message::KarteSchweben(None))),
             mouse::Event::WheelScrolled { delta } => {
                 let p = innen?;
-                let schritte = match delta {
-                    mouse::ScrollDelta::Lines { y, .. } => *y,
-                    mouse::ScrollDelta::Pixels { y, .. } => *y / 40.0,
+                let (x, y) = match delta {
+                    mouse::ScrollDelta::Lines { x, y } => (*x, *y),
+                    mouse::ScrollDelta::Pixels { x, y } => (*x / 40.0, *y / 40.0),
                 };
+                if state.umschalt && self.bearbeiten.strasse_entsteht() {
+                    // macOS macht aus dem Mausrad mit Umschalttaste seitliches Rollen
+                    let schritte = if y == 0.0 { x } else { y };
+                    let faktor = 1.1_f64.powf(f64::from(schritte));
+                    return Some(
+                        canvas::Action::publish(zeichnen::Nachricht::Breite(faktor).into())
+                            .and_capture(),
+                    );
+                }
+                let schritte = y;
                 if schritte == 0.0 {
                     return None;
                 }
@@ -1267,14 +1282,19 @@ fn tooltip(frame: &mut Frame, f: &PlanFlaeche, k: Rectangle) {
 /// Werkzeuge der Karte in der Werkzeugleiste.
 pub(crate) fn werkzeuge(p: &ProjektTab) -> Vec<shell::Teil<'_>> {
     let plan = p.plan.is_some();
-    let mut teile = vec![
-        shell::Teil::Knopf(
+    let bearbeiten = p.zeichnen.offen && plan;
+    let mut teile = if bearbeiten {
+        zeichnen::werkzeuge(p)
+    } else {
+        vec![shell::Teil::Knopf(
             pfad::KARTE,
             tr!("Karte importieren", "Import map"),
             Some(Message::KarteImportieren),
-        ),
+        )]
+    };
+    teile.extend([
         shell::Teil::Strich,
-        shell::Teil::Knopf(
+        shell::Teil::Nebenbei(
             pfad::LUPE_MINUS,
             tr!("Verkleinern", "Zoom out"),
             plan.then_some(Message::KarteZoom {
@@ -1282,7 +1302,7 @@ pub(crate) fn werkzeuge(p: &ProjektTab) -> Vec<shell::Teil<'_>> {
                 um: None,
             }),
         ),
-        shell::Teil::Knopf(
+        shell::Teil::Nebenbei(
             pfad::LUPE_PLUS,
             tr!("Vergrößern", "Zoom in"),
             plan.then_some(Message::KarteZoom {
@@ -1290,19 +1310,22 @@ pub(crate) fn werkzeuge(p: &ProjektTab) -> Vec<shell::Teil<'_>> {
                 um: None,
             }),
         ),
-        shell::Teil::Knopf(
+        shell::Teil::Nebenbei(
             pfad::GANZ,
             tr!("Ganz zeigen", "Show all"),
             plan.then_some(Message::KarteGanz),
         ),
         shell::Teil::Strich,
-        shell::Teil::Schalter(
-            pfad::STIFT,
-            tr!("Karte bearbeiten", "Edit map"),
-            p.zeichnen.offen && plan,
+        shell::Teil::Knopf(
+            if bearbeiten { pfad::HAKEN } else { pfad::STIFT },
+            if bearbeiten {
+                tr!("Bearbeiten beenden", "Stop editing")
+            } else {
+                tr!("Karte bearbeiten", "Edit map")
+            },
             plan.then(|| zeichnen::Nachricht::Umschalten.into()),
         ),
-    ];
+    ]);
     if p.plaene.len() > 1 {
         let liste: Vec<PlanWahl> = p
             .plaene
@@ -1550,16 +1573,16 @@ fn kasten<'a>(inhalt: iced::widget::Column<'a, Message>) -> Element<'a, Message>
         .into()
 }
 
+/// Name des Plans; Zählung, Jahr und Herkunft beim Darüberfahren.
+pub(crate) fn planname(a: &PlanAnsicht) -> Element<'_, Message> {
+    let mut mehr = vec![a.plan.zaehlung.clone()];
+    mehr.extend(a.plan.jahr.map(|j| j.to_string()));
+    mehr.extend(a.plan.herkunft.clone());
+    ui::hinweis(halbfett(a.plan.name.as_str(), 16), mehr.join(" · "))
+}
+
 fn seitenleiste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Message> {
-    let mut unter = vec![a.plan.zaehlung.clone()];
-    if let Some(j) = a.plan.jahr {
-        unter.push(j.to_string());
-    }
-    let mut kopf = column![halbfett(a.plan.name.as_str(), 17), klein(unter.join(" · "))].spacing(2);
-    if let Some(h) = &a.plan.herkunft {
-        kopf = kopf.push(klein(h.as_str()));
-    }
-    let mut c = column![kopf, ui::linie()].spacing(14);
+    let mut c = column![planname(a), ui::linie()].spacing(14);
     // Alles unter dem Kasten scrollt gemeinsam, damit im kleinen Fenster nichts verschwindet.
     let mut unten = column![legende(a)].spacing(14);
     if let Some(ab) = &p.plan_abgleich {
@@ -1573,18 +1596,20 @@ fn seitenleiste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Messag
         } else {
             column![
                 halbfett(tr!("Abgleich", "Comparison"), 14),
-                t(trf!(
-                    "{} von {} Nummern passen",
-                    "{} of {} numbers match",
-                    ab.zugeordnet,
-                    ab.nummern
-                )),
-                klein(trf!(
-                    "{} nur im Plan, {} Häuser nur im Projekt",
-                    "only on the plan: {}, only in the project: {}",
-                    ab.nur_im_plan.len(),
-                    ab.nur_im_projekt.len()
-                )),
+                ui::hinweis(
+                    t(trf!(
+                        "{} von {} Nummern passen",
+                        "{} of {} numbers match",
+                        ab.zugeordnet,
+                        ab.nummern
+                    )),
+                    trf!(
+                        "{} nur im Plan, {} Häuser nur im Projekt",
+                        "only on the plan: {}, only in the project: {}",
+                        ab.nur_im_plan.len(),
+                        ab.nur_im_projekt.len()
+                    ),
+                ),
             ]
         };
         unten = unten.push(ui::linie()).push(zeilen.spacing(4));
@@ -1594,7 +1619,7 @@ fn seitenleiste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Messag
         c = c.push(kasten(
             column![
                 halbfett(trf!("Haus {nr} setzen", "Place house {nr}"), 14),
-                klein(tr!("Klick auf ein Haus: Die Nummer kommt dazu. Klick auf eine freie Stelle: Dort entsteht ein Punkt. Danach ist die nächste Nummer dran.", "Click a house: the number is added to it. Click an empty spot: a point is created there. Then it is the next number’s turn.")),
+                t(tr!("Auf die Karte klicken", "Click on the map")),
                 button(t(tr!("Fertig", "Done")))
                     .padding([6, 14])
                     .style(stil::knopf)
@@ -1607,10 +1632,6 @@ fn seitenleiste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Messag
         c = c.push(kasten(
             column![
                 halbfett(trf!("Haus {nr}", "House {nr}"), 14),
-                klein(tr!(
-                    "Von Hand gesetzt. Zum Verschieben von der Karte nehmen und neu setzen.",
-                    "Placed by hand. To move it, remove it from the map and place it again."
-                )),
                 button(t(tr!("Von der Karte nehmen", "Remove from the map")))
                     .padding([6, 14])
                     .style(stil::knopf_primaer)
@@ -1635,15 +1656,9 @@ fn seitenleiste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Messag
             14
         )]
         .spacing(8);
-        k = k.push(klein(match (&f.beschriftung, &f.name) {
-            (Some(b), _) => trf!("Im Plan steht „{b}“.", "The plan says “{b}”."),
-            (None, Some(n)) => n.clone(),
-            (None, None) => tr!(
-                "Die Fläche hat im Plan keine Beschriftung.",
-                "The area has no label on the plan."
-            )
-            .into(),
-        }));
+        if let Some(b) = f.beschriftung.as_ref().or(f.name.as_ref()) {
+            k = k.push(t(trf!("Im Plan: {b}", "On the plan: {b}")));
+        }
         k = k.push(
             text_input(
                 tr!("Hausnummer, etwa 101 ½", "House number, e.g. 101 ½"),
@@ -1674,9 +1689,7 @@ fn seitenleiste<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Element<'a, Messag
     if a.zeichnungen.iter().any(|z| z.von.or(z.bis).is_some()) {
         unten = unten.push(ui::linie()).push(zeichnen::stand_im_jahr(p));
     }
-    unten = unten.push(ui::linie()).push(setzliste(p, a)).push(klein(
-        tr!("Mausrad zoomt, Ziehen verschiebt. Klick auf ein Haus oder sein Grundstück zeigt es hier; Klick auf eine Fläche ohne Haus ordnet eine Nummer zu.", "The mouse wheel zooms, dragging moves. A click on a house or its plot shows it here; a click on an area without a house assigns a number."),
-    ));
+    unten = unten.push(ui::linie()).push(setzliste(p, a));
     c = c.push(
         scrollable(container(unten).padding(iced::Padding::ZERO.right(12)))
             .height(Length::Fill)
@@ -1739,9 +1752,9 @@ pub fn teile<'a>(p: &'a ProjektTab, a: &'a PlanAnsicht) -> Vec<Teil<'a>> {
             Teil::neu(
                 Bereich::Daneben,
                 "werkzeug",
-                tr!("Werkzeug", "Tool"),
+                tr!("Angaben", "Details"),
                 breite,
-                zeichnen::werkzeug(p, a),
+                zeichnen::angaben_leiste(p, a),
             ),
         ];
     }
